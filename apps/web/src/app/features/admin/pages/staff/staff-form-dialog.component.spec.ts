@@ -99,7 +99,7 @@ describe('StaffFormDialogComponent', () => {
     expect(staffServiceMock.create).toHaveBeenCalled();
     // #1665 Q6：對外暱稱去頭尾空白後送出
     expect((staffServiceMock.create as any).mock.calls[0][0].nickname).toBe('小王老師');
-    // 新增管理員預設只給「日常行政」，其餘建完到權限設定改（#1314 ST2，計畫席 11-05 裁 (a)）
+    // 選「普通」就是只有日常行政（#3705）
     expect((staffServiceMock.create as any).mock.calls[0][0].permissions).toEqual([
       'basic_operations',
     ]);
@@ -266,7 +266,7 @@ describe('StaffFormDialogComponent', () => {
   });
 });
 
-/** 編輯表單不再帶權限（#1314 ST2 搬到權限設定）；角色勾選框依 API 規則提早停用（ST3／ST8） */
+/** 編輯：角色勾選框依 API 規則提早停用（ST3／ST8）；級別只有擁有者看得到（#3705） */
 describe('StaffFormDialogComponent —— 編輯', () => {
   const update = vi.fn((_id: string, _input: unknown) => of({ data: { id: 'staff-1' } }));
 

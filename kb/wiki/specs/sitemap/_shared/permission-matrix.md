@@ -1,11 +1,11 @@
 ---
 title: 權限變體矩陣（管理端）
-summary: 九個細部權限各自改變什麼 —— 側欄、進得去哪些頁、頁內按鈕、資料範圍；以及前端只擋四條路由這件事。
+summary: 管理員普通與高級各進得去哪些頁（由路由目錄產生），以及分級之前逐項權限的量測紀錄。
 category: spec
 status: developing
 tags: [sitemap, _shared, admin, authorization]
 created: 2026-09-13
-updated: 2026-12-05
+updated: 2026-12-31
 ---
 
 # 權限變體矩陣（管理端）
@@ -35,45 +35,102 @@ updated: 2026-12-05
 
 套用後（`select u.email, ur.permissions from user_roles ur join ba_user u on u.id=ur.user_id where ur.role='admin'`）：
 
-| 帳號 | permissions |
-| --- | --- |
-| `admin@demo` | `["*"]` |
-| `admin01` | `["basic_operations"]` |
-| `admin02` | `["manage_courses"]` |
-| `admin03` | `["manage_students"]` |
-| `admin04` | `["manage_finance"]` |
-| `admin05` | `["manage_staff"]` |
-| `admin06` | `["manage_roles"]` |
-| `admin07` | `["manage_org_settings"]` |
-| `admin08` | `["view_reports"]` |
-| `admin09` | `["all_campuses"]` |
-| `admin10` | `[]` |
-| `admin11` | `["*"]` —— **12-05 起改成明列全部 10 項**（`*` 每機構只能一位＝`admin@demo`，見 [[architecture/role-authorization]]「機構擁有者」）；下面矩陣的 `*` 欄是當時量的，現在 `*` 只剩 `admin@demo` |
-| `admin.lin` / `admin.wang` | `["basic_operations", "manage_students"]` |
-| `teacher0001` | `["view_reports", "send_announcements"]`（多重角色；`send_announcements` 是 #1686 加的，adminNN 已用完所以掛在這裡。值寫在 `seed.sql` 權限矩陣段**和** `seed-demo.sql` 第 4 段，後者後跑會蓋掉前者，兩邊要一致） |
+| 帳號                       | permissions                                                                                                                                                                                                      |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `admin@demo`               | `["*"]`                                                                                                                                                                                                          |
+| `admin01`                  | `["basic_operations"]`                                                                                                                                                                                           |
+| `admin02`                  | `["manage_courses"]`                                                                                                                                                                                             |
+| `admin03`                  | `["manage_students"]`                                                                                                                                                                                            |
+| `admin04`                  | `["manage_finance"]`                                                                                                                                                                                             |
+| `admin05`                  | `["manage_staff"]`                                                                                                                                                                                               |
+| `admin06`                  | `["manage_roles"]`                                                                                                                                                                                               |
+| `admin07`                  | `["manage_org_settings"]`                                                                                                                                                                                        |
+| `admin08`                  | `["view_reports"]`                                                                                                                                                                                               |
+| `admin09`                  | `["all_campuses"]`                                                                                                                                                                                               |
+| `admin10`                  | `[]`                                                                                                                                                                                                             |
+| `admin11`                  | `["*"]` —— **12-05 起改成明列全部 10 項**（`*` 每機構只能一位＝`admin@demo`，見 [[architecture/role-authorization]]「機構擁有者」）；下面矩陣的 `*` 欄是當時量的，現在 `*` 只剩 `admin@demo`                     |
+| `admin.lin` / `admin.wang` | `["basic_operations", "manage_students"]`                                                                                                                                                                        |
+| `teacher0001`              | `["view_reports", "send_announcements"]`（多重角色；`send_announcements` 是 #1686 加的，adminNN 已用完所以掛在這裡。值寫在 `seed.sql` 權限矩陣段**和** `seed-demo.sql` 第 4 段，後者後跑會蓋掉前者，兩邊要一致） |
 
 ⚠️ **`all_campuses` 會污染其他每一欄的讀法。** 沒有它的管理員只看得到
 `staff_campuses` 指派給他的分校，而 `admin01`～`admin08` **一個都沒有 `all_campuses`** ——
 它們看到的清單都是**分校窄化過**的，那是 `all_campuses` 缺席造成的，
 不是它們各自那個權限造成的。分辨用 `admin09`（只有 `all_campuses`）當對照。
 
+## 普通與高級：頁面（#3705）
+
+管理員只分普通、高級兩級。普通做不了的一律不出現：選單沒有那一項、打網址會回到儀表板、別頁連過去的地方只留文字。
+下表由路由目錄（`routes-catalog.ts`）產生，`app.routes.spec.ts` 逐頁對守衛，`admin-levels.spec.ts` 手寫普通進得去的那幾頁、並用兩級各把每一頁走一次。
+
+<!-- generated:admin-levels start —— 這一段由 tools/sitemap 生成，不要手改 -->
+
+| 頁             | 路由                                             | 要的權限                             | 普通 | 高級 |
+| -------------- | ------------------------------------------------ | ------------------------------------ | ---- | ---- |
+| 管理員         | `/admin`                                         | 不用                                 | ✓    | ✓    |
+| 儀表板         | `/admin/dashboard`                               | 不用                                 | ✓    | ✓    |
+| 通知中心       | `/admin/notifications`                           | 不用                                 | ✓    | ✓    |
+| 個人設定       | `/admin/me`                                      | 不用                                 | ✓    | ✓    |
+| 課程管理       | `/admin/courses`                                 | `manage_courses`                     |      | ✓    |
+| 新增班級       | `/admin/courses/:courseId/classes/new`           | `manage_courses`                     |      | ✓    |
+| 編輯班級       | `/admin/courses/:courseId/classes/:classId/edit` | `manage_courses`                     |      | ✓    |
+| 開課班詳情     | `/admin/courses/:courseId/classes/:classId`      | `manage_courses`                     |      | ✓    |
+| 課堂管理       | `/admin/sessions`                                | `basic_operations`                   | ✓    | ✓    |
+| 停課沒補課     | `/admin/cancelled-unmade`                        | `manage_courses` 或 `manage_finance` |      | ✓    |
+| 週總覽         | `/admin/sessions/week`                           | `basic_operations`                   | ✓    | ✓    |
+| 課務異動       | `/admin/changes`                                 | `basic_operations`                   | ✓    | ✓    |
+| 課堂出勤紀錄   | `/admin/attendance`                              | 不用                                 | ✓    | ✓    |
+| 學生管理       | `/admin/students`                                | `basic_operations`                   | ✓    | ✓    |
+| 新增學生       | `/admin/students/new`                            | `manage_students`                    |      | ✓    |
+| 編輯學生資料   | `/admin/students/:id/edit`                       | `manage_students`                    |      | ✓    |
+| 學生詳情       | `/admin/students/:id`                            | `basic_operations`                   | ✓    | ✓    |
+| 家長管理       | `/admin/parents`                                 | `manage_students`                    |      | ✓    |
+| 公開申請       | `/admin/applications`                            | `manage_students`                    |      | ✓    |
+| 報名進出       | `/admin/enrollments`                             | `manage_students`                    |      | ✓    |
+| 學生請假管理   | `/admin/leave`                                   | `basic_operations`                   | ✓    | ✓    |
+| 聯絡簿         | `/admin/contact-book`                            | `basic_operations`                   | ✓    | ✓    |
+| 到班打卡       | `/admin/checkin`                                 | `basic_operations`                   | ✓    | ✓    |
+| 考務與成績     | `/admin/grades`                                  | `basic_operations`                   | ✓    | ✓    |
+| 考試管理       | `/admin/grades/exams`                            | `basic_operations`                   | ✓    | ✓    |
+| 成績登錄       | `/admin/grades/exams/:type/:id/scores`           | `basic_operations`                   | ✓    | ✓    |
+| 成績總覽       | `/admin/grades/overview`                         | `basic_operations`                   | ✓    | ✓    |
+| 學生視角       | `/admin/grades/overview/student`                 | `basic_operations`                   | ✓    | ✓    |
+| 班級視角       | `/admin/grades/overview/class`                   | `basic_operations`                   | ✓    | ✓    |
+| 考試視角       | `/admin/grades/overview/exam`                    | `basic_operations`                   | ✓    | ✓    |
+| 費用方案管理   | `/admin/fee-templates`                           | `manage_finance`                     |      | ✓    |
+| 餐費管理       | `/admin/meals`                                   | `manage_finance`                     |      | ✓    |
+| 繳費紀錄       | `/admin/payments`                                | `manage_finance`                     |      | ✓    |
+| 班結束後要處理 | `/admin/payments/class-end`                      | `manage_finance`                     |      | ✓    |
+| 營收報表       | `/admin/reports`                                 | `view_reports`                       |      | ✓    |
+| 人員管理       | `/admin/staff`                                   | `manage_staff`                       |      | ✓    |
+| 系統設定       | `/admin/settings`                                | `manage_org_settings`                |      | ✓    |
+| 分校設定       | `/admin/settings/campuses`                       | `manage_org_settings`                |      | ✓    |
+| 學校管理       | `/admin/settings/schools`                        | `manage_org_settings`                |      | ✓    |
+| 學校行事曆     | `/admin/settings/schools/:id/calendar`           | `manage_org_settings`                |      | ✓    |
+| 科目管理       | `/admin/settings/subjects`                       | `manage_org_settings`                |      | ✓    |
+| 一般設定       | `/admin/settings/general`                        | `manage_org_settings`                |      | ✓    |
+| 開始使用       | `/admin/getting-started`                         | `manage_org_settings`                |      | ✓    |
+
+<!-- generated:admin-levels end -->
+
 ## 矩陣
+
+> 以下是 #3705 之前逐項給權限時的量測，只留作紀錄；現在哪一級看得到什麼以上面那張表為準。
 
 **每一格都是量到的**（`驗`）。推導出來的東西集中在下一節，**不混進這張表**。
 
-| | 側欄項目數 | 側欄多出來的 | `/admin/meals` | `/admin/payments` | `/admin/fee-templates` | `/admin/reports` | `/admin/staff` | 分校清單 | 儀表板多出的卡片 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `[]`（admin10） | **13** | — | 導回 dashboard | 導回 | 導回 | 導回 | 導回 | 1 | — |
-| `basic_operations` | 13 | — | 導回 | 導回 | 導回 | 導回 | 導回 | 1 | — |
-| `manage_courses` | 13 | — | 導回 | 導回 | 導回 | 導回 | 導回 | 1 | — |
-| `manage_students` | 13 | — | 導回 | 導回 | 導回 | 導回 | 導回 | 1 | — |
-| `manage_finance` | **16** | 費用方案管理／餐費管理／繳費紀錄 | **可進** | **可進** | **可進** | 導回 | 導回 | 1 | — |
-| `manage_staff` | **14** | 人員管理 | 導回 | 導回 | 導回 | 導回 | **可進** | 1 | — |
-| `manage_roles` | 13 | — | 導回 | 導回 | 導回 | 導回 | 導回 | 1 | — |
-| `manage_org_settings` | 13 | — | 導回 | 導回 | 導回 | 導回 | 導回 | 1 | — |
-| `view_reports` | **14** | 營收報表 | 導回 | 導回 | 導回 | **可進** | 導回 | 1 | **在籍學生／本月報名異動** |
-| `all_campuses` | 13 | — | 導回 | 導回 | 導回 | 導回 | 導回 | **13** | — |
-| `*`（admin11） | **18** | 全部五項 | 可進 | 可進 | 可進 | 可進 | 可進 | **13** | 在籍學生／本月報名異動 |
+|                       | 側欄項目數 | 側欄多出來的                     | `/admin/meals` | `/admin/payments` | `/admin/fee-templates` | `/admin/reports` | `/admin/staff` | 分校清單 | 儀表板多出的卡片           |
+| --------------------- | ---------- | -------------------------------- | -------------- | ----------------- | ---------------------- | ---------------- | -------------- | -------- | -------------------------- |
+| `[]`（admin10）       | **13**     | —                                | 導回 dashboard | 導回              | 導回                   | 導回             | 導回           | 1        | —                          |
+| `basic_operations`    | 13         | —                                | 導回           | 導回              | 導回                   | 導回             | 導回           | 1        | —                          |
+| `manage_courses`      | 13         | —                                | 導回           | 導回              | 導回                   | 導回             | 導回           | 1        | —                          |
+| `manage_students`     | 13         | —                                | 導回           | 導回              | 導回                   | 導回             | 導回           | 1        | —                          |
+| `manage_finance`      | **16**     | 費用方案管理／餐費管理／繳費紀錄 | **可進**       | **可進**          | **可進**               | 導回             | 導回           | 1        | —                          |
+| `manage_staff`        | **14**     | 人員管理                         | 導回           | 導回              | 導回                   | 導回             | **可進**       | 1        | —                          |
+| `manage_roles`        | 13         | —                                | 導回           | 導回              | 導回                   | 導回             | 導回           | 1        | —                          |
+| `manage_org_settings` | 13         | —                                | 導回           | 導回              | 導回                   | 導回             | 導回           | 1        | —                          |
+| `view_reports`        | **14**     | 營收報表                         | 導回           | 導回              | 導回                   | **可進**         | 導回           | 1        | **在籍學生／本月報名異動** |
+| `all_campuses`        | 13         | —                                | 導回           | 導回              | 導回                   | 導回             | 導回           | **13**   | —                          |
+| `*`（admin11）        | **18**     | 全部五項                         | 可進           | 可進              | 可進                   | 可進             | 可進           | **13**   | 在籍學生／本月報名異動     |
 
 > **2026-10-03 重量（#1059）**：「側欄項目數」「側欄多出來的」「`/admin/staff`」三欄，11 個帳號全部重走一次
 > （人員管理改成要 `manage_staff` 才進得了、選單也藏起來）。其餘欄位是 2026-09-13 的量測，#1059 不影響它們，沒有重走。
@@ -94,12 +151,12 @@ updated: 2026-12-05
 
 `[]`（零權限）的 admin10 實測看到的按鈕：
 
-| 頁 | 看得到的 |
-| --- | --- |
-| `/admin/students` | 「新增學生」（空狀態那顆也在） |
-| `/admin/staff` | ~~「操作紀錄」「新增人員」~~ —— #1059 起 admin10 進不去這頁（導回） |
-| `/admin/courses` | 「操作紀錄」「新增課程」＋每個課程的「新增班」 |
-| `/admin/settings/campuses` | 「操作紀錄」「新增分校」 |
+| 頁                         | 看得到的                                                            |
+| -------------------------- | ------------------------------------------------------------------- |
+| `/admin/students`          | 「新增學生」（空狀態那顆也在）                                      |
+| `/admin/staff`             | ~~「操作紀錄」「新增人員」~~ —— #1059 起 admin10 進不去這頁（導回） |
+| `/admin/courses`           | 「操作紀錄」「新增課程」＋每個課程的「新增班」                      |
+| `/admin/settings/campuses` | 「操作紀錄」「新增分校」                                            |
 
 **一顆都沒有 disabled。** 按下去會被 API 擋（`mount()` 的 `write:` 權限），
 所以**這是「必然 403 的按鈕」，不是漏擋** —— 但畫面沒有事先說。
@@ -113,14 +170,14 @@ updated: 2026-12-05
 
 這一節是**讀原始碼**得到的（`推`），而上面那張表是量到的；兩者互相對得上。
 
-| 位置 | 讀什麼 | 效果 |
-| --- | --- | --- |
-| `app.routes.ts:146 / 263 / 344` | `permissionGuard('manage_finance')` | meals / payments / fee-templates |
-| `app.routes.ts:270` | `permissionGuard('view_reports')` | reports |
-| `app.routes.ts`（`ADMIN_STAFF`） | `permissionGuard('manage_staff')` | staff（#1059） |
-| `core/smart-enums/routes-catalog.ts`（meals／payments／fee-templates／reports／staff） | `RouteObj.permission` | 上面五條的**選單項** |
-| `core/navigation.service.ts:28` | `!path.permission \|\| hasPermission(...)` | 依上一列過濾側欄與底欄 |
-| `features/admin/pages/dashboard/dashboard.component.ts:506` | `hasPermission('view_reports')` | 兩張卡片 |
+| 位置                                                                                   | 讀什麼                                     | 效果                             |
+| -------------------------------------------------------------------------------------- | ------------------------------------------ | -------------------------------- |
+| `app.routes.ts:146 / 263 / 344`                                                        | `permissionGuard('manage_finance')`        | meals / payments / fee-templates |
+| `app.routes.ts:270`                                                                    | `permissionGuard('view_reports')`          | reports                          |
+| `app.routes.ts`（`ADMIN_STAFF`）                                                       | `permissionGuard('manage_staff')`          | staff（#1059）                   |
+| `core/smart-enums/routes-catalog.ts`（meals／payments／fee-templates／reports／staff） | `RouteObj.permission`                      | 上面五條的**選單項**             |
+| `core/navigation.service.ts:28`                                                        | `!path.permission \|\| hasPermission(...)` | 依上一列過濾側欄與底欄           |
+| `features/admin/pages/dashboard/dashboard.component.ts:506`                            | `hasPermission('view_reports')`            | 兩張卡片                         |
 
 **`grep -rn "hasPermission(" apps/web/src/app`（排除 `auth.service` / `permission.guard` /
 `navigation.service`）全庫只有一筆**，就是儀表板那一筆。
@@ -132,17 +189,17 @@ updated: 2026-12-05
 
 ## 後端擋在哪（`apps/api/src/index.ts` 的 `mount()`）
 
-| 權限 | 擋住的東西 |
-| --- | --- |
-| `manage_courses` | `courses` `schools` `subjects` `classes` `sessions` 的**寫入** |
-| `manage_students` | `students` `parents` `enrollments` 的**寫入**；`contact-logs` 的寫入（與 `basic_operations` **任一**即可） |
-| `manage_staff` | `staff` 的**寫入**（讀取刻意開放：排課指派、代課、人員挑選器要讀；**進頁**由前端 `permissionGuard` 擋，#1059） |
-| `basic_operations` | `attendance` `leaves` `daily-checkins` `contact-book` `class-logs` 的**寫入**；`contact-logs` 的寫入（與 `manage_students` **任一**即可，#1314 D2 —— 第一個「陣列＝任一」的 mount） |
-| `manage_finance` | `invoices` `session-packs` `meals` `billing-runs` 的**全部**（讀也擋）；`billing-periods` `fee-templates` 的**寫入**（讀放給所有管理員：報名一律開單要選方案、跟家長講價錢，12-07） |
-| `view_reports` | `reports` 的**全部** |
-| `manage_roles` | 不在 `mount()` 上 —— 在 `lib/role-assignment.ts:47` 與 `routes/staff.ts:875/1144` |
-| `manage_org_settings` | 不在 `mount()` 上 —— 在 `routes/org-settings.ts:84` 的 `writeRequiresAdmin` |
-| `all_campuses` | 不是閘，是**範圍**（`lib/campus-scope.ts:44`） |
+| 權限                  | 擋住的東西                                                                                                                                                                          |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `manage_courses`      | `courses` `schools` `subjects` `classes` `sessions` 的**寫入**                                                                                                                      |
+| `manage_students`     | `students` `parents` `enrollments` 的**寫入**；`contact-logs` 的寫入（與 `basic_operations` **任一**即可）                                                                          |
+| `manage_staff`        | `staff` 的**寫入**（讀取刻意開放：排課指派、代課、人員挑選器要讀；**進頁**由前端 `permissionGuard` 擋，#1059）                                                                      |
+| `basic_operations`    | `attendance` `leaves` `daily-checkins` `contact-book` `class-logs` 的**寫入**；`contact-logs` 的寫入（與 `manage_students` **任一**即可，#1314 D2 —— 第一個「陣列＝任一」的 mount） |
+| `manage_finance`      | `invoices` `session-packs` `meals` `billing-runs` 的**全部**（讀也擋）；`billing-periods` `fee-templates` 的**寫入**（讀放給所有管理員：報名一律開單要選方案、跟家長講價錢，12-07） |
+| `view_reports`        | `reports` 的**全部**                                                                                                                                                                |
+| `manage_roles`        | 不在 `mount()` 上 —— 在 `lib/role-assignment.ts:47` 與 `routes/staff.ts:875/1144`                                                                                                   |
+| `manage_org_settings` | 不在 `mount()` 上 —— 在 `routes/org-settings.ts:84` 的 `writeRequiresAdmin`                                                                                                         |
+| `all_campuses`        | 不是閘，是**範圍**（`lib/campus-scope.ts:44`）                                                                                                                                      |
 
 **「全部」與「寫入」的差別解釋了矩陣**：只有 `manage_finance` 與 `view_reports` 連讀都擋，
 所以只有它們兩個需要 `permissionGuard`（否則進得去也是一片 403）。
@@ -172,10 +229,10 @@ updated: 2026-12-05
 
 ## 未驗與原因
 
-| 項目 | 原因 |
-| --- | --- |
-| 七個帳號的完整 20 條路由 | 只走了四條受守衛的。四個帳號走過完整清單，四次一致；前端只有六處讀 permission（上面那張表） |
-| **多重權限的組合** | fixture 是「一個帳號一個權限」。`view_reports + all_campuses` 這種組合**沒有帳號**，所以「在籍學生那張卡片會不會被分校窄化」只能用 `admin08` 與 DB 對照推得 |
-| teacher / parent | 那兩個角色不讀 `permissions`（`grep` 全庫零命中） |
-| 按下寫入鈕真的會 403 嗎 | **沒有按**（零寫入）。從 `mount()` 的宣告推得，留給寫入實按的窗口 |
-| 390 / 768 的側欄 | 側欄在窄寬度是底欄 +「更多」面板，**項目集合相同**（見 [[specs/sitemap/_shared/shell-layout]]），本輪只量 1024 |
+| 項目                     | 原因                                                                                                                                                        |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 七個帳號的完整 20 條路由 | 只走了四條受守衛的。四個帳號走過完整清單，四次一致；前端只有六處讀 permission（上面那張表）                                                                 |
+| **多重權限的組合**       | fixture 是「一個帳號一個權限」。`view_reports + all_campuses` 這種組合**沒有帳號**，所以「在籍學生那張卡片會不會被分校窄化」只能用 `admin08` 與 DB 對照推得 |
+| teacher / parent         | 那兩個角色不讀 `permissions`（`grep` 全庫零命中）                                                                                                           |
+| 按下寫入鈕真的會 403 嗎  | **沒有按**（零寫入）。從 `mount()` 的宣告推得，留給寫入實按的窗口                                                                                           |
+| 390 / 768 的側欄         | 側欄在窄寬度是底欄 +「更多」面板，**項目集合相同**（見 [[specs/sitemap/_shared/shell-layout]]），本輪只量 1024                                              |

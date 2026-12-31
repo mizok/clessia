@@ -3,7 +3,7 @@ title: 通知中心（管理員）
 summary: 查看系統通知與課務異動通知。
 category: spec
 status: active
-updated: 2026-10-16
+updated: 2026-12-31
 tags: [specs, admin, notifications]
 ---
 
@@ -36,12 +36,12 @@ tags: [specs, admin, notifications]
 
 ## 發布權限（#1686，2026-10-16 使用者裁定）
 
-- 發布公告要 `send_announcements`（人員管理的「發送通知」）。後端擋在 `POST /api/announcements`
+- 發布公告要 `send_announcements`（高級有，#3705）。後端擋在 `POST /api/announcements`
   這支路由上（`writeRequiresAdmin`），沒有就回 403；**不掛在 mount**，因為標已讀也是寫入，
   掛在 mount 會擋到兼任老師或家長的管理員。之後若新增編輯或刪除端點，要掛同一個 guard。
-- 沒有這個權限的管理員照樣進得了這一頁、看得到已發布的公告，只是看不到發布入口。
+- 沒有這個權限的管理員照樣進得了這一頁、看得到收到的通知；「發布公告」整個分頁不出現（#3705，取代原本的唯讀清單）。
+- 通知要去的頁自己進不去時，不放「看…」連結，只留文字。
 - 權限是 `*` 的管理員照 `hasPermission` 的語意也發得出去。
-- 上線時**沒有 backfill**（計畫席轉使用者裁定：現有管理員都不給，由人員管理勾選）。
 
 ## 資料依賴
 

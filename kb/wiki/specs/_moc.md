@@ -426,7 +426,7 @@ Links to: [[specs/sitemap/parent/dashboard]], [[specs/sitemap/parent/attendance]
 
 ## [[specs/sitemap/_shared/permission-matrix|權限變體矩陣（管理端）]]
 
-九個細部權限各自改變什麼 —— 側欄、進得去哪些頁、頁內按鈕、資料範圍；以及前端只擋四條路由這件事。
+管理員普通與高級各進得去哪些頁（由路由目錄產生），以及分級之前逐項權限的量測紀錄。
 
 Tags: `sitemap`, `_shared`, `admin`, `authorization`
 

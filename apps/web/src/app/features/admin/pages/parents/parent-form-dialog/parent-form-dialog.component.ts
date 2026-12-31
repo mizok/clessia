@@ -36,6 +36,21 @@ import { SystemClockService } from '@core/system-clock.service';
 import { BatchPlanFieldsComponent } from '../../enrollments/batch-plan-fields/batch-plan-fields.component';
 
 /**
+ * 編輯存檔時 Email 或電話改不了（#3705）：伺服器只回通用的一句，這裡講清楚為什麼、找誰。
+ * 擋下時什麼都沒存，填的內容留在畫面上，所以也講剩下的怎麼存。
+ */
+const EDIT_BLOCKED: Record<string, string> = {
+  OUT_OF_SCOPE:
+    '這位家長有孩子在別的分校，Email 要請看得到所有相關分校的管理員來改。你改的其他資料還在，把 Email 改回原本的就可以存。',
+  FORBIDDEN:
+    '這位家長也是管理員，他的 Email 和電話要請機構擁有者來改。你改的其他資料還在，把這兩格改回原本的就可以存。',
+  EXCEEDS_OWN:
+    '這位家長也是管理員，權限比你多，Email 要請機構擁有者來改。你改的其他資料還在，把 Email 改回原本的就可以存。',
+  OWNER_SELF_ONLY:
+    '這位家長就是機構擁有者，Email 和電話只有他本人能改。你改的其他資料還在，把這兩格改回原本的就可以存。',
+};
+
+/**
  * 新增模式的預填（#1245：從公開申請建立家長；#2899 一鍵轉入）。**不是 `parent`** —— 有 `parent` 就是編輯模式。
  */
 export interface ParentFormPrefill {
@@ -313,6 +328,7 @@ export class ParentFormDialogComponent {
     let message = '請稍後再試';
     if (code === 'DUPLICATE_EMAIL') message = '此 Email 已被使用';
     else if (code === 'DUPLICATE_PHONE') message = '此手機號碼已被使用';
+    else if (this.isEditMode() && code && EDIT_BLOCKED[code]) message = EDIT_BLOCKED[code];
     else if (code === 'CREATE_PARENT_FAILED') message = '建立帳號失敗，請稍後再試';
     // 其餘（PARENT_ALREADY_EXISTS、STAFF_NOT_ACTIVE、SELF_LINK_FORBIDDEN…）後端的訊息就是給人看的
     else if (err.error?.error) message = err.error.error;

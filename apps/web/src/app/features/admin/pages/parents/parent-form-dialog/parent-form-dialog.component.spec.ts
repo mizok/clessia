@@ -619,4 +619,56 @@ describe('ParentFormDialogComponent', () => {
     );
     TestBed.inject(DynamicDialogConfig).data = { parent: null };
   });
+
+  describe('編輯存檔時 Email 或電話改不了（#3705）', () => {
+    afterEach(() => {
+      configMock.data = { parent: null };
+    });
+
+    it.each([
+      ['OUT_OF_SCOPE', '這位家長有孩子在別的分校', '看得到所有相關分校的管理員'],
+      ['FORBIDDEN', '這位家長也是管理員', '請機構擁有者來改'],
+      ['EXCEEDS_OWN', '權限比你多', '請機構擁有者來改'],
+      ['OWNER_SELF_ONLY', '這位家長就是機構擁有者', '只有他本人能改'],
+    ])('%s：講原因與找誰，視窗不關、填的都還在，改回去能再存', (code, why, who) => {
+      configMock.data = {
+        parent: { id: 'p1', name: '王媽媽', email: 'old@example.com', phone: null, notes: null },
+      };
+      fixture = TestBed.createComponent(ParentFormDialogComponent);
+      const c = fixture.componentInstance as unknown as {
+        updateForm: (field: string, value: string) => void;
+        formData: () => { name: string; email: string; notes: string };
+        save: () => void;
+      };
+      parentsServiceMock.update.mockClear();
+      parentsServiceMock.update.mockReturnValueOnce(
+        throwError(() => ({ status: 403, error: { error: '伺服器那句', code } })) as never,
+      );
+      c.updateForm('name', '王美麗');
+      c.updateForm('email', 'new@example.com');
+      c.updateForm('notes', '週三才有空');
+      c.save();
+      fixture.detectChanges();
+
+      const text = (fixture.nativeElement as HTMLElement).textContent!;
+      expect(text).toContain(why);
+      expect(text).toContain(who);
+      expect(text).toContain('你改的其他資料還在');
+      expect(text).not.toContain('伺服器那句');
+      expect(closeMock).not.toHaveBeenCalled();
+      expect(c.formData()).toMatchObject({
+        name: '王美麗',
+        email: 'new@example.com',
+        notes: '週三才有空',
+      });
+
+      c.updateForm('email', 'old@example.com');
+      c.save();
+      expect(parentsServiceMock.update).toHaveBeenLastCalledWith(
+        'p1',
+        expect.objectContaining({ name: '王美麗', email: 'old@example.com', notes: '週三才有空' }),
+      );
+      expect(closeMock).toHaveBeenCalledTimes(1);
+    });
+  });
 });
