@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, _shared, admin, authorization]
 created: 2026-09-13
-updated: 2026-12-31
+updated: 2027-01-01
 ---
 
 # 權限變體矩陣（管理端）
@@ -315,7 +315,7 @@ updated: 2026-12-31
 | `basic_operations`    | `attendance` `leaves` `daily-checkins` `contact-book` `class-logs` 的**寫入**；`contact-logs` 的寫入（與 `manage_students` **任一**即可，#1314 D2 —— 第一個「陣列＝任一」的 mount） |
 | `manage_finance`      | `invoices` `session-packs` `meals` `billing-runs` 的**全部**（讀也擋）；`fee-templates` 的**全部**（讀也擋，#3705）；`billing-periods` 的**寫入**（讀放給所有管理員，沒有金額）     |
 | `view_reports`        | `reports` 的**全部**                                                                                                                                                                |
-| `manage_roles`        | 不在 `mount()` 上 —— 在 `lib/role-assignment.ts:47` 與 `routes/staff.ts:875/1144`                                                                                                   |
+| `manage_roles`        | 不在 `mount()` 上 —— 在 `lib/role-assignment.ts` 與 `routes/staff.ts`：開或改**管理員**才要，老師與機台不用（#3705）                                                                |
 | `manage_org_settings` | 不在 `mount()` 上 —— 在 `routes/org-settings.ts:84` 的 `writeRequiresAdmin`                                                                                                         |
 | `all_campuses`        | 不是閘，是**範圍**（`lib/campus-scope.ts:44`）                                                                                                                                      |
 

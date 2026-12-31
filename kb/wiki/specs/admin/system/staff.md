@@ -3,7 +3,7 @@ title: 人員管理
 summary: 管理管理員、老師帳號。
 category: spec
 status: active
-updated: 2026-12-31
+updated: 2027-01-01
 tags: [specs, admin, system, staff]
 ---
 
@@ -89,7 +89,11 @@ tags: [specs, admin, system, staff]
 
 ## 實作註記
 
-- 改人事資料需 `manage_staff`（API `mount` 層擋）；**指定角色與權限需 `manage_roles`**（`apps/api/src/lib/role-assignment.ts`）
+- 改人事資料需 `manage_staff`（API `mount` 層擋）；**指定角色與權限，只要跟管理員有關（原本是、或改完是）就需 `manage_roles`**
+  （`apps/api/src/lib/role-assignment.ts`）；開與改純老師、機台只要 `manage_staff`（#3705）
+- **服務分校可以空的條件**（#3705）：有「看全部分校」、而且不是老師的管理員。其他人至少一間，看改完之後的樣子
+  （拿掉「看全部分校」、加上老師角色時分校還空著 → 400 `CAMPUS_REQUIRED`）；角色、權限、分校都沒變就不檢查。
+  只管某幾校的管理員不能把別人的分校清空（403）
 - **任何人都不能改自己的權限**（連 `*` 也擋）—— 提權的路一定要經過另一個人。角色的例外（#1829，2026-10-22；12-05 收窄）：
   **只有機構擁有者**可以替自己加減老師角色（加 teacher 不會多任何權限），其他人改自己的角色一律擋。
   角色與權限都原樣送回時不算改（表單存檔永遠帶 roles，否則連改自己的姓名都 403）
@@ -98,4 +102,4 @@ tags: [specs, admin, system, staff]
   **API 不收 `*`**（送了＝400），只有開站腳本寫得出它。規則全文見 [[architecture/role-authorization]]「機構擁有者」。
   #1829 之前 GET 會把 `*` 濾掉，別人替這種帳號存檔就把它蓋成 `[]`
 - ~~不可指派權限給已有 manage_staff 權限的人~~：舊版防「權限無限擴張」的寫法，**已被上面兩條取代**（2026-10-02 核對，程式無此規則）
-- UI 沒有預先提示缺 `manage_roles`：送出後才顯示後端訊息「需要「管理角色權限」才能指定角色或權限」
+- UI 沒有預先提示缺 `manage_roles`：開或改管理員時，送出後才顯示後端訊息「需要「管理角色權限」才能指定角色或權限」

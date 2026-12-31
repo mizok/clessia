@@ -181,7 +181,10 @@ const CreateStaffSchema = z
     birthday: DateStringSchema.nullable().optional().openapi({ description: '生日（YYYY-MM-DD）' }),
     notes: z.string().max(2000).nullable().optional().openapi({ description: '備註' }),
     subjectIds: z.array(DbUuidSchema).optional().openapi({ description: '教學科目 IDs（老師用）' }),
-    campusIds: z.array(DbUuidSchema).min(1).openapi({ description: '服務分校 IDs' }),
+    campusIds: z.array(DbUuidSchema).openapi({
+      description:
+        '服務分校 IDs。有 `all_campuses`、不是老師的管理員可以是空的，其他人至少一間（#3705）',
+    }),
     roles: z
       .array(StaffRoleSchema)
       .min(1)
@@ -201,7 +204,10 @@ const UpdateStaffSchema = z
     birthday: DateStringSchema.nullable().optional(),
     notes: z.string().max(2000).nullable().optional(),
     subjectIds: z.array(DbUuidSchema).optional(),
-    campusIds: z.array(DbUuidSchema).min(1).optional(),
+    campusIds: z
+      .array(DbUuidSchema)
+      .optional()
+      .openapi({ description: '可以是空的條件同新增，看改完之後的角色與權限（#3705）' }),
     roles: z
       .array(AssignableStaffRoleSchema)
       .min(1)
@@ -640,6 +646,11 @@ async function staffTargetDenied(
   });
   return verdict.ok ? null : { error: verdict.message, code: verdict.code };
 }
+
+const CAMPUS_REQUIRED = {
+  error: '請至少選一個服務分校。只有看得到全部分校、又不是老師的管理員可以不選',
+  code: 'CAMPUS_REQUIRED',
+};
 
 async function checkUserIsAdmin(supabase: SupabaseClient, userId: string): Promise<boolean> {
   const { data } = await supabase
@@ -1375,14 +1386,13 @@ app.openapi(createRouteDef, async (c) => {
     body.email ??
     generatePlaceholderEmail(`kiosk-${crypto.randomUUID()}`, c.env.PLACEHOLDER_EMAIL_DOMAIN);
 
-  // 建立帳號一定會指定角色，所以一定要 `manage_roles` —— 否則「能建人」就等於
-  // 「能給自己開一個權限全開的帳號」。mount 那層的 `manage_staff` 只管到人事資料。
+  // 開管理員帳號要 `manage_roles` —— 否則「能建人」就等於「能給自己開一個權限全開的帳號」。
+  // 老師與機台發不出任何權限，`manage_staff`（mount）就夠（#3705）。
   const assignment = checkRoleAssignment({
     permissions: c.get('permissions') ?? [],
     requesterUserId,
     targetUserId: null,
-    // kiosk 只開得了打卡、發不出任何權限，建它不是提權 —— `manage_staff`（mount）就夠
-    touchesRoleAssignment: !isKiosk,
+    touchesRoleAssignment: body.roles.includes('admin'),
     // 新帳號沒有「原本的」權限，帶的全部都是發出去的（非 admin 的權限會被清空，見 normalizeAdminPermissions）
     grantedPermissions: body.roles.includes('admin') ? (body.permissions ?? []) : [],
   });
@@ -1405,8 +1415,13 @@ app.openapi(createRouteDef, async (c) => {
     return c.json({ error: '你的範圍受分校限制，不能發出「跨分校」權限', code: 'FORBIDDEN' }, 403);
   }
 
-  const campusesValid = await validateCampusIdsInOrg(supabase, orgId, body.campusIds);
-  if (!campusesValid) {
+  if (staffCampusUnassigned({ ...body, permissions: body.permissions ?? [] })) {
+    return c.json(CAMPUS_REQUIRED, 400);
+  }
+  if (
+    body.campusIds.length > 0 &&
+    !(await validateCampusIdsInOrg(supabase, orgId, body.campusIds))
+  ) {
     return c.json({ error: '分校資料不正確', code: 'INVALID_CAMPUSES' }, 400);
   }
 
@@ -1572,7 +1587,10 @@ app.openapi(createRouteDef, async (c) => {
     campus_id: campusId,
   }));
 
-  const { error: staffCampusError } = await supabase.from('staff_campuses').insert(campusRows);
+  const { error: staffCampusError } =
+    campusRows.length > 0
+      ? await supabase.from('staff_campuses').insert(campusRows)
+      : { error: null };
   if (staffCampusError) {
     await inOrg(supabase.from('staff').delete().eq('id', staffRow.id), orgId);
     await rollbackCreatedUser();
@@ -1760,7 +1778,7 @@ app.openapi(updateRoute, async (c) => {
   // 表單存檔永遠帶 roles；擁有者的 permissions 是 `["*"]`，送不回來（400），表單改他時不帶。
   const touchesRoleAssignment = body.roles !== undefined || body.permissions !== undefined;
   const prior =
-    touchesRoleAssignment || body.status !== undefined
+    touchesRoleAssignment || body.status !== undefined || body.campusIds !== undefined
       ? await loadRoleAssignment(supabase, userId)
       : undefined;
   const selfPrior = touchesRoleAssignment && userId === requesterUserId ? prior : undefined;
@@ -1781,13 +1799,15 @@ app.openapi(updateRoute, async (c) => {
     }
   }
 
-  // 改人事資料是 `manage_staff`（mount 擋過了）；**指定角色與權限是 `manage_roles`**，
-  // 而且不論有什麼權限都不能改自己 —— 提權的路要經過另一個人；也只能發出自己有的權限。
+  // 改人事資料是 `manage_staff`（mount 擋過了）；**跟管理員角色有關的指定要 `manage_roles`**
+  // （原本是、或改完是管理員；純老師的不用，#3705），而且不論有什麼權限都不能改自己 ——
+  // 提權的路要經過另一個人；也只能發出自己有的權限。
   const assignment = checkRoleAssignment({
     permissions: c.get('permissions') ?? [],
     requesterUserId,
     targetUserId: userId,
-    touchesRoleAssignment,
+    touchesRoleAssignment:
+      touchesRoleAssignment && [...(prior?.roles ?? []), ...(body.roles ?? [])].includes('admin'),
     grantedPermissions,
     selfPrior,
     nextRoles: body.roles,
@@ -1801,6 +1821,32 @@ app.openapi(updateRoute, async (c) => {
     return c.json({ error: '你的範圍受分校限制，不能發出「跨分校」權限', code: 'FORBIDDEN' }, 403);
   }
 
+  // 分校可以空 ⇔ 看得到全部分校、不是老師的管理員（`staffCampusUnassigned`）。看**改完之後**的樣子：
+  // 拿掉「看全部分校」、加上老師角色而分校還空著也要擋，不然會多出沒有任何分校範圍的管理員（#3705）。
+  // 三樣都沒變就不問：表單每次都帶全部欄位，本來就沒分校的人改姓名電話要存得了。
+  if (prior && !body.campusIds?.length) {
+    const { data: links, error: linksError } = await supabase
+      .from('staff_campuses')
+      .select('campus_id')
+      .eq('staff_id', id);
+    if (linksError) throw new Error(`staff_campuses 讀取失敗：${linksError.message}`);
+    const current = (links ?? []).map((link) => link.campus_id as string);
+    const next = {
+      roles: body.roles ?? prior.roles,
+      permissions: body.permissions ?? prior.permissions,
+      campusIds: body.campusIds ?? current,
+    };
+    const changed =
+      !sameSet(next.roles, prior.roles) ||
+      !sameSet(next.permissions, prior.permissions) ||
+      !sameSet(next.campusIds, current);
+    if (changed && staffCampusUnassigned(next)) return c.json(CAMPUS_REQUIRED, 400);
+    // 只管某幾校的人不能把別人的分校清空：對方有「看全部分校」的話，清空後他就再也看不到這個人
+    if (changed && next.campusIds.length === 0 && getCampusScope(c) !== null) {
+      return c.json({ error: '你的範圍受分校限制，不能清空服務分校', code: 'FORBIDDEN' }, 403);
+    }
+  }
+
   if (body.campusIds !== undefined) {
     // **這是自我提權那條路。** `campusScope` 直接來自請求者自己的 `staff_campuses`
     // （middleware/auth.ts:140-150），而上面的 `checkRoleAssignment` 只在動 roles /
@@ -1811,8 +1857,10 @@ app.openapi(updateRoute, async (c) => {
       return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
     }
 
-    const campusesValid = await validateCampusIdsInOrg(supabase, orgId, body.campusIds);
-    if (!campusesValid) {
+    if (
+      body.campusIds.length > 0 &&
+      !(await validateCampusIdsInOrg(supabase, orgId, body.campusIds))
+    ) {
       return c.json({ error: '分校資料不正確', code: 'INVALID_CAMPUSES' }, 400);
     }
   }
@@ -1866,9 +1914,10 @@ app.openapi(updateRoute, async (c) => {
       campus_id: campusId,
     }));
 
-    const { error: insertCampusLinksError } = await supabase
-      .from('staff_campuses')
-      .insert(campusRows);
+    const { error: insertCampusLinksError } =
+      campusRows.length > 0
+        ? await supabase.from('staff_campuses').insert(campusRows)
+        : { error: null };
 
     if (insertCampusLinksError) {
       return c.json(
