@@ -123,15 +123,15 @@ export class SessionRescheduleDialogComponent implements OnInit {
   }
 
   /** 日期或時間改了就重查；還在選的時候不送 */
-  protected loadMeals(): void {
+  private loadMeals(): void {
     const s = this.session();
     const { newSessionDate, newStartTime, newEndTime } = this.form.value;
     const date = newSessionDate ? format(newSessionDate, 'yyyy-MM-dd') : '';
     const start = newStartTime ? format(newStartTime, 'HH:mm') : '';
     const end = newEndTime ? format(newEndTime, 'HH:mm') : '';
     const key = `${date} ${start} ${end}`;
-    // 只改原因不用重查
-    if (key === this.mealsKey && this.meals.status() !== 'failed') return;
+    // 只改原因不用重查，查不到時也一樣
+    if (key === this.mealsKey) return;
     this.mealsKey = key;
     if (!s || !date || date === s.sessionDate || !start || start >= end) {
       this.meals.clear();
@@ -145,6 +145,12 @@ export class SessionRescheduleDialogComponent implements OnInit {
     );
   }
   private mealsKey = '';
+
+  /** 日期時間沒改也重查：按「再試一次」、送出時名單變了 */
+  protected reloadMeals(): void {
+    this.mealsKey = '';
+    this.loadMeals();
+  }
 
   private loadTargetDateSessions(date: Date): void {
     const s = this.session();
@@ -242,8 +248,7 @@ export class SessionRescheduleDialogComponent implements OnInit {
           this.isSubmitting.set(false);
           if (isMealsChanged(err)) {
             this.meals.changed.set(true);
-            this.mealsKey = '';
-            this.loadMeals();
+            this.reloadMeals();
           } else {
             this.submitError.set(operationErrorMessage(err, '調課'));
           }

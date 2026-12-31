@@ -288,17 +288,27 @@ describe('SessionRescheduleDialogComponent', () => {
       expect(submitButton().disabled).toBe(false);
     });
 
-    it('那天撞堂：直接寫原因，不能送；再試一次會重查', () => {
+    it('那天撞堂：直接寫原因，不能送；打原因不會重查，改日期、時間或再試一次才會', () => {
       preview.mockReturnValue(throwError(() => ({ status: 409, error: { error: '老師撞堂' } })));
       move('2026-03-23');
       expect(el().textContent).toContain('老師撞堂');
       expect(submitButton().disabled).toBe(true);
+      component.form.controls.reason.setValue('老師請假');
+      vi.advanceTimersByTime(300);
+      expect(preview).toHaveBeenCalledTimes(1);
+      move('2026-03-24');
+      expect(preview).toHaveBeenCalledTimes(2);
+      component.form.controls.newStartTime.setValue(new Date(2026, 2, 24, 8, 0));
+      vi.advanceTimersByTime(300);
+      expect(preview).toHaveBeenCalledTimes(3);
+      expect(preview.mock.lastCall!.slice(1, 3)).toEqual(['2026-03-24', '08:00']);
       preview.mockReturnValue(of({}));
       [...el().querySelectorAll('button')]
         .find((b) => b.textContent!.includes('再試一次'))!
         .click();
       vi.advanceTimersByTime(300);
       fixture.detectChanges();
+      expect(preview).toHaveBeenCalledTimes(4);
       expect(submitButton().disabled).toBe(false);
     });
 
