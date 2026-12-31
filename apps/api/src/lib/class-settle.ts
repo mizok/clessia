@@ -284,9 +284,12 @@ function missedOf(
     cover.period,
   );
   // 提早收的班，結束日以後又單獨復課的：`payableSessions` 對讀到班結束的人不看日期，這裡要自己看。
+  // 班後來恢復到他結束日之後的不用，那時已經看實際日期（重新報名的人上得到，不能又列來退）。
   // 有名單的已經照名單判過（#3471）；上到原本結束日、只是調到後面的照收，不算
   const revived = (s: PeriodSession) =>
     early &&
+    enrollment.class_end !== null &&
+    enrollment.class_end <= end &&
     s.state !== 'cancelled' &&
     s.attendeeIds === null &&
     dayOf(s) > end &&

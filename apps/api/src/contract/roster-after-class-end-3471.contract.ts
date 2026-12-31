@@ -650,8 +650,9 @@ run('#3471 班結束之後的課認名單', () => {
       revoked,
     });
     /** 1 月上 3 堂，1/27 調到 2/10 也來了。`packs`＝舊的每包 [買幾堂, 最後收回幾堂] */
-    it.each<[string, number[][], Decision[], number[]]>([
+    it.each<[string, number[][], Decision[], number[], pending?: boolean]>([
       ['少收 → 上課：扣新的', [[10, 7]], [waive('2026-02-01')], [0, 9]],
+      ['少收 → 上課，新的還沒繳費：一樣扣新的', [[10, 7]], [waive('2026-02-01')], [0, 9], true],
       [
         '少收 → 上課 → 改照收：還是新的',
         [[10, 0]],
@@ -690,8 +691,10 @@ run('#3471 班結束之後的課認名單', () => {
         [waive('2026-02-01', undefined, 1)],
         [0, 9],
       ],
-    ])('舊包的例外，%s', async (_, packs, decisions, expected) => {
+    ])('舊包的例外，%s', async (_, packs, decisions, expected, pending) => {
       const w = await rejoined('session_pack', 'session_pack');
+      if (pending)
+        await q("update enrollments set status = 'pending_payment' where id = $1", [w.again.id]);
       await q("update sessions set start_time = '15:00', end_time = '16:00' where id = $1", [
         w.feb,
       ]);
@@ -717,6 +720,50 @@ run('#3471 班結束之後的課認名單', () => {
       await came(w.old, w.ids);
       expect(await left(w.old, w.again)).toEqual(expected);
     });
+
+    it('新的還沒繳費，2/8 調到 2/10、名單有他、點有來：扣新的，不扣舊的', async () => {
+      const w = await rejoined('session_pack', 'session_pack');
+      await q("update enrollments set status = 'pending_payment' where id = $1", [w.again.id]);
+      await buy(w.old);
+      await buy(w.again);
+      await move(w.feb, '2026-02-08', FEB, [w.old.student]);
+      await came(w.old, [w.feb]);
+      expect(await left(w.old, w.again)).toEqual([10, 9]);
+    });
+
+    /** 班原定 1/30 結束、1/15 提早收、後來恢復到 2/28；他沒回來。`first`＝1/15 以前那堂 */
+    const cutShort = async (how: '調課' | '停課補全班') => {
+      const c = await january();
+      const first = c.ids.filter((_, i) => JAN[i]! <= '2026-01-15').at(-1)!;
+      const day = JAN.filter((d) => d <= '2026-01-15').at(-1)!;
+      const old = await enroll(c.klass, { to: END });
+      await bill(old);
+      await endEarly(c.klass, '2026-01-15');
+      await extend(c.klass);
+      if (how === '調課') await move(first, day, MADE, null);
+      else {
+        await q("update sessions set status = 'cancelled' where id = $1", [first]);
+        const makeup = await session(c.klass, MADE);
+        await q('update sessions set makeup_for_session_id = $2 where id = $1', [makeup, first]);
+      }
+      const lists = async () => ({
+        settle: (await missed(c.klass, old, '2026-02-20')).filter((date) => date === MADE).length,
+        cancelled: (await unmade(c.klass, old)).filter((id) => id === first).length,
+      });
+      return { ...c, old, lists };
+    };
+
+    it.each(['調課', '停課補全班'] as const)(
+      '提早收的班恢復後，1 月那堂%s到 2/3、沒有名單：重新報名的上得到，兩張都不列；沒重新報名的還在班結束名單',
+      async (how) => {
+        const back = await cutShort(how);
+        await enroll(back.klass, { student: back.old.student, from: '2026-02-01' });
+        expect(await back.lists()).toEqual({ settle: 0, cancelled: 0 });
+
+        const gone = await cutShort(how);
+        expect(await gone.lists()).toEqual({ settle: 1, cancelled: 0 });
+      },
+    );
 
     it('上課前請假：1/27 調到 2/3 只在停課沒補課列一次、掛舊的；2/8 調到 2/10 是新的平常課，不問', async () => {
       const w = await rejoined('monthly', 'monthly');

@@ -474,11 +474,11 @@ export function payableSessions(
     enrollment.others.some(
       (o) => o.effectiveFrom < from && coversSession(o, date) && leftWithClass(o),
     );
+  /** 那天有效的新報名（待繳費、停權的也算） */
+  const newerOn = (date: string) =>
+    enrollment.others.filter((o) => o.effectiveFrom > from && coversSession(o, date));
   /** 那天他有新的報名，來得了 */
-  const reenrolled = (date: string) =>
-    enrollment.others.some(
-      (o) => o.effectiveFrom > from && coversSession(o, date) && pauseOn(o, date) !== 'suspended',
-    );
+  const reenrolled = (date: string) => newerOn(date).some((o) => pauseOn(o, date) !== 'suspended');
   /** 班結束之後、名單上有他的那堂（同點名名單） */
   const listedAfterEnd = (s: CountedSession) =>
     s.actualDate !== null &&
@@ -507,7 +507,7 @@ export function payableSessions(
     const actual = s.actualDate ?? s.originalDate;
     if (listedAfterEnd(s)) {
       // 2/8 調到 2/10：重新報名之後的課，算新的那筆
-      if (s.originalDate > to! && reenrolled(actual)) return false;
+      if (s.originalDate > to! && newerOn(actual).length > 0) return false;
       return actual >= from && !inGap(actual);
     }
     if (absent) return false;

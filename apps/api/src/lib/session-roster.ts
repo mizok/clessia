@@ -73,11 +73,11 @@ export const LEFT_WITH_CLASS_SQL = `(e.effective_to is not null and exists (
                    or xs.effective_to >= xr.class_end_date_before end)
   and ${NO_OPEN_PLAN_SQL})`;
 
-/** 同一班又重新報名，這堂（`s`）那天新的那筆有效 */
-const REENROLLED_THAT_DAY_SQL = `exists (
+/** 同一班又重新報名，這堂（`s`）那天新的那筆有效。點名不認待繳費的，算錢要認（同 `PayableEnrollment.others`） */
+const reenrolledThatDay = (statuses: string) => `exists (
   select 1 from public.enrollments xe
    where xe.class_id = e.class_id and xe.student_id = e.student_id and xe.id <> e.id
-     and xe.status in ('active', 'suspended', 'withdrawal') and xe.effective_from <= s.session_date
+     and xe.status in (${statuses}) and xe.effective_from <= s.session_date
      and (xe.effective_to >= s.session_date or (xe.effective_to is null and xe.status <> 'withdrawal')))`;
 
 /** 他（報名 `e`）跟著班結束，而這堂（`s`）在他結束日之後（#3471）；不看有沒有重新報名。JS 版是 `endedWithClassBefore`（條件的說明在那裡） */
@@ -94,7 +94,8 @@ const AFTER_OWN_END_SQL = `(e.effective_to < s.session_date and exists (
  * 同上，給點名用，兩版用同一組例子對（`contract/roster-after-class-end-3471.contract.ts`）。
  * 多一個 JS 版看不到的：同一班又重新報名、那天新的那筆有效，名單上只留新的
  */
-export const ENDED_WITH_CLASS_BEFORE_SQL = `(${AFTER_OWN_END_SQL} and not ${REENROLLED_THAT_DAY_SQL})`;
+export const ENDED_WITH_CLASS_BEFORE_SQL = `(${AFTER_OWN_END_SQL}
+  and not ${reenrolledThatDay("'active', 'suspended', 'withdrawal'")})`;
 
 const originalDaySql = (alias: string) => `coalesce(
   (select sc.original_session_date from public.schedule_changes sc
@@ -111,7 +112,8 @@ export const ORIGINAL_DAY_SQL = `coalesce(
  * 新期間內的課（2/8 調到 2/10）是新的那筆的平常課
  */
 export const MAKEUP_AFTER_OWN_END_SQL = `(${AFTER_OWN_END_SQL}
-  and (${ORIGINAL_DAY_SQL} <= e.effective_to or not ${REENROLLED_THAT_DAY_SQL}))`;
+  and (${ORIGINAL_DAY_SQL} <= e.effective_to
+       or not ${reenrolledThatDay("'active', 'suspended', 'withdrawal', 'pending_payment'")}))`;
 
 /**
  * 這堂課（`s`）在報名（`e`）的生效區間裡，不管停沒停；有補課名單的還要在名單上（#3471）——

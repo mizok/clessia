@@ -88,9 +88,12 @@ const OLD_KEEPS_SQL = `(${LEFT_WITH_CLASS_SQL}
 
 /**
  * `s` 這堂是別筆報名的（`$7`＝這筆）：先看 `OLD_KEEPS_SQL`，沒有的算那天有效的那筆；都有的算先報名的。
- * 兩筆都沒蓋到的照舊算。待繳費的也認：繳費前「有來」照扣，不認的話舊的那包也會扣
+ * 班結束後靠名單才算到的，排在報名期間真的蓋到那天的後面（2/8 調到 2/10 有勾他，扣新的）。兩筆都沒蓋到的照舊算。
+ * 待繳費的也認：繳費前「有來」照扣，不認的話舊的那包也會扣
  */
-const enrollmentRank = `(case when ${OLD_KEEPS_SQL} then 2 when ${COVERS_SESSION_SQL} then 1 else 0 end)`;
+const enrollmentRank = `(case when ${OLD_KEEPS_SQL} then 3
+  when not ${COVERS_SESSION_SQL} then 0
+  when e.effective_to is null or s.session_date <= e.effective_to then 2 else 1 end)`;
 const OTHER_ENROLLMENT_SQL = `exists (
   select 1 from (
     select ${enrollmentRank} as rank, e.effective_from, e.created_at, e.id from public.enrollments e
