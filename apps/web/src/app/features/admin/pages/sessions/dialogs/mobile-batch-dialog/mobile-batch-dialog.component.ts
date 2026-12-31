@@ -5,6 +5,7 @@ import {
   inject,
   OnInit,
   signal,
+  type WritableSignal,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { SelectModule } from 'primeng/select';
@@ -16,6 +17,12 @@ import type { Session } from '@core/sessions.service';
 import type { Staff } from '@core/staff.service';
 import { batchAction } from '../../components/session-batch/session-batch.component';
 import { SessionsActionsService } from '../../services/sessions-actions.service';
+import type { Subscription } from 'rxjs';
+import { SessionMealPicksComponent } from '../../components/session-meal-picks/session-meal-picks.component';
+import {
+  SessionMealsState,
+  isMealsChanged,
+} from '../../components/session-meal-picks/session-meals-state';
 
 export type MobileBatchMode = 'assign' | 'time' | 'cancel' | 'uncancel' | 'move' | 'sub';
 
@@ -53,6 +60,7 @@ import { operationErrorMessage } from '@shared/utils/api-error.util';
     FormsModule,
     SelectModule,
     InputTextModule,
+    SessionMealPicksComponent,
   ],
   templateUrl: './mobile-batch-dialog.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -83,6 +91,8 @@ export class MobileBatchDialogComponent implements OnInit {
   }));
   protected readonly batchPreview = signal<BatchAssignResult | BatchActionResult | null>(null);
   protected readonly batchLoading = signal(false);
+  /** 預覽帶回來的餐（#3479） */
+  protected readonly meals = new SessionMealsState();
 
   protected readonly processableCount = computed(() => {
     const preview = this.batchPreview();
@@ -129,6 +139,20 @@ export class MobileBatchDialogComponent implements OnInit {
     return `${m}/${d} 週${WEEKDAY[new Date(y, m - 1, d).getDay()]}`;
   }
 
+  /** 要改成什麼變了，剛才的預覽就不算數，要重新按「預覽」 */
+  protected change<T>(field: WritableSignal<T>, value: T): void {
+    field.set(value);
+    // 還在讀的也不算數，不然晚到的舊結果會蓋回來
+    if (this.previewing && !this.previewing.closed) {
+      this.previewing.unsubscribe();
+      this.batchLoading.set(false);
+    }
+    this.batchPreview.set(null);
+    this.meals.clear();
+  }
+
+  private previewing: Subscription | undefined;
+
   protected runPreview(): void {
     const ids = this.sessionIds();
     if (ids.length === 0) return;
@@ -137,13 +161,15 @@ export class MobileBatchDialogComponent implements OnInit {
     const obs = this.sessionsActionsService.previewBatch(this.toBatchRequest());
     if (!obs) return;
 
-    obs.subscribe({
+    this.previewing = obs.subscribe({
       next: (result) => {
         this.batchPreview.set(result);
+        this.meals.show('meals' in result ? result.meals : undefined);
         this.batchLoading.set(false);
       },
       error: (err: unknown) => {
         this.batchLoading.set(false);
+        this.batchPreview.set(null); // 重查失敗時，舊的預覽不能再送
         const detail = operationErrorMessage(err, '預覽');
         this.messageService.add({ severity: 'error', summary: '沒能預覽', detail });
       },
@@ -155,7 +181,11 @@ export class MobileBatchDialogComponent implements OnInit {
     if (ids.length === 0) return;
     this.batchLoading.set(true);
 
-    const obs = this.sessionsActionsService.applyBatch(this.toBatchRequest());
+    this.meals.changed.set(false);
+    const obs = this.sessionsActionsService.applyBatch({
+      ...this.toBatchRequest(),
+      meals: this.meals.choice(),
+    });
     if (!obs) return;
 
     obs.subscribe({
@@ -176,6 +206,11 @@ export class MobileBatchDialogComponent implements OnInit {
       },
       error: (err: unknown) => {
         this.batchLoading.set(false);
+        if (isMealsChanged(err)) {
+          this.meals.changed.set(true);
+          this.runPreview();
+          return;
+        }
         const detail = operationErrorMessage(err, '批次操作');
         this.messageService.add({ severity: 'error', summary: '批次操作沒有完成', detail });
       },

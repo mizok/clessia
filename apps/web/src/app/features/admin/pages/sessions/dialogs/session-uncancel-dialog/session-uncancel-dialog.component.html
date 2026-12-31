@@ -1,0 +1,32 @@
+<app-dialog-frame title="恢復上課" (closed)="close()">
+  @if (submitError()) {
+    <app-inline-notice
+      severity="error"
+      [detail]="submitError()"
+      (dismissed)="submitError.set(null)"
+    />
+  }
+  <p class="m-0 text-base leading-relaxed text-zinc-700" data-part="dialog-lead">
+    恢復 {{ session.className }} {{ when }} {{ session.startTime }} 上課？家長會收到恢復通知。
+  </p>
+  <app-session-meal-picks [meals]="meals" (retry)="loadMeals()" />
+
+  <ng-container dialogFoot>
+    <button
+      type="button"
+      class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
+      (click)="close()"
+    >
+      不恢復
+    </button>
+    <button
+      type="button"
+      class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"
+      data-testid="op-submit"
+      [disabled]="isSubmitting() || !meals.ready()"
+      (click)="submit()"
+    >
+      {{ isSubmitting() ? '處理中…' : '恢復上課' }}
+    </button>
+  </ng-container>
+</app-dialog-frame>

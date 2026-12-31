@@ -273,10 +273,47 @@ export interface BatchTimeInput {
   readonly dryRun?: boolean;
 }
 
+/** 停課、調課、恢復上課那天的一份餐（#3479；同後端 `lib/session-meals.ts`） */
+export interface SessionMeal {
+  readonly mealId: string;
+  readonly studentName: string;
+  readonly date: string;
+  readonly today: boolean;
+  readonly trialOnly: boolean;
+  /** 餐訂在哪一校；跟 `classCampusName`（他那班的分校）不同＝訂在別校 */
+  readonly campusName: string;
+  readonly classCampusName: string;
+}
+/** 預覽回的：要問行政的餐 */
+export interface SessionMealPlan {
+  /** 那天沒課了、可以取消的；`elsewhere`＝還有課的別校 */
+  readonly cancellable: readonly (SessionMeal & { readonly elsewhere: readonly string[] })[];
+  /** 已經開進帳單，這裡不能取消 */
+  readonly billed: readonly SessionMeal[];
+  /** 之前因為沒課取消、現在又有課的；`restoreCampusName`＝訂回會訂在哪一校 */
+  readonly restorable: readonly (SessionMeal & {
+    readonly onLeave: boolean;
+    readonly restoreCampusName: string;
+  })[];
+}
+/** 列出來的每一份都要有答案，少一份多一份都回 409 `MEALS_CHANGED` */
+export interface SessionMealChoice {
+  readonly cancel: readonly string[];
+  readonly keep: readonly string[];
+  readonly restore: readonly string[];
+  readonly drop: readonly string[];
+}
+/** 單堂停課、調課的回應；預覽（`dryRun`）才有 `meals` */
+export interface SessionChangeResult {
+  readonly success: boolean;
+  readonly meals?: SessionMealPlan;
+}
+
 export interface BatchCancelInput {
   readonly sessionIds: string[];
   readonly reason?: string;
   readonly dryRun?: boolean;
+  readonly meals?: SessionMealChoice;
 }
 
 /** `PATCH /sessions/batch-substitute`（#1110）：逐堂留代課紀錄；dryRun 預設 true */
@@ -296,6 +333,7 @@ export interface BatchRescheduleInput {
   readonly endTime?: string;
   readonly reason?: string;
   readonly dryRun?: boolean;
+  readonly meals?: SessionMealChoice;
 }
 
 export interface BatchSessionConflict {
@@ -316,6 +354,8 @@ export interface BatchActionResult {
   readonly dryRun: boolean;
   /** 恢復上課才有：刷過卡的學生出勤沒補到幾位（#3229）。沒帶＝都補好；null＝有失敗但不知道幾位 */
   readonly attendanceBackfillFailed?: number | null;
+  /** 停課、改到別天、恢復上課的預覽才有：那天的餐（#3479） */
+  readonly meals?: SessionMealPlan;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -469,8 +509,22 @@ export class SessionsService {
     return this.http.get<{ data: SessionHistoryEntry[] }>(`${this.endpoint}/${sessionId}/changes`);
   }
 
-  cancel(sessionId: string, reason?: string): Observable<{ success: boolean }> {
-    return this.http.post<{ success: boolean }>(`${this.endpoint}/${sessionId}/cancel`, { reason });
+  cancel(
+    sessionId: string,
+    reason?: string,
+    meals?: SessionMealChoice,
+  ): Observable<SessionChangeResult> {
+    return this.http.post<SessionChangeResult>(`${this.endpoint}/${sessionId}/cancel`, {
+      reason,
+      meals,
+    });
+  }
+
+  /** 停課前先看那天的餐，什麼都不寫（#3479） */
+  previewCancel(sessionId: string): Observable<SessionChangeResult> {
+    return this.http.post<SessionChangeResult>(`${this.endpoint}/${sessionId}/cancel`, {
+      dryRun: true,
+    });
   }
 
   /** 這堂課可以補哪幾堂停課（同班、尚未被補過）。**不分頁** —— 消費端是下拉 */
@@ -558,12 +612,29 @@ export class SessionsService {
     newStartTime: string,
     newEndTime: string,
     reason?: string,
-  ): Observable<{ success: boolean }> {
-    return this.http.post<{ success: boolean }>(`${this.endpoint}/${sessionId}/reschedule`, {
+    meals?: SessionMealChoice,
+  ): Observable<SessionChangeResult> {
+    return this.http.post<SessionChangeResult>(`${this.endpoint}/${sessionId}/reschedule`, {
       newSessionDate,
       newStartTime,
       newEndTime,
       reason,
+      meals,
+    });
+  }
+
+  /** 調課前先看那天的餐，什麼都不寫（#3479） */
+  previewReschedule(
+    sessionId: string,
+    newSessionDate: string,
+    newStartTime: string,
+    newEndTime: string,
+  ): Observable<SessionChangeResult> {
+    return this.http.post<SessionChangeResult>(`${this.endpoint}/${sessionId}/reschedule`, {
+      newSessionDate,
+      newStartTime,
+      newEndTime,
+      dryRun: true,
     });
   }
 
@@ -581,7 +652,11 @@ export class SessionsService {
     return this.http.patch<BatchActionResult>(`${this.endpoint}/batch-cancel`, input);
   }
 
-  batchUncancel(input: { sessionIds: string[]; dryRun?: boolean }): Observable<BatchActionResult> {
+  batchUncancel(input: {
+    sessionIds: string[];
+    dryRun?: boolean;
+    meals?: SessionMealChoice;
+  }): Observable<BatchActionResult> {
     return this.http.patch<BatchActionResult>(`${this.endpoint}/batch-uncancel`, input);
   }
 

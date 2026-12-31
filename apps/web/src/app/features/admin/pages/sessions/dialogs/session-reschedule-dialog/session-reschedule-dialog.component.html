@@ -92,6 +92,12 @@
         />
       </div>
     </div>
+    <app-session-meal-picks
+      [meals]="meals"
+      action="調課"
+      [reorder]="reorder()"
+      (retry)="loadMeals()"
+    />
     <div class="session-op-form__field">
       <label for="rescheduleReason" class="session-op-form__label">調課原因（選填）</label>
       <textarea
@@ -117,7 +123,7 @@
       form="session-reschedule-form"
       class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid px-4 text-md leading-normal font-semibold whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50 wide:h-9 border-accent-vivid bg-accent-vivid text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2"
       data-testid="op-submit"
-      [disabled]="form.invalid || isSubmitting()"
+      [disabled]="form.invalid || isSubmitting() || !meals.ready()"
     >
       {{ isSubmitting() ? '處理中…' : '確認調課' }}
     </button>

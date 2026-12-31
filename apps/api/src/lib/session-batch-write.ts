@@ -113,7 +113,7 @@ export async function writeSessionBatch(
     readonly moved?: { readonly recordedBy: string; readonly before: readonly SessionSlot[] };
     /** 這批是復課：這幾堂收班留下的 0 元紀錄、停課選的「不退」一起清（#3469）；別的批次不給 */
     readonly uncancelledBy?: { readonly userId: string; readonly userName: string | null };
-    /** 停課、調課、恢復上課那天的餐照行政選的寫（#3479）；沒帶就不動餐 */
+    /** 停課、調課、恢復上課那天的餐照行政選的寫（#3479）；別的批次不給 */
     readonly meals?: {
       readonly batchId: string;
       readonly today: string;

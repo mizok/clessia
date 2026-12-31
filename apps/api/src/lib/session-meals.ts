@@ -31,6 +31,8 @@ export interface SessionMeal {
   readonly trialOnly: boolean;
   /** 餐訂在哪一校。可能不是這堂課的分校，也可能是操作者看不到的別校 */
   readonly campusName: string;
+  /** 他那班（`classId`）在哪一校。跟 `campusName` 不同＝餐訂在別校 */
+  readonly classCampusName: string;
 }
 
 export interface SessionMealPlan {
@@ -114,11 +116,14 @@ interface MealRow {
   class_id: string;
   trial_only: boolean;
   campus_name: string;
+  class_campus_name: string;
 }
 
 const COLUMNS = `m.id::text as id, m.student_id::text as student_id, st.name, m.meal_date::text as date,
   m.meal_date = $3::date as today, p.class_id::text as class_id, p.trial_only,
-  (select cp.name from public.campuses cp where cp.id = m.campus_id) as campus_name`;
+  (select cp.name from public.campuses cp where cp.id = m.campus_id) as campus_name,
+  (select cp.name from public.classes cc join public.campuses cp on cp.id = cc.campus_id
+    where cc.id = p.class_id) as class_campus_name`;
 
 const toMeal = (r: MealRow): SessionMeal => ({
   mealId: r.id,
@@ -129,6 +134,7 @@ const toMeal = (r: MealRow): SessionMeal => ({
   classId: r.class_id,
   trialOnly: r.trial_only,
   campusName: r.campus_name,
+  classCampusName: r.class_campus_name,
 });
 
 const slotsJson = (changes: readonly SessionDayChange[], side: 'from' | 'to') =>
