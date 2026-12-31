@@ -651,7 +651,7 @@ function createAttendanceUpsertQuery() {
 describe('toEnrollmentResponse', () => {
   const toEnrollmentResponse = (enrollmentsRoute as Record<string, unknown>)[
     'toEnrollmentResponse'
-  ] as ((row: Record<string, unknown>) => Record<string, unknown>) | undefined;
+  ] as ((row: Record<string, unknown>, finance?: boolean) => Record<string, unknown>) | undefined;
 
   const baseRow = {
     id: '00000000-0000-0000-0000-000000000001',
@@ -699,12 +699,21 @@ describe('toEnrollmentResponse', () => {
    * 不轉的話前端拿到 "4500" 做加總會變成字串串接。
    */
   it('把計費欄位帶出來，金額轉成 number', () => {
-    const result = toEnrollmentResponse?.({ ...baseRow, attendances: [] });
+    const result = toEnrollmentResponse?.({ ...baseRow, attendances: [] }, true);
 
     expect(result?.['billingMode']).toBe('monthly');
     expect(result?.['feeTemplateId']).toBe('00000000-0000-0000-0000-0000000000ff');
     expect(result?.['agreedAmount']).toBe(4500);
     expect(result?.['adjustmentNote']).toBe('舊生續讀，老闆同意折 500');
+  });
+
+  it('沒有財務管理權限：談定金額與調整原因是 null，其他欄照舊（#3705）', () => {
+    const row = { ...baseRow, attendances: [] };
+    expect(toEnrollmentResponse?.(row)).toEqual({
+      ...toEnrollmentResponse?.(row, true),
+      agreedAmount: null,
+      adjustmentNote: null,
+    });
   });
 
   // 「還沒決定計費方式」是真實狀態 —— 四個欄位都可以是空的，不能因此炸掉或給預設值

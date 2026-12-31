@@ -3,7 +3,7 @@ title: 人員管理
 summary: 管理管理員、老師帳號。
 category: spec
 status: active
-updated: 2026-12-30
+updated: 2026-12-31
 tags: [specs, admin, system, staff]
 ---
 
@@ -14,8 +14,8 @@ tags: [specs, admin, system, staff]
 **分組**: 系統設定
 
 > 2026-10-02 使用者裁決（#1059，推翻 #1027 的暫定「任何管理員可進可讀」）：只有能管人員的管理員進得了這頁。
-> **API 讀取對其他管理員仍開放** —— 排課指派、代課、人員挑選器等對話框要讀人員清單（`apps/api/src/index.ts` 的 `mount('/api/staff', …, { write: 'manage_staff' })` 只擋寫）。
-> 若要連讀取也鎖，得先把挑選器改用另一支精簡端點，另案。
+> **API 讀取**（#3705）：沒有 `manage_staff` 的管理員打 `GET /api/staff` 只拿得到老師的姓名、狀態、服務分校、科目
+> （課表的老師下拉要用），沒有 `summary`，搜尋只比姓名；`GET /api/staff/:id` 403。
 
 ## 核心目的
 

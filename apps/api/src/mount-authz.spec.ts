@@ -1,9 +1,9 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { PERMISSIONS } from './lib/permissions';
+import { ADVANCED_PERMISSIONS, BASIC_PERMISSIONS, PERMISSIONS } from './lib/permissions';
 
 /**
  * #1730：`index.ts` 每一個 `mount()` 的授權（角色＋細部權限）。
@@ -47,7 +47,8 @@ const EXPECTED: Record<string, Expected> = {
   '/api/teacher/session-changes': { roles: ['teacher'] },
   // #3206：老師讀得到自己帶的學生，但新增／修改／停用／刪除／建帳號都不是老師的事
   '/api/students': { roles: STAFF, adminWrite: 'manage_students' },
-  '/api/parents': { roles: ADMIN, write: 'manage_students' },
+  // #3705：家長的 Email、電話、地址。讀也擋
+  '/api/parents': { roles: ADMIN, all: 'manage_students' },
   '/api/enrollments': { roles: ADMIN, write: 'manage_students' },
   '/api/org': { roles: STAFF },
   '/api/setup-progress': { roles: ADMIN, write: 'manage_org_settings' },
@@ -66,12 +67,13 @@ const EXPECTED: Record<string, Expected> = {
   '/api/contact-book': { roles: STAFF, write: 'basic_operations' },
   '/api/class-logs': { roles: STAFF, write: 'basic_operations' },
   '/api/login-links': { roles: ADMIN },
-  // 報名一律開單（12-07）：讀放給所有管理員（報名要選方案、看期制），寫仍要財務
+  // 期別、期制沒有金額：讀放給所有管理員，寫要財務
   '/api/billing-periods': { roles: ADMIN, write: 'manage_finance' },
   '/api/billing-calendars': { roles: ADMIN, write: 'manage_finance' },
   // #1820：讀寫都要 manage_students；all_campuses 在路由內擋
   '/api/grade-promotions': { roles: ADMIN, all: 'manage_students' },
-  '/api/fee-templates': { roles: ADMIN, write: 'manage_finance' },
+  // #3705：價目表。讀也擋
+  '/api/fee-templates': { roles: ADMIN, all: 'manage_finance' },
   '/api/public-applications': { roles: ADMIN, all: 'manage_students' },
   '/api/parent-requests': { roles: ADMIN, all: 'manage_students' },
   '/api/invoices': { roles: ADMIN, all: 'manage_finance' },
@@ -133,7 +135,20 @@ const OUTSIDE_MOUNTS = [
 
 const ALL_ROLES: readonly Role[] = ['admin', 'teacher', 'parent', 'kiosk', 'student'];
 
-const ctx: { roles: string[]; permissions: string[] } = { roles: [], permissions: [] };
+const ctx: { roles: string[]; permissions: string[]; supabase: unknown } = {
+  roles: [],
+  permissions: [],
+  supabase: undefined,
+};
+
+/** 任何查詢都回「沒有資料」：掃全部路由時不碰 DB，也不留下沒接住的例外 */
+const emptyDb: unknown = new Proxy(() => undefined, {
+  get: (_t, key) =>
+    key === 'then'
+      ? (resolve: (v: unknown) => void) => resolve({ data: null, count: 0, error: null })
+      : emptyDb,
+  apply: () => emptyDb,
+});
 
 vi.mock('./middleware/auth', async (importOriginal) => {
   const original = await importOriginal<typeof import('./middleware/auth')>();
@@ -144,6 +159,7 @@ vi.mock('./middleware/auth', async (importOriginal) => {
       const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
       set('orgId', 'org-a');
       set('userId', 'u-1');
+      if (ctx.supabase) set('supabase', ctx.supabase);
       set('roles', ctx.roles);
       set('permissions', ctx.permissions);
       set('activeRole', ctx.roles[0]);
@@ -386,5 +402,200 @@ describe('mount() 的授權（#1730）', () => {
         });
       }
     }
+  });
+});
+
+/**
+ * 普通與高級各跑一遍每一支管理端路由（#3705）。**兩張清單手寫**，跟執行期 `app.routes` 逐支比：
+ * 新路由普通寫得進去、或普通讀不到，沒列進來就紅。清單同時產生 permission-matrix.md 的 API 區塊
+ * （`UPDATE_MATRIX=1 npx vitest run src/mount-authz.spec.ts` 重寫）。
+ * `/api/me` 是每個人自己的資料，不分級，不列。
+ */
+const BASIC_CAN_WRITE = [
+  'POST /api/attendance',
+  'PATCH /api/attendance/batch',
+  'PATCH /api/attendance/:id',
+  'POST /api/attendance/roster/:eventId/check-in',
+  'DELETE /api/attendance/roster/:eventId/check-in/:studentId',
+  'POST /api/leaves',
+  'PATCH /api/leaves/:id',
+  'DELETE /api/leaves/:id',
+  'POST /api/daily-checkins',
+  'DELETE /api/daily-checkins/:id',
+  // 重印；新開、補發、作廢要 manage_students
+  'POST /api/checkin-cards/print',
+  'POST /api/contact-logs',
+  'POST /api/academy-exams',
+  'PUT /api/academy-exams/:id',
+  'DELETE /api/academy-exams/:id',
+  'POST /api/academy-exams/:id/scores',
+  'PATCH /api/academy-exams/:id/close',
+  'PATCH /api/academy-exams/:id/reopen',
+  'POST /api/school-exams',
+  'PUT /api/school-exams/:id',
+  'DELETE /api/school-exams/:id',
+  'POST /api/school-exams/:id/scores',
+  'PATCH /api/school-exams/:id/close',
+  'PATCH /api/school-exams/:id/reopen',
+  'POST /api/scores/export',
+  'PUT /api/contact-book',
+  'POST /api/contact-book/remind',
+  'PUT /api/class-logs',
+  'POST /api/class-logs/:id/publish',
+  // 自己的收件匣標已讀
+  'POST /api/announcements/:id/read',
+  'POST /api/notifications/read-all',
+  'POST /api/notifications/:id/read',
+];
+
+/** 空資料打進去會先回 400／500，看不出擋不擋：在路由裡才判權限，由右邊那支測試守 */
+const JUDGED_IN_ROUTE: Record<string, string> = {
+  'POST /api/login-links': '看對象要什麼權限（`login-links/permission.spec.ts`）',
+  'POST /api/cancelled-unmade/decisions': '要財務（`cancelled-unmade-3472.contract.ts`）',
+  'DELETE /api/cancelled-unmade/keeps': '要財務（`cancelled-unmade-3472.contract.ts`）',
+  'GET /api/cancelled-unmade/member': '要課務或財務（`cancelled-unmade-3472.contract.ts`）',
+};
+
+const BASIC_CANNOT_READ = [
+  'GET /api/campuses/:id/attendance-mode',
+  'GET /api/staff/:id',
+  'GET /api/audit-logs',
+  'GET /api/parents',
+  'GET /api/parents/:id',
+  'GET /api/parents/:id/deactivate-check',
+  'GET /api/enrollments/:id/withdrawal',
+  'GET /api/enrollments/:id/suspension',
+  'GET /api/enrollments/:id/removal',
+  'GET /api/billing-periods/upcoming-unbilled',
+  'GET /api/grade-promotions/preview',
+  'GET /api/grade-promotions',
+  'GET /api/fee-templates',
+  'GET /api/public-applications',
+  'GET /api/parent-requests',
+  'GET /api/invoices',
+  'GET /api/invoices/by-student',
+  'GET /api/invoices/student/:studentId',
+  'GET /api/invoices/summary',
+  'GET /api/invoices/overpaid-queue',
+  'GET /api/invoices/:id/meal-records',
+  'GET /api/invoices/:id',
+  'GET /api/invoices/:id/void-preview',
+  'GET /api/invoices/:id/refund-options',
+  'GET /api/invoices/:id/refund-proofs/:paymentId',
+  'GET /api/session-packs',
+  'GET /api/cancelled-unmade',
+  'GET /api/cancelled-unmade/decided',
+  'GET /api/class-settlements',
+  'GET /api/class-settlements/settled',
+  'GET /api/class-settlements/:enrollmentId',
+  'GET /api/meals',
+  'GET /api/billing-runs/anomalies',
+  'GET /api/period-moves',
+  'GET /api/leave-streaks',
+  'GET /api/leave-streaks/students/:id',
+  'GET /api/reports/revenue',
+  'GET /api/reports/revenue.csv',
+];
+
+/** 老師與家長自己的公告收件匣，管理員本來就不走這兩支 */
+const NOT_FOR_ADMIN = ['GET /api/announcements/inbox', 'POST /api/announcements/read-all'];
+
+/** 讀得到、但少給欄位的（同一支路由裡判，契約 `permission-levels-3705.contract.ts` 守） */
+const BASIC_READS_LESS: Record<string, string> = {
+  'GET /api/staff': '只有老師；只給姓名、狀態、分校、科目；搜尋只比姓名',
+  'GET /api/students': '學生的 Email、地址是空的',
+  'GET /api/students/:id': '學生的 Email、地址、登入帳號，家長的 Email 是空的',
+  'GET /api/enrollments': '談定金額、調整原因是空的',
+};
+
+describe('普通與高級各跑一遍每一支管理端路由（#3705）', () => {
+  const blocked: Record<'basic' | 'advanced', string[]> = { basic: [], advanced: [] };
+  let all: string[] = [];
+
+  beforeAll(async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    all = [
+      ...new Set(
+        app.routes
+          .filter((r) => r.method !== 'ALL')
+          .filter((r) =>
+            Object.entries(EXPECTED).some(
+              ([p, e]) =>
+                p !== '/api/me' &&
+                e.roles.includes('admin') &&
+                (r.path === p || r.path.startsWith(`${p}/`)),
+            ),
+          )
+          .map((r) => `${r.method} ${r.path}`),
+      ),
+    ].filter((key) => !NOT_FOR_ADMIN.includes(key));
+    ctx.supabase = emptyDb;
+    for (const key of all) {
+      const [method, path] = key.split(' ') as ['GET', string];
+      const url = path.replace(/:[A-Za-z]+(\{[^}]*\})?/g, '00000000-0000-4000-8000-000000000001');
+      if ((await probe(url, method, ['admin'], [...BASIC_PERMISSIONS], '')) === 403)
+        blocked.basic.push(key);
+      if ((await probe(url, method, ['admin'], [...ADVANCED_PERMISSIONS], '')) === 403)
+        blocked.advanced.push(key);
+    }
+    ctx.supabase = undefined;
+    vi.restoreAllMocks();
+  }, 60_000);
+
+  const isRead = (key: string) => key.startsWith('GET ');
+
+  it('掃得到東西（不是空清單對空清單）', () => {
+    expect(all.length).toBeGreaterThan(200);
+  });
+
+  it('普通：寫得進去的只有這些，其餘寫入都 403', () => {
+    const open = all.filter((k) => !isRead(k) && !blocked.basic.includes(k));
+    const judged = Object.keys(JUDGED_IN_ROUTE).filter((k) => !isRead(k));
+    expect(open.sort()).toEqual([...BASIC_CAN_WRITE, ...judged].sort());
+  });
+
+  it('普通：讀不到的就是這些，其餘讀取都不擋', () => {
+    expect(blocked.basic.filter(isRead).sort()).toEqual([...BASIC_CANNOT_READ].sort());
+  });
+
+  it('高級：沒有一支被擋', () => {
+    expect(blocked.advanced).toEqual([]);
+  });
+
+  it('清單裡的每一支都真的存在（改名或拆掉了要跟著改）', () => {
+    const listed = [...Object.keys(JUDGED_IN_ROUTE), ...Object.keys(BASIC_READS_LESS)];
+    expect(listed.filter((k) => !all.includes(k))).toEqual([]);
+  });
+
+  it('permission-matrix.md 的 API 區塊跟清單一致', () => {
+    const file = fileURLToPath(
+      new URL('../../../kb/wiki/specs/sitemap/_shared/permission-matrix.md', import.meta.url),
+    );
+    const list = (keys: readonly string[]) => keys.map((k) => `- \`${k}\``).join('\n');
+    const notes = (o: Record<string, string>) =>
+      Object.entries(o)
+        .map(([k, why]) => `- \`${k}\`：${why}`)
+        .join('\n');
+    const block = [
+      '### 普通寫得進去的（其餘寫入一律 403）',
+      list(BASIC_CAN_WRITE),
+      '### 普通讀不到的（其餘讀取都給）',
+      list(BASIC_CANNOT_READ),
+      '### 普通讀得到、但少給欄位的',
+      notes(BASIC_READS_LESS),
+      '### 在路由裡才判權限的',
+      notes(JUDGED_IN_ROUTE),
+    ].join('\n\n');
+    const [start, end] = ['<!-- api-levels:start -->', '<!-- api-levels:end -->'];
+    const text = readFileSync(file, 'utf8');
+    const from = text.indexOf(start) + start.length;
+    const to = text.indexOf(end);
+    expect(from).toBeGreaterThan(start.length);
+    expect(to).toBeGreaterThan(from);
+    if (process.env['UPDATE_MATRIX']) {
+      writeFileSync(file, `${text.slice(0, from)}\n\n${block}\n\n${text.slice(to)}`);
+      return;
+    }
+    expect(text.slice(from, to).trim()).toBe(block);
   });
 });

@@ -7,7 +7,7 @@ import { mintLoginLinkForRequest } from './login-links/mint';
 import type { AppEnv } from '../index';
 import { logAudit } from '../utils/audit';
 import { isOrphanAuthUser } from '../lib/orphan-auth-user';
-import { isOwner, PERMISSIONS, WILDCARD_PERMISSION } from '../lib/permissions';
+import { hasPermission, isOwner, PERMISSIONS, WILDCARD_PERMISSION } from '../lib/permissions';
 import { addedPermissions, checkRoleAssignment, sameSet } from '../lib/role-assignment';
 import {
   campusChipCounts,
@@ -96,6 +96,31 @@ const StaffSchema = z
     parentInScope: z.boolean(),
   })
   .openapi('Staff');
+
+/**
+ * 沒有 `manage_staff` 的管理員看到的一列（#3705）：課表的老師下拉要用的就這幾欄。
+ * 電話、Email、生日、備註、角色與權限都不給
+ */
+const StaffBriefSchema = StaffSchema.pick({
+  id: true,
+  displayName: true,
+  status: true,
+  campusIds: true,
+  subjectIds: true,
+  subjectNames: true,
+}).openapi('StaffBrief');
+
+const StaffBriefListResponseSchema = z
+  .object({
+    data: z.array(StaffBriefSchema),
+    meta: z.object({
+      total: z.number(),
+      page: z.number(),
+      pageSize: z.number(),
+      totalPages: z.number(),
+    }),
+  })
+  .openapi('StaffBriefListResponse');
 
 const StaffListResponseSchema = z
   .object({
@@ -790,7 +815,8 @@ const listRoute = createRoute({
   path: '/',
   tags: ['Staff'],
   summary: '取得人員列表',
-  description: '取得人員列表，支援分頁、搜尋、角色篩選、分校篩選',
+  description:
+    '取得人員列表，支援分頁、搜尋、角色篩選、分校篩選。沒有 manage_staff 的只拿得到老師的精簡欄位（StaffBriefListResponse），搜尋只比名字',
   request: {
     query: QueryParamsSchema,
   },
@@ -799,7 +825,7 @@ const listRoute = createRoute({
       description: '成功取得人員列表',
       content: {
         'application/json': {
-          schema: StaffListResponseSchema,
+          schema: z.union([StaffListResponseSchema, StaffBriefListResponseSchema]),
         },
       },
     },
@@ -821,7 +847,17 @@ const listRoute = createRoute({
 app.openapi(listRoute, async (c) => {
   const supabase = c.get('supabase');
   const orgId = c.get('orgId');
-  const query = c.req.valid('query');
+  /** 人員管理的人看完整資料；其他管理員只拿老師的精簡欄位（#3705） */
+  const full = hasPermission(c.get('permissions') ?? [], 'manage_staff');
+  const query = {
+    ...c.req.valid('query'),
+    // 沒有權限時不照要求的角色篩：篩得出來就等於說出誰是管理員
+    ...(full ? {} : { role: 'teacher' as const }),
+  };
+  const reply = (body: z.infer<typeof StaffListResponseSchema>) =>
+    full
+      ? c.json(body, 200)
+      : c.json({ data: body.data.map((s) => StaffBriefSchema.parse(s)), meta: body.meta }, 200);
   const campusScope = getCampusScope(c);
 
   const page = Math.max(parseInt(query.page || '1', 10), 1);
@@ -836,19 +872,16 @@ app.openapi(listRoute, async (c) => {
   // 「未指派」篩選 #3651 拿掉了（人員頁沒有地方送；同步的話權限判斷要在 SQL 兩處與 builder 各手寫一份）
   const { campusIds } = campusSelection(campusScope, query.campusIds ?? [], false);
   const emptyResponse = (campusCounts: CampusCounts) =>
-    c.json(
-      {
-        data: [],
-        summary: {
-          ...emptyStaffSummary(),
-          byRole: EMPTY_BY_ROLE,
-          neverLoggedInCount: 0,
-          campusCounts,
-        },
-        meta: { total: 0, page, pageSize, totalPages: 0 },
+    reply({
+      data: [],
+      summary: {
+        ...emptyStaffSummary(),
+        byRole: EMPTY_BY_ROLE,
+        neverLoggedInCount: 0,
+        campusCounts,
       },
-      200,
-    );
+      meta: { total: 0, page, pageSize, totalPages: 0 },
+    });
 
   // 有池就走 SQL（Hyperdrive，一次往返，#1595 P2）；失敗或形狀不對 loadStaffListViaSql 直接丟 → 500，
   // **不退回 builder**（#2230 ③，計畫席裁定 c）。builder 只在沒有池時跑（單元測試）
@@ -859,6 +892,7 @@ app.openapi(listRoute, async (c) => {
         orgId,
         campusIds,
         search: query.search || null,
+        searchContact: full,
         role: query.role ?? null,
         subjectId: query.subjectId ?? null,
         status: query.status ?? null,
@@ -903,23 +937,20 @@ app.openapi(listRoute, async (c) => {
       neverLoggedInCount: neverLoggedInFromRows(viaSql.summaryRows, summaryRoleRows),
       campusCounts,
     };
-    return c.json(
-      {
-        data: await withParentIdentity(
-          c,
-          viaSql.rows.map((row) => mapStaff(row, campusMap, subjectMap, roleInfoMap, baUserMap)),
-          viaSql.parentRows,
-        ),
-        summary,
-        meta: {
-          total: viaSql.total,
-          page: unpaginated ? 1 : page,
-          pageSize: unpaginated ? viaSql.total : pageSize,
-          totalPages: unpaginated ? 1 : Math.ceil(viaSql.total / pageSize),
-        },
+    return reply({
+      data: await withParentIdentity(
+        c,
+        viaSql.rows.map((row) => mapStaff(row, campusMap, subjectMap, roleInfoMap, baUserMap)),
+        viaSql.parentRows,
+      ),
+      summary,
+      meta: {
+        total: viaSql.total,
+        page: unpaginated ? 1 : page,
+        pageSize: unpaginated ? viaSql.total : pageSize,
+        totalPages: unpaginated ? 1 : Math.ceil(viaSql.total / pageSize),
       },
-      200,
-    );
+    });
   }
 
   // ── 沒有池時的 query builder（單元測試；條件跟 lib/staff-list-sql.ts 各一份，由 contract/staff-list.contract.ts 逐欄比對）──
@@ -944,7 +975,7 @@ app.openapi(listRoute, async (c) => {
       query.subjectId
         ? supabase.from('staff_subjects').select('staff_id').eq('subject_id', query.subjectId)
         : none,
-      query.search
+      query.search && full
         ? supabase
             .from('ba_user')
             .select('id')
@@ -1157,19 +1188,16 @@ app.openapi(listRoute, async (c) => {
     campusCounts,
   };
 
-  return c.json(
-    {
-      data: staffList,
-      summary,
-      meta: {
-        total,
-        page: unpaginated ? 1 : page,
-        pageSize: unpaginated ? total : pageSize,
-        totalPages: unpaginated ? 1 : Math.ceil(total / pageSize),
-      },
+  return reply({
+    data: staffList,
+    summary,
+    meta: {
+      total,
+      page: unpaginated ? 1 : page,
+      pageSize: unpaginated ? total : pageSize,
+      totalPages: unpaginated ? 1 : Math.ceil(total / pageSize),
     },
-    200,
-  );
+  });
 });
 
 // GET /api/staff/:id
@@ -1192,6 +1220,14 @@ const getRoute = createRoute({
         },
       },
     },
+    403: {
+      description: '沒有 manage_staff',
+      content: {
+        'application/json': {
+          schema: ErrorSchema,
+        },
+      },
+    },
     404: {
       description: '人員不存在',
       content: {
@@ -1204,6 +1240,10 @@ const getRoute = createRoute({
 });
 
 app.openapi(getRoute, async (c) => {
+  // 單筆只有人員管理頁在用，整份都是人事資料（#3705）
+  if (!hasPermission(c.get('permissions') ?? [], 'manage_staff')) {
+    return c.json({ error: '沒有權限看人員資料', code: 'FORBIDDEN' }, 403);
+  }
   const supabase = c.get('supabase');
   const orgId = c.get('orgId');
   const { id } = c.req.valid('param');

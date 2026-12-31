@@ -25,6 +25,8 @@ export interface StaffListParams {
   readonly search: string | null;
   readonly role: string | null;
   readonly subjectId: string | null;
+  /** 搜尋要不要比 email／電話；沒有 manage_staff 的只比名字（#3705） */
+  readonly searchContact: boolean;
   /** 只套在列表，不套在摘要（同 builder） */
   readonly status: string | null;
   /** 不分頁時 null */
@@ -66,7 +68,7 @@ export interface StaffListSqlResult {
 }
 
 /**
- * `$1` org、`$2` 分校、`$3` search、`$4` role、`$5` subjectId、`$6` status、`$7` limit（null＝不分頁）、`$8` offset。
+ * `$1` org、`$2` 分校、`$3` search、`$4` role、`$5` subjectId、`$6` status、`$7` limit（null＝不分頁）、`$8` offset、`$9` 搜尋要不要比 email／電話。
  *
  * - search 照 PostgREST 的 `ilike`：`*` 也是萬用字元；`ba_user` 比 email／phone（同 builder 的兩段查詢）
  * - 分校篩選照 builder 的 `staff_campuses … campuses!inner`：分校列要存在
@@ -86,10 +88,10 @@ with base as (
     and ($5::uuid is null or s.id in (select ss.staff_id from public.staff_subjects ss where ss.subject_id = $5::uuid))
     and ($3::text is null
       or s.display_name ilike '%' || replace($3::text, '*', '%') || '%'
-      or s.user_id in (
+      or ($9::boolean and s.user_id in (
         select u.id from public.ba_user u
         where u.email ilike '%' || replace($3::text, '*', '%') || '%'
-           or u.phone ilike '%' || replace($3::text, '*', '%') || '%'))
+           or u.phone ilike '%' || replace($3::text, '*', '%') || '%')))
 ),
 listed as (
   select b.* from base b where $6::text is null or b.status::text = $6::text
@@ -187,6 +189,7 @@ export async function loadStaffListViaSql(
       p.status,
       p.limit,
       p.offset,
+      p.searchContact,
     ]);
     const r = (rows[0] as { result?: unknown } | undefined)?.result as
       Record<string, unknown> | undefined;

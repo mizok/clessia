@@ -28,6 +28,33 @@ export const PERMISSIONS = [
 
 export type Permission = (typeof PERMISSIONS)[number];
 
+/**
+ * 管理員只分兩級（#3705，擁有者 12-31）：`basic`＝普通、高級都有；`advanced`＝只有高級；
+ * `owner`＝兩級都不含，只有擁有者能給（指定管理員、看全部分校）。
+ * 用 `Record` 是為了**漏標就編譯不過** —— 新增權限時一定要決定它屬於哪一級。級別不另存，用這兩組值比對。
+ */
+export const PERMISSION_LEVEL: Record<Permission, 'basic' | 'advanced' | 'owner'> = {
+  basic_operations: 'basic',
+  manage_courses: 'advanced',
+  manage_students: 'advanced',
+  manage_finance: 'advanced',
+  manage_staff: 'advanced',
+  manage_roles: 'owner',
+  manage_org_settings: 'advanced',
+  view_reports: 'advanced',
+  all_campuses: 'owner',
+  send_announcements: 'advanced',
+};
+
+/** 「普通」給的那一組 */
+export const BASIC_PERMISSIONS: readonly Permission[] = PERMISSIONS.filter(
+  (p) => PERMISSION_LEVEL[p] === 'basic',
+);
+/** 「高級」給的那一組（含普通的） */
+export const ADVANCED_PERMISSIONS: readonly Permission[] = PERMISSIONS.filter(
+  (p) => PERMISSION_LEVEL[p] !== 'owner',
+);
+
 /** `*` 通吃 —— bootstrap 建的第一個管理員拿的就是它。 */
 export const WILDCARD_PERMISSION = '*';
 

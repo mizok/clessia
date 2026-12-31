@@ -27,7 +27,7 @@ const run = URL && KEY && DB ? describe : describe.skip;
 const pool = DB ? new Pool({ connectionString: DB }) : null;
 afterAll(() => pool?.end());
 
-const ctx = { orgId: '', userId: '' };
+const ctx = { orgId: '', userId: '', finance: false };
 
 vi.mock('../middleware/auth', async (importOriginal) => {
   const original = await importOriginal<typeof import('../middleware/auth')>();
@@ -44,10 +44,11 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('orgId', ctx.orgId);
       set('userId', ctx.userId);
       set('roles', ['admin']);
-      // 沒有財務權限也能移除（擁有者 R18）：整份契約都用沒有 manage_finance 的行政跑
+      // 沒有財務權限也能移除（擁有者 R18）：整份契約都用沒有 manage_finance 的行政跑；
+      // 只有移除前的預覽有帳單金額，要財務（#3705）
       set(
         'permissions',
-        PERMISSIONS.filter((p) => p !== 'manage_finance'),
+        PERMISSIONS.filter((p) => ctx.finance || p !== 'manage_finance'),
       );
       set('activeRole', 'admin');
       set('studentScope', null);
@@ -133,8 +134,15 @@ run('移除報名（#3280）', () => {
     );
     return session;
   };
-  const preview = async (id: string) =>
-    ((await (await send(`/api/enrollments/${id}/removal`, 'GET')).json()) as { data: any }).data;
+  const preview = async (id: string) => {
+    ctx.finance = true;
+    try {
+      const res = await send(`/api/enrollments/${id}/removal`, 'GET');
+      return ((await res.json()) as { data: any }).data;
+    } finally {
+      ctx.finance = false;
+    }
+  };
   const remove = async (id: string, todayMeal?: 'cancel' | 'keep') => {
     const query = todayMeal ? `?todayMeal=${todayMeal}` : '';
     const res = await send(`/api/enrollments/${id}${query}`, 'DELETE');
