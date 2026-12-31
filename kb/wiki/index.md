@@ -161,6 +161,7 @@
 - [[specs/admin/enrollment/payment-activation]] — 設計稿（#1778，已裁 2026-10-21；保留類、改既有記收款路徑 → 合併由使用者決定）。核准後報名是 pending_payment、申請是 awaiting_payment，原本沒有任何路徑把它們往前推，而月結只對 active 開單。已裁：記收款同一個交易裡，第一筆收款（含定金）就把這張帳單上的 pending_payment 報名轉 active；帳單繳清時把連到它們的 awaiting_payment 申請轉 completed，並發站內＋推播通知家長（新 notification_kind enrollment_completed，migration 獨立 PR）。退費、作廢不倒轉；行政手動轉 active 也一併完成申請；多報名的帳單照帳單算。記收款路由改走 withTx（順便關掉退費先查淨額再寫的競態）。
 - [[specs/admin/enrollment/renewals]] — 查看續課狀態、處理異動申請。
 - [[specs/admin/enrollment/trials]] — 管理試聽申請、安排試聽、跟進結果。
+- [[specs/admin/finance/cancelled-unmade]] — 停了課、沒排補課的堂，月繳與期繳的學生要決定退錢或不退；誰進得來、列哪些人、買堂數的學生為什麼不在這裡。
 - [[specs/admin/finance/class-end]] — 班結束後，財務逐位決定少收或照收、取消一直沒繳的報名、退還訂著的餐
 - [[specs/admin/finance/fee-templates]] — 價目表是 org 層的定價（三種計費模式、只給定價不給折扣、停用不刪除），與機構自訂的收費期間同頁兩個分頁管理（三種繳費制說明在對話框、收費期間時間軸）。折扣引擎與班級層級生效期間已於 2026-08-29 訪談否定。
 - [[specs/admin/finance/leave-streak-waiver]] — 設計稿（#1732，10-17 已批准）：連續請假滿 N 個上課日（機構設定，預設 3）可不收費，系統只偵測與提醒有財務權限的管理員、不碰計費；以學生為單位、某天每一堂都請假才算、相鄰假單合併；標記讀取時現算，可標「已處理」（延長會重新出現）；一支 migration，拆三單。
