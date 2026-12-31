@@ -99,7 +99,7 @@ export class ClassReopenDialogComponent {
   /** 不能勾的裡面有人不在班上：告訴行政要重新報名 */
   protected readonly needsEnroll = computed(() =>
     this.preview().students.some(
-      (s) => !s.selectable && s.note !== '已經在班上' && !s.note?.includes('請勾那一筆'),
+      (s) => !s.selectable && s.note !== '他已經在班上了。' && !s.note?.includes('請勾那一筆'),
     ),
   );
 
@@ -130,6 +130,11 @@ export class ClassReopenDialogComponent {
     running: `延長「${this.data.preview.className}」`,
     upcoming: `改「${this.data.preview.className}」的結束日`,
   }[this.stage];
+  /** 離今天快一年以上的才寫年份，不然看不出是哪一年 */
+  private near(date: string): string {
+    return day(date, Math.abs(Date.parse(date) - Date.parse(this.today)) > 330 * 86_400_000);
+  }
+
   protected readonly doneTitle = {
     ended: `已恢復開班「${this.data.preview.className}」`,
     running: `已延長「${this.data.preview.className}」`,
@@ -143,25 +148,40 @@ export class ClassReopenDialogComponent {
 
   protected readonly lead = computed(() => {
     const from = this.data.preview.fromDate;
-    const now = !from
-      ? '這班已經停用。'
-      : this.stage === 'ended'
-        ? `這班 ${day(from, true)}結束。`
-        : `這班原本上到 ${day(from, true)}。`;
-    if (this.asks) return now;
+    const pick = {
+      ended: '勾選要回來的學生',
+      running: '勾選繼續上的學生',
+      upcoming: '勾選要上到新結束日的學生',
+    }[this.stage];
     const to = this.data.endDate;
-    const word = this.stage === 'ended' ? '恢復後' : '改成';
-    return `${now}${word}${to ? `上到 ${day(to, true)}` : '不設結束日'}。`;
+    const until = to ? `上到 ${this.near(to)}` : '不設結束日';
+    if (this.stage !== 'ended') {
+      const now = `這個班原本上到 ${this.near(from!)}`;
+      return this.asks
+        ? `${now}。請先選新的結束日，再${pick}。`
+        : `${now}，要改成${until}。請${pick}。`;
+    }
+    const now = from ? `這個班在 ${this.near(from)}結束了。` : '這個班已經停用了。';
+    return this.asks
+      ? `${now}要重新開班，請先選新的結束日，再${pick}。`
+      : `${now}恢復之後會${until}。請${pick}。`;
   });
 
   protected readonly leftBehind = computed(() => {
     const from = this.data.preview.fromDate;
-    if (this.stage === 'ended') return '沒勾的不會回來。之後想回來，照一般報名再報一次。';
-    return `沒勾的只上到 ${from ? day(from) : '原本的結束日'}。之後想繼續，照一般報名再報一次。`;
+    return this.stage === 'ended'
+      ? '沒有勾的學生，這次不會回到班上。之後想回來，再幫他重新報名就好。'
+      : `沒有勾的學生，只上到 ${from ? day(from) : '原本的結束日'}。之後想繼續上，再幫他重新報名就好。`;
   });
 
+  protected readonly doneLead = {
+    ended: '班已經恢復了',
+    running: '班已經延長了',
+    upcoming: '結束日已經改好了',
+  }[this.stage];
+
   protected readonly submitLabel = computed(() => {
-    if (this.stage !== 'ended') return this.verb;
+    if (this.stage !== 'ended' || this.endDate() === undefined) return this.verb;
     const n = this.pickedIds().length;
     return n > 0 ? `恢復開班，帶回 ${n} 位` : '恢復開班，沒有學生回來';
   });
@@ -170,33 +190,40 @@ export class ClassReopenDialogComponent {
   protected notesOf(s: Student): string {
     if (!s.selectable) return s.note ?? '';
     const end = this.endDate();
+    const back = this.stage === 'ended' ? '回來上課後' : '';
     return [
       s.note,
-      s.until && end !== undefined && s.until !== end ? `勾了也只上到 ${day(s.until)}` : null,
+      s.until && end !== undefined && s.until !== end
+        ? `他的報名只到 ${day(s.until)}，勾了也只上到那天。`
+        : null,
       s.status === 'suspended'
-        ? '停權中，勾了還是停權'
+        ? '他現在停權中。勾了也不會解除停權。'
         : s.status === 'pending_payment'
-          ? '待繳費'
+          ? '他還沒繳費。勾了一樣要繳。'
           : null,
       typeof s.waived === 'number'
-        ? `班結束時少收 ${money(s.waived)} 元，不會自動補收`
+        ? `班結束時，我們少收了他 ${money(s.waived)} 元。${back}要補收的話，請到他的帳單處理。`
         : s.waived
-          ? '班結束時少收過學費，不會自動補收'
+          ? `班結束時，我們少收過他的學費。${back}要補收的話，請財務到他的帳單處理。`
           : null,
-      s.packLeft === null ? null : s.packLeft > 0 ? `剩 ${s.packLeft} 堂` : '剩 0 堂，要再買',
+      s.packLeft === null
+        ? null
+        : s.packLeft > 0
+          ? `買的堂數還剩 ${s.packLeft} 堂。`
+          : `買的堂數用完了，${this.stage === 'ended' ? '回來上課' : '繼續上'}要再買。`,
     ]
       .filter(Boolean)
-      .join('・');
+      .join('');
   }
 
   protected notesOfLesson(s: Lesson): string {
-    if (s.blocked) return `${s.blocked}，不能排回`;
+    if (s.blocked) return `${s.blocked}，這堂不能排回。`;
     return [
-      s.unscheduled ? '之前還沒排這堂，勾了會排進課表' : null,
-      s.teacherGone ? '原本的老師已經離開，排回後要再排老師' : null,
+      s.unscheduled ? '之前還沒有排這堂，勾了就會排進課表。' : null,
+      s.teacherGone ? '原本的老師已經離開了，排回之後要再排老師。' : null,
     ]
       .filter(Boolean)
-      .join('・');
+      .join('');
   }
 
   protected toggleStudent(s: Student): void {
@@ -250,7 +277,7 @@ export class ClassReopenDialogComponent {
     if (this.saving() || this.loading() || this.done()) return;
     const endDate = this.endDate();
     if (endDate === undefined) {
-      this.error.set('請選新的結束日，或勾「不設結束日」');
+      this.error.set('請先選新的結束日，或勾「不設結束日」');
       return;
     }
     const enrollmentIds = this.pickedIds();

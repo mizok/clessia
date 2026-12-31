@@ -4,7 +4,8 @@
     <div class="flex flex-col gap-3" role="status" data-testid="reopen-done">
       @if (d.months.length > 0) {
         <p class="m-0 text-base text-zinc-700" data-part="dialog-lead">
-          {{ d.months.join('、') }}還沒排課，排好課才會開學費帳單。
+          {{ doneLead }}，不過 {{ d.months.join('、') }}的課還沒有排。排好之後，才能開
+          {{ d.months.join('、') }}的學費帳單。
         </p>
       }
       @if (d.missed) {
@@ -68,27 +69,32 @@
         <div class="flex flex-col">
           @for (s of preview().students; track s.enrollmentId) {
             <label
-              class="flex min-h-11 items-center gap-2 text-base"
+              class="flex min-h-11 items-start gap-2 py-2.5 text-base"
               [class]="s.selectable ? 'cursor-pointer text-zinc-900' : 'text-zinc-500'"
             >
               <input
                 type="checkbox"
-                class="m-0 size-4 shrink-0 accent-zinc-900"
+                class="m-0 mt-1 size-4 shrink-0 accent-zinc-900"
                 [checked]="isPicked(s)"
                 [disabled]="!s.selectable"
                 (change)="toggleStudent(s)"
               />
-              <span class="flex-1">{{ s.name }}</span>
-              <span class="text-right text-sm text-zinc-600">{{ notesOf(s) }}</span>
+              <span class="flex min-w-0 flex-1 flex-col">
+                <span>{{ s.name }}</span>
+                @if (notesOf(s); as note) {
+                  <span class="text-sm text-zinc-600">{{ note }}</span>
+                }
+              </span>
             </label>
           }
         </div>
         @if (needsEnroll()) {
-          <p class="m-0 text-sm text-zinc-600">不能勾的學生要回來，請重新報名。</p>
+          <p class="m-0 text-sm text-zinc-600">不能勾的學生如果要回來，請幫他重新報名。</p>
         }
         @if (pickedIds().length > preview().maxStudents) {
           <p class="m-0 text-sm text-warning-800" data-testid="reopen-over">
-            名額 {{ preview().maxStudents }}，會有 {{ pickedIds().length }} 位。
+            這個班的名額是 {{ preview().maxStudents }} 位，照這樣勾會有
+            {{ pickedIds().length }} 位。
           </p>
         }
       </section>
@@ -107,24 +113,30 @@
               }}</span>
             </button>
           </div>
-          <p class="m-0 text-sm text-zinc-600">遇到放假的那天不要勾。沒勾的之後可以到課表恢復。</p>
+          <p class="m-0 text-sm text-zinc-600">
+            遇到放假的日子，請不要勾。之後要上，再到課表恢復就好。
+          </p>
           <div class="flex flex-col">
             @for (s of preview().sessions; track s.sessionId) {
               <label
-                class="flex min-h-11 items-center gap-2 text-base"
+                class="flex min-h-11 items-start gap-2 py-2.5 text-base"
                 [class]="s.blocked ? 'text-zinc-500' : 'cursor-pointer text-zinc-900'"
               >
                 <input
                   type="checkbox"
-                  class="m-0 size-4 shrink-0 accent-zinc-900"
+                  class="m-0 mt-1 size-4 shrink-0 accent-zinc-900"
                   [checked]="isBack(s)"
                   [disabled]="!!s.blocked"
                   (change)="toggleLesson(s)"
                 />
-                <span class="flex-1 tabular-nums"
-                  >{{ day(s.date) }}{{ s.startTime }}–{{ s.endTime }}</span
-                >
-                <span class="text-right text-sm text-zinc-600">{{ notesOfLesson(s) }}</span>
+                <span class="flex min-w-0 flex-1 flex-col">
+                  <span class="tabular-nums"
+                    >{{ day(s.date) }}{{ s.startTime }}–{{ s.endTime }}</span
+                  >
+                  @if (notesOfLesson(s); as note) {
+                    <span class="text-sm text-zinc-600">{{ note }}</span>
+                  }
+                </span>
               </label>
             }
           </div>
@@ -135,7 +147,9 @@
         <section class="flex flex-col gap-1" data-testid="reopen-redo">
           <h3 class="m-0 text-md font-semibold text-zinc-700">這些不會自動恢復</h3>
           @if (preview().cancelledMeals.length > 0) {
-            <p class="m-0 text-sm text-zinc-600">結束時取消的餐，要吃的請重新訂：</p>
+            <p class="m-0 text-sm text-zinc-600">
+              班結束時，這些便當也取消了。還要吃的話，請重新訂：
+            </p>
             <ul class="m-0 flex list-none flex-col gap-1 rounded-md bg-zinc-50 p-3">
               @for (m of preview().cancelledMeals; track $index) {
                 <li class="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -147,7 +161,9 @@
           }
           @if (preview().cancelledRequests.length > 0) {
             <p class="m-0 text-sm text-zinc-600">
-              結束時跟著取消的家長申請，要請家長重新送：{{ preview().cancelledRequests.join('、') }}
+              班結束時，{{
+                preview().cancelledRequests.join('、')
+              }}家長送的申請也取消了。還需要的話，請家長再送一次。
             </p>
           }
         </section>
@@ -156,7 +172,7 @@
       @if (pickedIds().length > 0) {
         @if (endDate() !== undefined && backIds().length > 0) {
           <p class="m-0 text-sm text-zinc-700" data-testid="reopen-notify">
-            有勾的學生，家長會收到通知：上到哪天、哪天起恢復上課。
+            按下去之後，我們會通知有勾的學生家長，告訴他們上到哪一天、哪一天開始恢復上課。
           </p>
         } @else {
           <label
@@ -169,12 +185,12 @@
               [checked]="notify()"
               (change)="notify.set($any($event.target).checked)"
             />
-            通知有勾的學生家長，新的結束日是哪天
+            通知有勾的學生家長，告訴他們新的結束日是哪一天
           </label>
         }
       } @else if (endDate() !== undefined && listedBack()) {
         <p class="m-0 text-sm text-zinc-700" data-testid="reopen-notify">
-          補課名單上的家長會收到恢復上課的通知。
+          按下去之後，我們會通知補課名單上的學生家長，告訴他們恢復上課了。
         </p>
       }
       @if (error(); as e) {
@@ -184,6 +200,9 @@
   }
 
   <ng-container dialogFoot>
+    @if (!done() && endDate() === undefined) {
+      <span class="mr-auto text-sm text-zinc-600" id="reopen-need-date">請先選新的結束日</span>
+    }
     <button
       type="button"
       class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
@@ -195,8 +214,10 @@
       <button
         type="submit"
         form="class-reopen-form"
+        [disabled]="endDate() === undefined"
+        [attr.aria-describedby]="endDate() === undefined ? 'reopen-need-date' : null"
         [attr.aria-disabled]="saving() || loading() ? 'true' : null"
-        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 wide:h-9"
+        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 enabled:hover:border-accent-vivid-2 enabled:hover:bg-accent-vivid-2 disabled:cursor-not-allowed disabled:opacity-55 wide:h-9"
         data-testid="reopen-submit"
       >
         {{ submitLabel() }}

@@ -36,7 +36,7 @@ export interface ReopenStudent {
   readonly selectable: boolean;
   /** 先勾好 */
   readonly selected: boolean;
-  /** 不能勾的原因，或「已報下一期」 */
+  /** 不能勾的原因，或已經報名下一期 */
   readonly note: string | null;
   /** 勾了會上到哪天；null＝不設結束日 */
   readonly until: string | null;
@@ -162,12 +162,12 @@ function refuse(cls: ClassRow, { endDate, today }: ClassReopenInput): ClassReope
 
 /** 不能勾的原因；null＝可以勾 */
 function whyNot(r: StudentRow, today: string): string | null {
-  if (r.status === 'void') return '已取消報名';
-  if (r.in_class_again) return '已經在班上';
-  if ((r.snapshot_status ?? r.status) === 'withdrawal') return '班級結束前就退班了';
-  if (r.newer_row) return '後來重新報名過，請勾那一筆';
-  if (r.refunded) return '已退費';
-  if (r.own !== null && r.own < today) return `原本 ${md(r.own)} 就要離開`;
+  if (r.status === 'void') return '他的報名已經取消了。';
+  if (r.in_class_again) return '他已經在班上了。';
+  if ((r.snapshot_status ?? r.status) === 'withdrawal') return '班結束前，他就已經退班了。';
+  if (r.newer_row) return '他後來又報名過一次，請勾那一筆。';
+  if (r.refunded) return '學費已經退給他了。';
+  if (r.own !== null && r.own < today) return `他原本就只到 ${md(r.own)}，那天已經過了。`;
   return null;
 }
 
@@ -301,7 +301,7 @@ async function read(db: Queryable, input: ClassReopenInput): Promise<Read | Clas
           status: r.status,
           selectable: reason === null,
           selected: reason === null && !r.in_next_class && (last === null || last >= today),
-          note: reason ?? (r.in_next_class ? '已報下一期' : null),
+          note: reason ?? (r.in_next_class ? '他已經報名下一期了。' : null),
           until: earlier(r.own, endDate),
           waived: r.waived > 0 ? r.waived : null,
           packLeft: packs.get(r.id) ?? null,

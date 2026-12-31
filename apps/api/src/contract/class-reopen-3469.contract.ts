@@ -450,7 +450,7 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       });
       expect(await rowOf(id, '2026-02-28', after.id)).toMatchObject({
         selectable: false,
-        note: '已退費',
+        note: '學費已經退給他了。',
       });
       const was = await everything(id);
       expect((await reopen(id, '2026-02-28', [after.id])).status).toBe(409);
@@ -473,7 +473,7 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       await enroll(id, { student: kid.student });
       expect(await rowOf(id, '2026-02-28', kid.id)).toMatchObject({
         selectable: false,
-        note: '已經在班上',
+        note: '他已經在班上了。',
       });
       expect((await reopen(id, '2026-02-28', [kid.id])).status).toBe(409);
     });
@@ -488,7 +488,7 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       expect(await rowOf(id, '2026-02-28', kid.id)).toMatchObject({
         selectable: true,
         selected: false,
-        note: '已報下一期',
+        note: '他已經報名下一期了。',
       });
       await mustReopen(id, '2026-02-28', [kid.id]);
       expect(await kidOf(kid.id)).toEqual({ status: 'active', to: '2026-02-28' });
@@ -504,7 +504,10 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       on('2026-01-25');
       const { students } = await preview(id, '2026-02-28');
       const of = (k: { id: string }) => students.find((s) => s.enrollmentId === k.id);
-      expect(of(early)).toMatchObject({ selectable: false, note: '原本 1/20 就要離開' });
+      expect(of(early)).toMatchObject({
+        selectable: false,
+        note: '他原本就只到 1/20，那天已經過了。',
+      });
       expect(of(gone)?.selectable).not.toBe(true);
       expect(of(left)?.selectable).not.toBe(true);
     });
@@ -1415,6 +1418,22 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
         on('2026-01-20');
         expect((await put(id, { name: `沒人改名 ${endDate}`, endDate })).status).toBe(200);
         expect(await datesOf(id)).toEqual([{ class_end: endDate, slot_end: endDate }]);
+      },
+    );
+
+    it.each(['2026-05-31', null])(
+      '改到 %s 時別的欄位沒存成（名稱跟別班重複）：結束日已經改了，改好名稱再存一次就過、記得是誰改的',
+      async (endDate) => {
+        const id = await upcoming(`沒存成 ${endDate}`);
+        await upcoming(`撞名 ${endDate}`);
+        on('2026-01-20');
+        const failed = await put(id, { name: `撞名 ${endDate}`, endDate });
+        expect(failed.status).toBeGreaterThanOrEqual(400);
+        expect((await put(id, { name: `改好 ${endDate}`, endDate })).status).toBe(200);
+        expect(await datesOf(id)).toEqual([{ class_end: endDate, slot_end: endDate }]);
+        expect(await q('select name, updated_by from classes where id = $1', [id])).toEqual([
+          { name: `改好 ${endDate}`, updated_by: ctx.userId },
+        ]);
       },
     );
 
