@@ -2,6 +2,9 @@ import {
   INVOICE_STATUS_LABELS,
   invoiceItemDescription,
   invoiceItemLabel,
+  invoiceStatusText,
+  isFreeInvoice,
+  zeroItemText,
 } from './invoices.service';
 
 /** #2621 C-39：管理端與家長端同一組帳單狀態字（rules/ui-wording「帳單狀態」） */
@@ -64,5 +67,36 @@ describe('invoiceItemLabel', () => {
         billingPeriodName: null,
       }),
     ).toBe('數學 · 帳單減少');
+  });
+});
+
+/** #3469：0 元單的字，管理端家長端同一支 */
+describe('isFreeInvoice／invoiceStatusText／zeroItemText', () => {
+  const free = { status: 'paid' as const, total: 0, netPaid: 0, payments: [] };
+
+  it('沒作廢、應繳 0、已收 0、沒有收退款 → 不用繳', () => {
+    expect(isFreeInvoice(free)).toBe(true);
+    expect(invoiceStatusText(free)).toBe('不用繳');
+  });
+
+  it('收 3,000 退 3,000 減到 0（有收退款）、作廢、應繳不是 0、已收不是 0：都不是不用繳，照原本的字', () => {
+    const refunded = { ...free, payments: [{ kind: 'payment' }, { kind: 'refund' }] };
+    expect(isFreeInvoice(refunded)).toBe(false);
+    expect(invoiceStatusText(refunded)).toBe('已繳清');
+    expect(invoiceStatusText({ ...free, status: 'void' })).toBe('已作廢');
+    // 收 3,000 退 3,000、應繳仍是 3,000：推導是待繳（淨收 0），不是已繳清
+    expect(
+      invoiceStatusText({ status: 'unpaid', total: 3000, netPaid: 0, payments: [{}, {}] }),
+    ).toBe('待繳');
+    expect(isFreeInvoice({ ...free, netPaid: 300, payments: [{}] })).toBe(false);
+  });
+
+  it('明細 0 的列：學費「不收學費」、其他「不收費」；不是 0、作廢單 → null', () => {
+    const open = { status: 'paid' as const };
+    expect(zeroItemText({ type: 'tuition', amount: 0 }, open)).toBe('不收學費');
+    expect(zeroItemText({ type: 'meal', amount: 0 }, open)).toBe('不收費');
+    expect(zeroItemText({ type: 'session_pack', amount: 0 }, { status: 'unpaid' })).toBe('不收費');
+    expect(zeroItemText({ type: 'tuition', amount: 3000 }, open)).toBeNull();
+    expect(zeroItemText({ type: 'tuition', amount: 0 }, { status: 'void' })).toBeNull();
   });
 });

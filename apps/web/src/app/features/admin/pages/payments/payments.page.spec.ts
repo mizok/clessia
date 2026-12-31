@@ -1004,6 +1004,20 @@ describe('PaymentsPage', () => {
         '已繳清 · 溢繳 300 元',
       );
       expect(component['dueText'](invoice({ ...paid, netPaid: 3600 }))).toBe('已繳清');
+      // #3469：0 元、沒收退過的寫不用繳（仍在已繳清這章）；收了又退到 0 的仍是已繳清
+      const zero = { status: 'paid' as const, total: 0, netPaid: 0 };
+      expect(component['dueText'](invoice({ ...zero, payments: [] }))).toBe('不用繳');
+      expect(
+        component['dueText'](
+          invoice({
+            ...zero,
+            payments: [
+              { kind: 'payment', amount: 3000, paidAt: '2026-10-02' },
+              { kind: 'refund', amount: 3000, paidAt: '2026-10-03' },
+            ] as never,
+          }),
+        ),
+      ).toBe('10/2 繳清');
       expect(component['chapterAmount'](invoice({ status: 'overrefunded', netPaid: -300 }))).toBe(
         300,
       );

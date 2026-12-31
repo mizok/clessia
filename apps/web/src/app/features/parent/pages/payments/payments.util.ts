@@ -5,6 +5,7 @@ import type {
   ParentInvoiceListResponse,
   ParentPaymentMethod,
 } from '@core/parent-billing.service';
+import { isFreeInvoice } from '@core/invoices.service';
 import { taipeiDateString } from '@core/system-clock.service';
 import {
   daysBetween,
@@ -140,6 +141,8 @@ const settlingText = (classNames: readonly string[]) => `${classNames.join('、'
 export function statusText(invoice: ParentInvoice, today: string): string {
   switch (invoice.status) {
     case 'paid':
+      // 0 元、一筆收退款都沒有（#3469）：不是繳了，是不用繳
+      if (isFreeInvoice(invoice)) return '不用繳';
       // 退班造成的多繳不寫金額、不叫家長去問（#3512）
       if (invoice.withdrawal)
         return invoice.withdrawal.kept ? '已繳清' : settlingText(invoice.withdrawal.classNames);
@@ -159,6 +162,7 @@ export function statusText(invoice: ParentInvoice, today: string): string {
 export function rowLabel(invoice: ParentInvoice, today: string): string {
   const head = `${invoiceTitle(invoice)} ${invoicePeriodLabel(invoice)}`;
   if (invoice.status === 'void') return `${head}，已作廢，不用繳`;
+  if (isFreeInvoice(invoice)) return `${head}，不用繳`;
   if (invoice.status === 'paid' || invoice.status === 'overrefunded')
     return `${head}，${money(invoice.total)} 元，${statusText(invoice, today)}`;
   const tag = dueTag(invoice, today);
@@ -226,7 +230,10 @@ export function bandText(name: string, meta: Meta | null, family: FamilyView, to
       sub: dueLine(meta, meta.counts.pending, today),
       stats: true,
     };
-  if (meta.total > 0) {
+  // 全部都是 0 元單（作廢的不算，#3469）：跟沒有帳單一樣說「沒有要繳的帳單」
+  const allFree =
+    meta.counts.pending === 0 && meta.counts.free > 0 && meta.counts.free === meta.counts.paid;
+  if (meta.total > 0 && !allFree) {
     const settling = meta.settlingClasses.length ? `${settlingText(meta.settlingClasses)}。` : '';
     const over =
       meta.overpaid > 0
@@ -244,8 +251,11 @@ export function bandText(name: string, meta: Meta | null, family: FamilyView, to
       ? '其他孩子還要繳，在下面。'
       : family.anyFailed
         ? '其他孩子的帳單有的沒讀到，在下面。'
-        : '補習班開單後會出現在這裡。';
-  return { title: [name, '沒有要繳的帳單。'], sub, stats: false };
+        : allFree
+          ? '' // 已經有單了，「開單後會出現」不對（#3469）；null 是骨架，不能用
+          : '補習班開單後會出現在這裡。';
+  // 全是 0 元單：數字列與摘要行照畫（最上面那行寫「不收學費」，家長要看得到）
+  return { title: [name, '沒有要繳的帳單。'], sub, stats: allFree };
 }
 
 type PaymentInfo = ReadonlyArray<{ campusName: string | null; text: string }>;
@@ -345,12 +355,13 @@ export function paidLine(
   childName: string,
 ): { label: string; detail: string; ask?: boolean } {
   if (line.ended) return { label: `${line.className}（堂數）`, ...endedDetail(line, childName) };
+  // 這個月（期）開了學費、全部是 0（#3469）：不寫「已繳 0 元」。堂數制照舊寫剩幾堂
   const paid = `已繳 ${money(line.paid)} 元`;
   const paused = line.suspended ? '停權中，' : '';
   if (line.mode === 'monthly') {
     return {
       label: `${line.className}（月繳）`,
-      detail: `${paused}${Number(line.month!.slice(5, 7))} 月${paid}`,
+      detail: `${paused}${Number(line.month!.slice(5, 7))} 月${line.free ? '不收學費' : paid}`,
     };
   }
   if (line.mode === 'period') {
@@ -358,7 +369,7 @@ export function paidLine(
     return p
       ? {
           label: `${line.className}（期繳・${p.name} ${monthDay(p.startDate)}–${monthDay(p.endDate)}）`,
-          detail: `${paused}${paid}`,
+          detail: `${paused}${line.free ? '這期不收學費' : paid}`,
         }
       : { label: `${line.className}（期繳）`, detail: `${paused}現在不在收費期間` };
   }

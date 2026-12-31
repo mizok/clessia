@@ -850,3 +850,129 @@ describe('InvoiceDetailDialog 的負數金額', () => {
     expect(texts(el, '.print-doc__total')).toContain('已收 1,000 元 · 尚欠 3,500 元');
   });
 });
+
+// #3469：0 元單。免收的原因寫在明細備註，是給行政看的；紙本印給家長，不能出現
+describe('InvoiceDetailDialog 0 元單（#3469）', () => {
+  const REASON = '老師的孩子免收';
+  function mount(over: Partial<Invoice>) {
+    TestBed.configureTestingModule({
+      imports: [InvoiceDetailDialogComponent],
+      providers: [
+        MessageService,
+        // 有餐費明細會去讀訂餐表；這裡只看紙本的字，讓它一直在讀
+        { provide: InvoicesService, useValue: { mealRecords: vi.fn(() => NEVER) } },
+        { provide: DialogService, useValue: {} },
+        { provide: DynamicDialogRef, useValue: ref },
+        { provide: DynamicDialogConfig, useValue: { data: { invoice: { ...invoice, ...over } } } },
+        { provide: SystemClockService, useValue: { todayTaipei: signal('2026-10-10') } },
+      ],
+    });
+    const fixture = TestBed.createComponent(InvoiceDetailDialogComponent);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const printArea = el.querySelector('.print-doc')!;
+    return { el, printArea, print: (printArea.textContent ?? '').replace(/\s+/g, ' ') };
+  }
+  const tuition = {
+    id: 't',
+    type: 'tuition',
+    enrollmentId: 'e1',
+    amount: 0,
+    billingPeriodId: null,
+    periodMonth: '2026-10-01',
+    note: REASON,
+    className: '國二英文班',
+  };
+  const free = {
+    status: 'paid',
+    total: 0,
+    netPaid: 0,
+    payments: [],
+    items: [tuition],
+  } as unknown as Partial<Invoice>;
+
+  it('7 不用繳的紙本：免收原因的字不出現在列印區；不印「請於期限前繳回」與期限；合計寫不用繳；學費列寫不收學費', () => {
+    const { print } = mount(free);
+    expect(print).not.toContain(REASON);
+    expect(print).not.toContain('請於期限前繳回');
+    expect(print).not.toContain('繳費期限');
+    expect(print).not.toContain('2026-10-15');
+    expect(print).toContain('應繳合計 不用繳');
+    expect(print).toContain('國二英文班 · 10 月');
+    expect(print).toContain('不收學費');
+  });
+
+  it('不用繳的紙本：標題「收費明細」，沒有家長簽名與繳回日期', () => {
+    const { printArea, print } = mount(free);
+    expect(printArea.querySelector('h1')!.textContent!.trim()).toBe('收費明細');
+    expect(print).not.toContain('繳費通知單');
+    expect(print).not.toContain('家長簽名');
+    expect(print).not.toContain('繳回日期');
+  });
+
+  it('要繳的單：紙本標題「繳費通知單」與家長簽名、繳回日期那行都還在', () => {
+    const { printArea, print } = mount({
+      status: 'unpaid',
+      total: 3000,
+      netPaid: 0,
+      payments: [],
+      items: [{ ...tuition, amount: 3000, note: null }],
+    } as unknown as Partial<Invoice>);
+    expect(printArea.querySelector('h1')!.textContent!.trim()).toBe('繳費通知單');
+    expect(print).toContain('家長簽名');
+    expect(print).toContain('繳回日期');
+  });
+
+  it('畫面上：狀態「不用繳」、學費列「不收學費」，備註照顯示（只有紙本不印）', () => {
+    const { el } = mount(free);
+    expect(
+      el.querySelector('[data-part="dialog-context"] app-status-dot')!.textContent!.trim(),
+    ).toBe('不用繳');
+    expect(el.querySelector('[appRtColCell="amount"]')!.textContent!.trim()).toBe('不收學費');
+    expect(el.querySelector('[appRtColCell="note"]')!.textContent).toContain(REASON);
+  });
+
+  it('學費 0＋餐費 800（待繳）：紙本照印期限與繳回那句，學費列不收學費、不印原因，合計 800', () => {
+    const meal = { ...tuition, id: 'm', type: 'meal', amount: 800, note: null, className: null };
+    const { print } = mount({
+      status: 'unpaid',
+      total: 800,
+      netPaid: 0,
+      payments: [],
+      items: [tuition, meal],
+    } as unknown as Partial<Invoice>);
+    expect(print).toContain('請於期限前繳回');
+    expect(print).toContain('2026-10-15');
+    expect(print).toContain('不收學費');
+    expect(print).not.toContain(REASON);
+    expect(print).toContain('應繳合計 800 元');
+  });
+
+  it('收 3,000 退 3,000 減到 0（有收退款）：狀態仍是已繳清，紙本照印期限', () => {
+    const pays = [
+      {
+        id: 'p',
+        kind: 'payment',
+        amount: 3000,
+        method: 'cash',
+        paidAt: '2026-10-02',
+        note: null,
+        receiptNo: 1,
+      },
+      {
+        id: 'r',
+        kind: 'refund',
+        amount: 3000,
+        method: 'cash',
+        paidAt: '2026-10-03',
+        note: null,
+        receiptNo: null,
+      },
+    ];
+    const { el, print } = mount({ ...free, payments: pays } as unknown as Partial<Invoice>);
+    expect(
+      el.querySelector('[data-part="dialog-context"] app-status-dot')!.textContent!.trim(),
+    ).toBe('已繳清');
+    expect(print).toContain('請於期限前繳回');
+  });
+});

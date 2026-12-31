@@ -281,6 +281,40 @@ describe('StudentBillingChapterComponent', () => {
     expect(text).not.toContain('-300');
   });
 
+  it('0 元、沒收退過（#3469）：狀態寫不用繳、學費列寫不收學費；作廢的 0 元單照寫已作廢與 0', () => {
+    const zeroItem = { ...invoice({}).items[0]!, amount: 0 };
+    setup(
+      [
+        invoice({
+          id: 'free',
+          status: 'paid',
+          total: 0,
+          netPaid: 0,
+          payments: [],
+          items: [zeroItem],
+        }),
+        invoice({
+          id: 'void',
+          status: 'void',
+          total: 0,
+          netPaid: 0,
+          payments: [],
+          voidedAt: '2026-10-02T00:00:00Z',
+          items: [{ ...zeroItem, id: 'it2' }],
+        }),
+      ],
+      0,
+    );
+    const [free, voided] = [...el().querySelectorAll('li')].map((li) =>
+      li.textContent!.replace(/\s+/g, ' '),
+    );
+    expect(free).toContain('不用繳');
+    expect(free).toContain('不收學費');
+    expect(free).not.toContain('已繳清');
+    expect(voided).toContain('已作廢');
+    expect(voided).not.toContain('不收學費');
+  });
+
   it('章自己提供 MessageService：帳單詳情 dialog 靠它回報作廢／收款結果，學生檔案頁沒有這個 provider（實機 NG0201 抓到）', () => {
     setup([], 0);
     expect(fixture.debugElement.injector.get(MessageService)).toBeTruthy();

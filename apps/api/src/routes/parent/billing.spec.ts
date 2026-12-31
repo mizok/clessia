@@ -724,6 +724,7 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
       month: '2026-10',
       period: null,
       paid: 0,
+      free: false,
       purchased: null,
       remaining: null,
       released: null,
@@ -809,6 +810,7 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
       month: null,
       period: null,
       paid: 6000,
+      free: false,
       purchased: 12,
       remaining: 9,
       released: 0,
@@ -1134,7 +1136,7 @@ describe('GET /api/me/billing 排序與全量張數（#2446）', () => {
   it('counts 是全量（不是一頁 20 張），total 是全部張數', async () => {
     const body = (await (await get('&page=1&pageSize=20')).json()) as any;
     expect(body.data).toHaveLength(20);
-    expect(body.meta.counts).toEqual({ pending: 26, paid: 1, voided: 0 });
+    expect(body.meta.counts).toEqual({ pending: 26, paid: 1, voided: 0, free: 0 });
     expect(body.meta.total).toBe(27);
     expect(body.meta.overdueSince).toBe('2026-06-01');
   });

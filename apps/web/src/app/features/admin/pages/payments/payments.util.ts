@@ -1,6 +1,6 @@
 import {
   invoiceItemLabel,
-  INVOICE_STATUS_LABELS,
+  invoiceStatusText,
   isOpenInvoice,
   type Invoice,
   type InvoiceParentReport,
@@ -164,7 +164,7 @@ export function invoiceExportRow(invoice: Invoice, today: string): Record<string
     應繳: invoice.total,
     已收: invoice.netPaid,
     尚欠: outstanding(invoice),
-    狀態: INVOICE_STATUS_LABELS[invoice.status],
+    狀態: invoiceStatusText(invoice),
     逾期: isOverdue(invoice, today) ? '是' : '',
   };
 }

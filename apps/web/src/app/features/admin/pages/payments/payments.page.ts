@@ -63,6 +63,7 @@ import { RouteObj } from '@core/smart-enums/routes-catalog';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import {
   InvoicesService,
+  isFreeInvoice,
   type Invoice,
   type InvoiceStatus,
   type InvoiceStudentGroup,
@@ -933,6 +934,8 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   protected dueText(invoice: Invoice): string {
     if (invoice.status === 'void') return '已作廢';
     if (invoice.status === 'overrefunded') return '多退';
+    // 0 元、沒收退過（#3469）：不是繳清了，是不用繳；章與篩選照舊算在已繳清
+    if (isFreeInvoice(invoice)) return '不用繳';
     if (invoice.status === 'paid') {
       const on = lastPaidOn(invoice);
       const over = overpaid(invoice);

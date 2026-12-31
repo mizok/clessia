@@ -14,9 +14,11 @@ import { SystemClockService } from '@core/system-clock.service';
 import {
   invoiceItemDescription,
   invoiceItemLabel,
-  INVOICE_STATUS_LABELS,
+  invoiceStatusText,
+  isFreeInvoice,
   InvoicesService,
   PAYMENT_METHOD_LABELS,
+  zeroItemText,
   type Invoice,
 } from '@core/invoices.service';
 import { shortDate } from '@shared/utils/schedule-effective.util';
@@ -104,7 +106,16 @@ export class InvoiceDetailDialogComponent {
   protected readonly invoiceItemLabel = invoiceItemLabel;
   protected readonly signedAmount = signedAmount;
   protected readonly invoiceItemDescription = invoiceItemDescription;
-  protected readonly INVOICE_STATUS_LABELS = INVOICE_STATUS_LABELS;
+  protected readonly invoiceStatusText = invoiceStatusText;
+  protected readonly isFreeInvoice = isFreeInvoice;
+  protected readonly zeroItemText = zeroItemText;
+  /**
+   * 紙本的說明：金額 0 的列只印班名和月份、不印備註（#3469）——免收的原因是寫給行政看的，
+   * 開帳時談定 0 元會把原因寫在明細備註。畫面上的明細表照顯示備註
+   */
+  protected printItemDescription(item: Invoice['items'][number]): string {
+    return invoiceItemDescription(item.amount === 0 ? { ...item, note: null } : item) ?? '';
+  }
   protected readonly PAYMENT_METHOD_LABELS = PAYMENT_METHOD_LABELS;
 
   protected readonly invoice = signal<Invoice>(this.config.data.invoice);

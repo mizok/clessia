@@ -188,7 +188,7 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
                       page: 1,
                       pageSize: 50,
                       totalDue: opts.dueByChild?.[q.childId] ?? opts.totalDue ?? 4800,
-                      counts: { pending: 2, paid: 0, voided: 0 },
+                      counts: { pending: 2, paid: 0, voided: 0, free: 0 },
                       overdueSince: opts.dueByChild ? '2026-10-10' : null,
                       nextDue: '2026-10-24',
                       paymentInfo: [],

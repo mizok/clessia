@@ -446,7 +446,7 @@ describe('dashboard.util', () => {
         page: 1,
         pageSize: 50,
         totalDue: 4800,
-        counts: { pending: 1, paid: 0, voided: 0 },
+        counts: { pending: 1, paid: 0, voided: 0, free: 0 },
         overdueSince: null,
         nextDue: '2026-11-05',
         paymentInfo: [],
@@ -482,7 +482,7 @@ describe('dashboard.util', () => {
         meta({
           overdueSince: '2026-10-12',
           nextDue: '2026-11-05',
-          counts: { pending: 2, paid: 0, voided: 0 },
+          counts: { pending: 2, paid: 0, voided: 0, free: 0 },
         }),
         {
           amount: 4800,
@@ -493,7 +493,7 @@ describe('dashboard.util', () => {
       ],
       [
         'C3 頁開過午夜：nextDue 已經是昨天也算逾期',
-        meta({ nextDue: '2026-10-21', counts: { pending: 2, paid: 0, voided: 0 } }),
+        meta({ nextDue: '2026-10-21', counts: { pending: 2, paid: 0, voided: 0, free: 0 } }),
         {
           amount: 4800,
           due: null,
