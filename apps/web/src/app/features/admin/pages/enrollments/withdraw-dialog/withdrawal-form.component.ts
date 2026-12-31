@@ -148,6 +148,7 @@ export class WithdrawalFormComponent {
       // null＝全部照收；undefined＝還沒處理好（沒選、沒填、填錯）
       const waive: number | null | undefined =
         mode === 'full' ? null : mode === 'waive' && typed !== null && !error ? typed : undefined;
+      const left = invoice.type === 'session_pack' ? invoice.usage.total - invoice.usage.used : 0;
       return {
         invoice,
         ask,
@@ -163,19 +164,18 @@ export class WithdrawalFormComponent {
         splitText: waive ? this.splitText(invoice, waive) : null,
         paid,
         verb,
-        option: WAIVE_OPTION[paid],
+        // 堂數制還有剩堂：兩個選項直接寫剩堂怎麼辦（#3299 R21「單純退班選退費或保留」）。照收本來就不收回剩堂
+        // （`trimPacks` 只收回少收、退錢的那張；withdraw-3300 契約「全部照收的留著」釘住），這裡只是把字寫出來
+        option: left > 0 ? `${WAIVE_OPTION[paid]}（剩下的 ${left} 堂收回）` : WAIVE_OPTION[paid],
         // 第 1 點：繳清或繳一部分的才寫「不退」
-        fullOption: paid === 'none' ? '全部照收' : '不退，全部照收',
-        // 第 3、5 點：上限分兩句，動詞跟選項；堂數制寫剩下的會一起收回；怎麼分到各堂不寫
+        fullOption:
+          left > 0 ? `保留剩下的 ${left} 堂` : paid === 'none' ? '全部照收' : '不退，全部照收',
+        // 第 3、5 點：上限分兩句，動詞跟選項；堂數制剩堂收回寫在選項上了；怎麼分到各堂不寫
         hint: [
           `這張的${invoice.type === 'session_pack' ? '堂數' : '學費'}最多可以${verb} ${this.money(invoice.maxWaive)}。`,
-          invoice.type === 'session_pack'
-            ? invoice.usage.total - invoice.usage.used > 0
-              ? `剩下的 ${invoice.usage.total - invoice.usage.used} 堂會一起收回。`
-              : ''
-            : invoice.laterSessions > 0
-              ? `退班後還有 ${invoice.laterSessions} 堂沒上。`
-              : '',
+          invoice.type !== 'session_pack' && invoice.laterSessions > 0
+            ? `退班後還有 ${invoice.laterSessions} 堂沒上。`
+            : '',
         ].join(''),
         // 第 4 點：不問的那幾種各寫各的
         keptText:

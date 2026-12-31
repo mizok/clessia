@@ -253,15 +253,47 @@ describe('WithdrawDialogComponent（#3300）', () => {
     expect(el().querySelectorAll('[role="radiogroup"]')).toHaveLength(0);
   });
 
-  it('堂數制選退：寫剩下的堂會一起收回（#3578 第 5 點）', async () => {
+  // #3299：堂數制還有剩堂時，兩個選項直接寫剩堂怎麼辦（照收本來就保留剩堂，只是字沒寫出來）
+  it('堂數制還有剩堂：選項寫「退錢（剩下的 5 堂收回）」「保留剩下的 5 堂」，上限只寫錢', async () => {
     await open({
       invoices: [{ ...BILL, type: 'session_pack', netPaid: 4000, laterSessions: 0 }],
     });
-    radio('退錢').click();
-    await settle();
-    expect(el().querySelector('[data-invoice="i1"]')!.textContent).toContain(
-      '這張的堂數最多可以退 4,000 元。剩下的 5 堂會一起收回。',
+    const row = el().querySelector('[data-invoice="i1"]')!;
+    const labels = [...row.querySelectorAll('[role="radiogroup"] label')].map((l) =>
+      l.textContent!.trim(),
     );
+    expect(labels).toEqual(['退錢（剩下的 5 堂收回）', '保留剩下的 5 堂']);
+    expect(row.textContent).not.toContain('不退，全部照收');
+    radio('退錢（剩下的 5 堂收回）').click();
+    await settle();
+    expect(row.textContent).toContain('這張的堂數最多可以退 4,000 元。');
+    expect(row.textContent).not.toContain('會一起收回');
+    radio('保留剩下的 5 堂').click();
+    await settle();
+    expect(note()).toBe('保留的原因（必填）');
+  });
+
+  it('堂數制沒繳、還有剩堂：「少收（剩下的 5 堂收回）」「保留剩下的 5 堂」；剩 0 堂照舊', async () => {
+    await open({
+      invoices: [
+        { ...BILL, type: 'session_pack', netPaid: 0, laterSessions: 0 },
+        {
+          ...BILL,
+          id: 'i2',
+          type: 'session_pack',
+          netPaid: 4000,
+          laterSessions: 0,
+          usage: { used: 6, total: 8, unit: 'session' as const },
+          maxWaive: 1000,
+        },
+      ],
+    });
+    const labelsOf = (id: string) =>
+      [...el().querySelectorAll(`[data-invoice="${id}"] [role="radiogroup"] label`)].map((l) =>
+        l.textContent!.trim(),
+      );
+    expect(labelsOf('i1')).toEqual(['少收（剩下的 5 堂收回）', '保留剩下的 5 堂']);
+    expect(labelsOf('i2')).toEqual(['退錢（剩下的 2 堂收回）', '保留剩下的 2 堂']);
   });
 
   it('最後上課日是過去：錢算到這天（含當天）；兩格原因下面都寫家長看不到，為什麼退班在最上面（#3578 第 6、8 點）', async () => {
