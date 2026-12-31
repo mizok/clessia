@@ -289,14 +289,15 @@ run('#2230 ③ 到班數與工作台家長走 pg', () => {
        values ($1, $2, false, '2031-02-01')`,
       [later, fx.twoParents],
     );
-    const relations = await q<{ id: string }>(
-      'select id from parent_student_relations where student_id = $1',
+    const relations = await q<{ id: string; parent_id: string }>(
+      'select id, parent_id from parent_student_relations where student_id = $1',
       [fx.twoParents],
     );
     expect(relations).toHaveLength(2);
-    // 每輪改寫其中一列，讓資料表裡的先後換掉：沒寫排序的查詢會跟著變
-    for (const { id } of [...relations, ...relations]) {
+    // 每輪改寫其中一位的關聯與家長列，讓資料表裡的先後換掉：沒寫排序的查詢會跟著變
+    for (const { id, parent_id } of [...relations, ...relations]) {
       await q('update parent_student_relations set relation = relation where id = $1', [id]);
+      await q('update parents set notes = notes where id = $1', [parent_id]);
       const body = await get<{
         expected: Array<{ studentId: string; primaryParent: { name: string } | null }>;
       }>(`/api/workbench/today?date=${DAY2}&campusId=${fx.campus}`);
