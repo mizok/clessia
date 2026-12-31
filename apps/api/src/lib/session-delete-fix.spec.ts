@@ -45,7 +45,13 @@ describe('checkDecision：送來的決定對不對得上', () => {
     expected: { total: 1333, netPaid: 0 },
   };
   const meal = { studentId: 's2', name: '小明', invoiced: true, price: 80, invoiceId: 'i2' };
-  const plan: FixPlan = { rows: [row], meals: [meal], manual: [], basis: 'sessions', term: false };
+  const plan: FixPlan = {
+    rows: [row],
+    meals: [meal],
+    manual: [],
+    basis: 'sessions',
+    billing: 'monthly',
+  };
   const ok = {
     rows: [{ enrollmentId: 'e1', amount: 208, expected: row.expected }],
     meals: [{ studentId: 's2', cancel: false }],

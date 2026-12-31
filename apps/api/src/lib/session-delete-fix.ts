@@ -72,8 +72,11 @@ export interface FixPlan {
   readonly manual: readonly ManualStudent[];
   /** 「其他同學的學費不用改」〔為什麼？〕的說法：機構照天數折算、或這班是期繳的寫法不同（擁有者 01-01） */
   readonly basis: 'sessions' | 'days';
-  /** 這班的報名（月繳、期繳）全是期繳：寫「整期」「這一期固定的學費」 */
-  readonly term: boolean;
+  /**
+   * 這班的計費（只看月繳、期繳、不是免收的報名；堂數制與免收不算）：全月繳、全期繳、混著（擁有者 01-01，討論席）。
+   * 〔為什麼？〕照這個寫「整個月…月費」「整期…這一期固定的學費」「從頭到尾…固定的學費」
+   */
+  readonly billing: 'monthly' | 'period' | 'mixed';
 }
 
 interface FixSession {
@@ -147,12 +150,15 @@ const rowsOf = async <T>(db: Queryable, sql: string, values: unknown[]): Promise
   (await db.query(sql, values)).rows as T[];
 
 export async function planFix(db: Queryable, orgId: string, s: FixSession): Promise<FixPlan> {
-  const [cls] = await rowsOf<{ basis: 'sessions' | 'days'; term: boolean }>(
+  const [cls] = await rowsOf<Pick<FixPlan, 'basis' | 'billing'>>(
     db,
-    `select o.proration_basis::text as basis, coalesce(bool_and(e.billing_mode = 'period'), false) as term
+    `select o.proration_basis::text as basis,
+            case when bool_and(e.billing_mode = 'period') then 'period'
+                 when bool_or(e.billing_mode = 'period') then 'mixed'
+                 else 'monthly' end as billing
        from public.organizations o
        left join public.enrollments e on e.org_id = o.id and e.class_id = $2::uuid and e.status <> 'void'
-        and e.billing_mode in ('monthly', 'period')
+        and e.billing_mode in ('monthly', 'period') and e.agreed_amount is distinct from 0
       where o.id = $1::uuid
       group by o.proration_basis`,
     [orgId, s.classId],
@@ -160,7 +166,13 @@ export async function planFix(db: Queryable, orgId: string, s: FixSession): Prom
   const basis = cls?.basis ?? 'days';
   const { rows, manual } =
     basis === 'sessions' ? await planRows(db, orgId, s) : { rows: [], manual: [] };
-  return { rows, meals: await planMeals(db, orgId, s), manual, basis, term: cls?.term ?? false };
+  return {
+    rows,
+    meals: await planMeals(db, orgId, s),
+    manual,
+    basis,
+    billing: cls?.billing ?? 'monthly',
+  };
 }
 
 async function planRows(

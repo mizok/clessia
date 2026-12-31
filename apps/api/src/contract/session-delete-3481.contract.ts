@@ -736,7 +736,7 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       // 「其他同學的學費不用改」〔為什麼？〕照這兩個寫（擁有者 01-01）
       expect((await check(at(m, '2027-03-23'))).fix).toMatchObject({
         basis: 'sessions',
-        term: false,
+        billing: 'monthly',
       });
       expect(await take(at(m, '2027-03-23'))).toMatchObject({ status: 'done' });
       expect((await check(at(m, '2027-03-25'))).fix.rows[0]).toMatchObject({
@@ -962,13 +962,21 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       ]);
     });
 
-    it('這班全是期繳：fix.term＝true（〔為什麼？〕寫「整期」）', async () => {
+    it('這班的計費：全期繳＝period；月繳＋期繳＝mixed；全月繳＋一位免收的期繳仍是 monthly（擁有者 01-01）', async () => {
       const m = await midway();
       await q("update enrollments set billing_mode = 'period' where id = $1", [m.enrollment]);
       expect((await check(at(m, '2027-03-23'))).fix).toMatchObject({
         basis: 'sessions',
-        term: true,
+        billing: 'period',
       });
+      const other = await enroll(m.id);
+      expect((await check(at(m, '2027-03-23'))).fix.billing).toBe('mixed');
+      // 免收的不算進混不混：全月繳、只有一位免收的期繳 → monthly
+      await q("update enrollments set billing_mode = 'monthly' where id = $1", [m.enrollment]);
+      await q("update enrollments set billing_mode = 'period', agreed_amount = 0 where id = $1", [
+        other.id,
+      ]);
+      expect((await check(at(m, '2027-03-23'))).fix.billing).toBe('monthly');
     });
 
     it('開帳後才預定退班（3/25 最後一天）：照開帳當時的起訖，不多算', async () => {
@@ -1568,7 +1576,7 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       status: 200,
       body: {
         blocks: [],
-        fix: { rows: [], meals: [], manual: [], basis: 'days', term: false },
+        fix: { rows: [], meals: [], manual: [], basis: 'days', billing: 'monthly' },
         undecided: 0,
         notifies: true,
         startTime: '19:00',

@@ -87,13 +87,15 @@ export class SessionDeleteDialogComponent {
         ? '其他同學的學費不用改。'
         : '大家的學費都不用改。',
   );
-  /** 〔為什麼？〕點開的那句：照天數折算的機構、期繳的班說法不同 */
+  /** 〔為什麼？〕點開的那句：照天數折算的機構優先；再看這班月繳、期繳、混著（擁有者 01-01，討論席） */
   protected readonly whyLine = computed(() => {
     const fix = this.check()?.fix;
     if (fix?.basis === 'days') return '學費是照天數算的，不看堂數，少這一堂，金額也一樣。';
-    return fix?.term
-      ? '整期都有上的同學，繳的是這一期固定的學費，少這一堂，金額也一樣。'
-      : '整個月都有上的同學，繳的是固定的月費，少這一堂，金額也一樣。';
+    if (fix?.billing === 'period')
+      return '整期都有上的同學，繳的是這一期固定的學費，少這一堂，金額也一樣。';
+    if (fix?.billing === 'mixed')
+      return '從頭到尾都有上的同學，繳的是固定的學費，少這一堂，金額也一樣。';
+    return '整個月都有上的同學，繳的是固定的月費，少這一堂，金額也一樣。';
   });
   /** 學生檔案開新分頁：視窗裡填到一半的不會不見（擁有者 12-31） */
   protected readonly studentUrl = (id: string) =>

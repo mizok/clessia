@@ -23,7 +23,7 @@ const base: SessionDeleteCheck = {
   cancelled: false,
   blocks: [],
   undecided: 0,
-  fix: { rows: [], meals: [], manual: [], basis: 'sessions', term: false },
+  fix: { rows: [], meals: [], manual: [], basis: 'sessions', billing: 'monthly' },
   notifies: true,
 };
 const ROW: SessionFixRow = {
@@ -221,7 +221,7 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
         meals: [],
         manual: [],
         basis: 'sessions',
-        term: true,
+        billing: 'period',
       },
     });
     expect(t.text('[data-testid="del-fix-row"]')).toBe(
@@ -283,8 +283,16 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
     );
   });
 
+  it('月繳、期繳混在同一班：〔為什麼？〕寫不分月期的那句（討論席 01-01）', () => {
+    const t = setup({ fix: { ...base.fix, rows: [ROW], billing: 'mixed' } });
+    expect(t.text('[data-testid="del-why"]')).toBe(
+      '從頭到尾都有上的同學，繳的是固定的學費，少這一堂，金額也一樣。',
+    );
+  });
+
   it('機構照天數折算：展開寫「照天數算的，不看堂數」，名單那句寫「大家的學費都不用改。」', () => {
-    const t = setup({ fix: { ...base.fix, basis: 'days' } });
+    // 照天數的機構優先寫天數那句（這班就算混著也一樣）
+    const t = setup({ fix: { ...base.fix, basis: 'days', billing: 'mixed' } });
     expect(t.text('[data-testid="del-others"] summary')).toBe('大家的學費都不用改。為什麼？');
     expect(t.text('[data-testid="del-why"]')).toBe(
       '學費是照天數算的，不看堂數，少這一堂，金額也一樣。',

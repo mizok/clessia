@@ -5726,8 +5726,8 @@ const SessionDeleteCheckSchema = z.object({
     manual: z.array(z.object({ studentId: z.string(), name: z.string(), invoiceId: z.string() })),
     /** 機構怎麼折算（「其他同學的學費不用改」〔為什麼？〕照這個寫） */
     basis: z.enum(['sessions', 'days']),
-    /** 這班的報名全是期繳 */
-    term: z.boolean(),
+    /** 這班的計費（月繳、期繳、不是免收的報名）：全月繳、全期繳、混著 */
+    billing: z.enum(['monthly', 'period', 'mixed']),
   }),
   /** 會通知家長與學生本人（課表更正）；已停課的不發 */
   notifies: z.boolean(),
