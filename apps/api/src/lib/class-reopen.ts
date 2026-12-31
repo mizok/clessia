@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import { closeEnrollments, snapshotEnrollments } from './class-end';
 import type { Queryable } from './identity-sql';
-import { findMissedBills, type MissedBill } from './missed-bill-notice';
+import { findReturningBills, type MissedBill } from './missed-bill-notice';
 import { CLASS_END_RUN_ID_SQL } from './period-sessions';
 import { withTx } from './pg-tx';
 import { writeSessionBatchInTx } from './session-batch-write';
@@ -372,6 +372,8 @@ export function reopenClass(
     if (students.length !== picked.size || lessons.length !== backIds.size) return 'stale';
 
     const runId = await markReopened(db, input, cls.end_date);
+    // 接回來會刪掉快照，先查他們離開的那次收班什麼時候恢復的
+    const since = await leftSince(db, orgId, [...picked], input.at);
     await bringBack(db, input, rows, students);
     await leaveBehind(
       db,
@@ -402,11 +404,13 @@ export function reopenClass(
     );
 
     // 班已經恢復、課還沒排回時查：排回的就不在停課裡了
-    const missedReopened = await findMissedBills(
-      db,
-      { orgId, classIds: [classId], enrollmentIds: [...picked], reopenedAt: input.at },
-      'reopened',
-    );
+    const missedReopened = await findReturningBills(db, {
+      orgId,
+      classId,
+      since,
+      at: input.at,
+      today: input.today,
+    });
     let missedBack: readonly MissedBill[] = [];
     const batchId = crypto.randomUUID();
     const ids = lessons.map((s) => s.sessionId);
@@ -481,6 +485,24 @@ async function markReopened(
     [orgId, classId, at.toISOString(), endDate, oldEnd, userId, today],
   );
   return rows[0]!.id;
+}
+
+/** 每筆報名離開的那次收班什麼時候恢復（毫秒）；沒離開過＝這次。快照只記最初離開的那次，第二次恢復才回來的也看得出來 */
+async function leftSince(
+  db: PoolClient,
+  orgId: string,
+  enrollmentIds: readonly string[],
+  at: Date,
+): Promise<Map<string, number>> {
+  const { rows } = await db.query<{ id: string; ms: number }>(
+    `select x.enrollment_id as id, (extract(epoch from r.reopened_at) * 1000)::float8 as ms
+       from public.enrollment_end_snapshots x join public.class_end_runs r on r.id = x.run_id
+      where x.org_id = $1::uuid and x.enrollment_id = any($2::uuid[]) and r.reopened_at is not null`,
+    [orgId, enrollmentIds],
+  );
+  const since = new Map(enrollmentIds.map((id) => [id, at.getTime()]));
+  for (const r of rows) since.set(r.id, r.ms);
+  return since;
 }
 
 /** 勾回來的：現在是退班的才照快照還原狀態（設了未來結束日之後才停權、才繳費的不動），日期接到 `until`，快照刪掉 */

@@ -38,8 +38,6 @@ export async function findMissedBills(
       readonly sessionId: string;
       readonly students: readonly string[] | null;
     }>;
-    /** 只看這次恢復的收班：上次恢復時通知過的不再發 */
-    readonly reopenedAt?: Date;
   },
   kind: 'reopened' | 'back',
 ): Promise<MissedBill[]> {
@@ -50,9 +48,45 @@ export async function findMissedBills(
       (!input.rosters ||
         input.rosters.some(
           (r) => r.sessionId === m.sessionId && (!r.students || r.students.includes(m.studentId)),
-        )) &&
-      (!input.reopenedAt || m.reopenedMs === input.reopenedAt.getTime()),
+        )),
   );
+  return groupBills(db, input.orgId, missed);
+}
+
+/**
+ * 班恢復當下，勾回來的人有哪些課沒收到（#3697、#3729）。`since`＝報名 → 他離開的那次收班什麼時候恢復（毫秒）；
+ * 一直在班上的＝這次。在那之前就恢復的收班，他當時跟著回來、已經通知過，不再算。
+ * 以前就恢復過的，課可能早就排回了，所以照常要上的也看；他回來以前的不算
+ */
+export async function findReturningBills(
+  db: Queryable,
+  input: {
+    readonly orgId: string;
+    readonly classId: string;
+    readonly since: ReadonlyMap<string, number>;
+    readonly at: Date;
+    readonly today: string;
+  },
+): Promise<MissedBill[]> {
+  const { orgId, since, today } = input;
+  const taught = [...since.values()].some((ms) => ms < input.at.getTime());
+  const missed = await missedSessions(db, { orgId, classIds: [input.classId], taught }, 'reopened');
+  return groupBills(
+    db,
+    orgId,
+    missed.filter(
+      (m) =>
+        m.reopenedMs >= (since.get(m.enrollmentId) ?? Infinity) &&
+        (m.actualDate ?? (m.date > m.sessionDate ? m.date : m.sessionDate)) >= today,
+    ),
+  );
+}
+
+async function groupBills(
+  db: Queryable,
+  orgId: string,
+  missed: readonly MissedSession[],
+): Promise<MissedBill[]> {
   if (missed.length === 0) return [];
   const { rows } = await db.query(
     `select i.id, i.campus_id, s.name as student, c.id as class_id, c.name as class_name
@@ -60,7 +94,7 @@ export async function findMissedBills(
        join public.students s on s.id = i.student_id
        join public.classes c on c.org_id = i.org_id and c.id = any($3::uuid[])
       where i.org_id = $1::uuid and i.id = any($2::uuid[])`,
-    [input.orgId, [...new Set(missed.map((m) => m.invoiceId))], missed.map((m) => m.classId)],
+    [orgId, [...new Set(missed.map((m) => m.invoiceId))], missed.map((m) => m.classId)],
   );
   const info = new Map(
     (
