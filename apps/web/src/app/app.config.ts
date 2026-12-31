@@ -243,6 +243,8 @@ export const appConfig: ApplicationConfig = {
         accept: '確定',
         reject: '取消',
         emptyMessage: '沒有符合的項目',
+        // 邊打邊搜的輸入框用的是另一個鍵，沒給會顯示英文 No results found
+        emptySearchMessage: '沒有符合的項目',
         emptyFilterMessage: '沒有符合的項目',
       },
       // p-multiselect 的隱藏 combobox <input>（p-hidden-accessible 裡）是純文字 input，點容器會 focus 它，
