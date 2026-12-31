@@ -1013,6 +1013,37 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       expect(await billed(kid.id, '2026-04')).toBeUndefined();
     });
 
+    it('6/30 的班先設成 1/31 結束、1/20 又延到 2/28（沒真的停過），2 月沒排課：看 1/31，先不開', async () => {
+      const id = await klass('還沒結束就反悔', '2026-06-30');
+      const kid = await enroll(id);
+      await end(id, '2026-01-10', '2026-01-31');
+      on('2026-01-20');
+      await mustReopen(id, '2026-02-28', [kid.id]);
+      on('2026-02-01');
+      expect(await held(id, { periodMonth: '2026-02' })).toBe(true);
+      expect(await billed(kid.id, '2026-02')).toBeUndefined();
+    });
+
+    // 整個月都在停，本來就沒有學費；列進等排課會一直掛著
+    it.each(['days', 'sessions'])(
+      '原定 4/30、3/2 收、5/5 才恢復到 5/31，課都沒排回：4 月整月停著，不開學費、也不列等排課（%s）',
+      async (basis) => {
+        await q('update organizations set proration_basis = $2 where id = $1', [ctx.orgId, basis]);
+        try {
+          const id = await klass(`過了原定那天才恢復 ${basis}`, '2026-04-30');
+          for (const day of MAR) await session(id, day);
+          const kid = await enroll(id);
+          await end(id, '2026-03-02', '2026-03-02');
+          on('2026-05-05');
+          await mustReopen(id, '2026-05-31', [kid.id]);
+          expect(await held(id, { periodMonth: '2026-04' })).toBe(false);
+          expect(await billed(kid.id, '2026-04')).toBeUndefined();
+        } finally {
+          await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
+        }
+      },
+    );
+
     // 這期不是「沒課」，照開；預覽行與補收提醒在提醒那張，#3469
     it.each([
       ['按天', 'days', 2323], // 扣 3/3–3/9：3000 × 24 ÷ 31
