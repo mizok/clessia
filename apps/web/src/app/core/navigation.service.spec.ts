@@ -413,6 +413,14 @@ describe('NavigationService —— 手機底部列與抽屜', () => {
     expect(nav.moreGroups().flatMap((g) => labels(g.items))).not.toContain('儀表板');
   });
 
+  it('進不了帳單、進得了報名：帳單那格照舊由「報名」補上；進得了帳單就只有原本四格', () => {
+    const bottom = (...more: string[]) =>
+      labels(setup(['basic_operations', ...more]).bottomItems());
+    expect(bottom('manage_students')).toEqual(['儀表板', '學生', '課表', '報名']);
+    TestBed.resetTestingModule();
+    expect(bottom('manage_students', 'manage_finance')).toEqual(['儀表板', '學生', '課表', '帳單']);
+  });
+
   it('普通管理員：帳單那格由「請假」補上，抽屜裡請假只出現一次', () => {
     const nav = setup(['basic_operations']);
     expect(labels(nav.bottomItems())).toEqual(['儀表板', '學生', '課表', '請假']);

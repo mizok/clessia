@@ -65,13 +65,17 @@ const TOP_NAV: Record<UserRole, readonly (readonly [RouteObj, string])[]> = {
 
 /**
  * 手機底部分頁列（擁有者 12-12 裁，定案 D）：☰ 固定在最左，後面最多四格，每角色一套、不照使用頻率換。
- * 沒權限的格不出，依序由後面的候補頂上（普通管理員沒有帳單，由「請假」補，#3705），再不夠就從「更多」依序補。
+ * 沒權限的格不出，依序由後面的候補頂上（管理員沒有帳單時由「報名」補；報名也進不去的普通管理員由「請假」補，#3705），再不夠就從「更多」依序補。
  * 老師沒有點名／聯絡簿獨立頁（都在課表裡），所以是課表、學生、通知（計畫席 12-12 選 A）；
  * #3122 起成績登錄插在學生後面（擁有者 12-19 裁）。
  */
 const MAX_BOTTOM = 4;
 const BOTTOM_NAV: Record<UserRole, readonly (readonly [RouteObj, string])[]> = {
-  admin: [...TOP_NAV.admin, [RoutesCatalog.ADMIN_LEAVE, '請假']],
+  admin: [
+    ...TOP_NAV.admin,
+    [RoutesCatalog.ADMIN_ENROLLMENTS, '報名'],
+    [RoutesCatalog.ADMIN_LEAVE, '請假'],
+  ],
   // 課表、學生、成績登錄（#3122）、通知 —— 四格滿
   // 聯絡簿不進底部列：每天寫的那篇本來就在課表的課卡上，補寫從抽屜進（#3122 提案）
   teacher: [...TOP_NAV.teacher.slice(0, 3), [RoutesCatalog.TEACHER_NOTIFICATIONS, '通知']],
