@@ -21,6 +21,8 @@ export interface MissedBill {
   /** 沒算到的那幾堂原本的日期 */
   readonly dates: readonly string[];
   readonly names: readonly string[];
+  /** 其中開帳之後另外收過一筆的，可能就是這堂 */
+  readonly recharged: readonly string[];
   readonly invoiceIds: readonly string[];
   readonly classEndedOn: string;
 }
@@ -89,9 +91,12 @@ export async function missedBillsOf(
     const first = group[0]!;
     const { campus_id, class_name } = info.get(`${first.invoiceId}|${first.classId}`)!;
     // 一位一個名字：同名的也要各算一位
-    const people = new Map(
-      group.map((m) => [m.studentId, info.get(`${m.invoiceId}|${m.classId}`)!.student]),
-    );
+    const names = (of: readonly MissedSession[]) =>
+      [
+        ...new Map(
+          of.map((m) => [m.studentId, info.get(`${m.invoiceId}|${m.classId}`)!.student]),
+        ).values(),
+      ].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
     return {
       campusId: campus_id,
       classId: first.classId,
@@ -99,7 +104,8 @@ export async function missedBillsOf(
       periodKey: first.periodKey,
       periodLabel: first.periodLabel,
       dates: [...new Set(group.map((m) => m.date))].sort(),
-      names: [...people.values()].sort((a, b) => a.localeCompare(b, 'zh-Hant')),
+      names: names(group),
+      recharged: names(group.filter((m) => m.maybePaid)),
       invoiceIds: [...new Set(group.map((m) => m.invoiceId))],
       classEndedOn: first.classEndedOn,
     };
@@ -110,8 +116,6 @@ export async function missedBillsOf(
 export interface MissedMakeup extends MissedBill {
   readonly makeupId: string;
   readonly makeupDate: string;
-  /** 開帳之後另外收過一筆的人，可能就是這堂 */
-  readonly recharged: readonly string[];
 }
 
 /** 剛排好、剛恢復的補課裡，開帳時沒算到、這次上得到的（#3743）。班還沒恢復也算。寫入以後才查；不是補課的略過 */
@@ -138,21 +142,21 @@ export async function missedByMakeups(
   const missed = (
     await missedSessions(
       db,
-      { orgId, sessionIds: makeups.map((m) => m.origin), arranged: true },
+      {
+        orgId,
+        sessionIds: makeups.map((m) => m.origin),
+        arranged: true,
+        // 給了人＝這次才加進來的
+        ...(only && { joined: makeups.map((m) => m.id) }),
+      },
       'back',
     )
   ).filter((m) => m.actualDate !== null && (!only || only.has(m.enrollmentId)));
   const out: MissedMakeup[] = [];
   for (const { id, origin, date } of makeups) {
     const mine = missed.filter((m) => m.sessionId === origin);
-    const paid = await missedBillsOf(
-      db,
-      orgId,
-      mine.filter((m) => m.maybePaid),
-    );
     for (const b of await missedBillsOf(db, orgId, mine)) {
-      const same = paid.find((p) => p.periodKey === b.periodKey && p.campusId === b.campusId);
-      out.push({ ...b, makeupId: id, makeupDate: date, recharged: same?.names ?? [] });
+      out.push({ ...b, makeupId: id, makeupDate: date });
     }
   }
   return out;
@@ -194,12 +198,16 @@ const monthDay = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.sl
 const people = (names: readonly string[]) =>
   names.length <= 3 ? names.join('、') : `${names.slice(0, 2).join('、')}等 ${names.length} 位`;
 
+/** 開帳以後另外收過一筆的，請財務先看是不是這堂，才不會收兩次（#3743） */
+const rechargedText = (b: MissedBill) =>
+  `開帳單以後，${b.names.length > 1 ? `另外收過${people(b.recharged)}的錢` : '另外收過錢'}。請先看看是不是就是這堂課。`;
+
 /** 恢復當下：帳單在停著的時候開的 */
 export const reopenedText =
   (reopenedOn: string) =>
   (b: MissedBill): { title: string; body: string } => ({
     title: `${b.className}恢復上課：${b.periodLabel}學費只算到 ${monthDay(b.classEndedOn)}`,
-    body: `${b.periodLabel}帳單是停課期間開的，${monthDay(reopenedOn)} 恢復以後的課沒算進去，系統不會加錢。要不要補收，請到帳單看：${people(b.names)}`,
+    body: `${b.periodLabel}帳單是停課期間開的，${monthDay(reopenedOn)} 恢復以後的課沒算進去，系統不會加錢。要不要補收，請到帳單看：${people(b.names)}${b.recharged.length > 0 ? `。${rechargedText(b)}` : ''}`,
   });
 
 /** 沒算到的課後來排回 */
@@ -211,14 +219,13 @@ export const backText = (b: MissedBill): { title: string; body: string } => ({
 /** 沒算到的課排了補課、補課恢復了（#3743 定版的字） */
 export const makeupText = (b: MissedMakeup): { title: string; body: string } => {
   const many = b.names.length > 1;
-  const paid = many ? `另外收過${people(b.recharged)}的錢` : '另外收過錢';
   return {
     title: `${b.className}有 1 堂沒算進 ${b.periodLabel}學費`,
     body: [
       `${people(b.names)}的 ${b.periodLabel}學費${many ? '，每人都' : ''}少算了一堂課。`,
       `${b.dates.map(monthDay).join('、')} 的課改到 ${monthDay(b.makeupDate)} 補上，但開帳單的時候還沒有算到這一堂。`,
       '請您看看要不要補收。收之前，請先確認補課還在。',
-      b.recharged.length > 0 ? `開帳單以後，${paid}。請先看看是不是就是這堂課。` : '',
+      b.recharged.length > 0 ? rechargedText(b) : '',
     ].join(''),
   };
 };

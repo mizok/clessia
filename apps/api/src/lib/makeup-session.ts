@@ -390,7 +390,7 @@ export async function designateMakeupInTx(
   const { rows } = await db.query(
     `select s.id, s.class_id, s.status::text as status, s.session_date::text as date,
             to_char(s.start_time, 'HH24:MI') as start_time, to_char(s.end_time, 'HH24:MI') as end_time,
-            ${SINGLY_ADDED_SQL} as added, s.attendee_ids,
+            ${SINGLY_ADDED_SQL} as added, s.attendee_ids, s.makeup_for_session_id,
             r.id is not null and r.reopened_at is null as class_ended,
             exists (select 1 from public.sessions m where m.org_id = s.org_id and m.id <> $2::uuid
                      and m.makeup_for_session_id = s.id and m.status <> 'cancelled') as covered
@@ -408,6 +408,7 @@ export async function designateMakeupInTx(
     end_time: string;
     added: boolean;
     attendee_ids: string[] | null;
+    makeup_for_session_id: string | null;
     class_ended: boolean;
     covered: boolean;
   }>;
@@ -449,6 +450,8 @@ export async function designateMakeupInTx(
 
   const roster = rosterDiff(session.attendee_ids ?? [...eligible], attendeeIds, eligible);
   const arranged = await enrollmentsOf(db, orgId, session.class_id, attendeeIds);
+  // 本來就補這堂的：連結沒變，只有新加進來的人才算剛排到
+  const relinked = session.makeup_for_session_id !== cancelledSessionId;
   await db.query(
     `update public.sessions set makeup_for_session_id = $3, attendee_ids = $4::uuid[]
       where org_id = $1::uuid and id = $2::uuid`,
@@ -457,13 +460,17 @@ export async function designateMakeupInTx(
   const missedMakeups = await missedByMakeups(db, {
     orgId,
     makeupIds: [sessionId],
-    enrollmentIds: arranged,
+    enrollmentIds: relinked
+      ? arranged
+      : await enrollmentsOf(db, orgId, session.class_id, roster.added),
   });
-  await db.query(
-    `insert into public.schedule_changes (org_id, session_id, change_type, reason, created_by_name)
-     values ($1, $2, 'makeup', $3, $4)`,
-    [orgId, sessionId, `補 ${target.date} 停課`, input.actorName],
-  );
+  if (relinked) {
+    await db.query(
+      `insert into public.schedule_changes (org_id, session_id, change_type, reason, created_by_name)
+       values ($1, $2, 'makeup', $3, $4)`,
+      [orgId, sessionId, `補 ${target.date} 停課`, input.actorName],
+    );
+  }
   const clearedKeeps = await clearKeepsInTx(db, {
     orgId,
     sessionIds: [cancelledSessionId],
