@@ -25,7 +25,7 @@ updated: 2027-01-01
 
 <!-- api-levels:start -->
 
-管理端共 272 支（讀 107、寫 165），高級每一支都進得去。
+管理端共 273 支（讀 108、寫 165），高級每一支都進得去。
 
 ### 普通寫得進去的（其餘寫入一律 403）
 
@@ -128,6 +128,7 @@ updated: 2027-01-01
 - `GET /api/class-logs`
 - `GET /api/billing-periods`
 - `GET /api/billing-calendars`
+- `GET /api/meals-today`
 
 ### 普通讀不到的
 
