@@ -199,7 +199,7 @@ export interface SessionDeleteCheck {
     manual: { studentId: string; name: string; invoiceId: string }[];
     /** 機構照堂數還是照天數折算（「其他同學的學費不用改」〔為什麼？〕照這個寫） */
     basis: 'sessions' | 'days';
-    /** 這班的報名全是期繳：寫「整期」「這一期的學費」 */
+    /** 這班的報名全是期繳：寫「整期」「這一期固定的學費」 */
     term: boolean;
   };
   /** 會通知家長與學生本人（課表更正）；已停課的不發 */

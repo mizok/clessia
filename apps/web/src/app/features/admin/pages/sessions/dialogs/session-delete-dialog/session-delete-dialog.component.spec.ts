@@ -213,7 +213,7 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
     expect(t.submit()!.disabled).toBe(false);
   });
 
-  it('期繳寫「這一期沒有上滿整期」；〔為什麼？〕寫「整期」「這一期的學費」', () => {
+  it('期繳寫「這一期沒有上滿整期」；〔為什麼？〕寫「整期」「這一期固定的學費」', () => {
     const t = setup({
       fix: {
         ...base.fix,
@@ -229,7 +229,7 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
     );
     expect(t.text('[data-testid="del-others"] summary')).toBe('其他同學的學費不用改。為什麼？');
     expect(t.text('[data-testid="del-why"]')).toBe(
-      '整期都有上的同學，繳的是固定的這一期的學費，少這一堂，金額也一樣。',
+      '整期都有上的同學，繳的是這一期固定的學費，少這一堂，金額也一樣。',
     );
   });
 

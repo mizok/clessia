@@ -72,7 +72,7 @@ export interface FixPlan {
   readonly manual: readonly ManualStudent[];
   /** 「其他同學的學費不用改」〔為什麼？〕的說法：機構照天數折算、或這班是期繳的寫法不同（擁有者 01-01） */
   readonly basis: 'sessions' | 'days';
-  /** 這班的報名（月繳、期繳）全是期繳：寫「整期」「這一期的學費」 */
+  /** 這班的報名（月繳、期繳）全是期繳：寫「整期」「這一期固定的學費」 */
   readonly term: boolean;
 }
 

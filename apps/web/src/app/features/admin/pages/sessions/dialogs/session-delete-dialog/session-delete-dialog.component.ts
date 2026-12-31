@@ -92,7 +92,7 @@ export class SessionDeleteDialogComponent {
     const fix = this.check()?.fix;
     if (fix?.basis === 'days') return '學費是照天數算的，不看堂數，少這一堂，金額也一樣。';
     return fix?.term
-      ? '整期都有上的同學，繳的是固定的這一期的學費，少這一堂，金額也一樣。'
+      ? '整期都有上的同學，繳的是這一期固定的學費，少這一堂，金額也一樣。'
       : '整個月都有上的同學，繳的是固定的月費，少這一堂，金額也一樣。';
   });
   /** 學生檔案開新分頁：視窗裡填到一半的不會不見（擁有者 12-31） */
