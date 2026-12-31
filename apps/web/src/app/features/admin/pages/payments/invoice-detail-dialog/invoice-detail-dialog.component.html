@@ -172,7 +172,7 @@
               <tr appRtRow [appRtRow]="item" [appRtRowId]="item.id">
                 <td appRtColCell="type">{{ invoiceItemLabel(item) }}</td>
                 <td appRtColCell="amount" class="text-right tabular-nums">
-                  {{ item.amount | number }}
+                  {{ signedAmount(item.amount) }}
                 </td>
                 <td appRtColCell="note">{{ invoiceItemDescription(item) ?? '—' }}</td>
               </tr>
@@ -384,7 +384,7 @@
           <tr>
             <td>{{ invoiceItemLabel(item) }}</td>
             <td>{{ invoiceItemDescription(item) ?? '' }}</td>
-            <td class="print-doc__amount">{{ item.amount | number }}</td>
+            <td class="print-doc__amount">{{ signedAmount(item.amount) }}</td>
           </tr>
         }
       </tbody>

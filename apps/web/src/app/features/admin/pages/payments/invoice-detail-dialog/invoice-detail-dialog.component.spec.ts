@@ -788,3 +788,43 @@ describe('InvoiceDetailDialog 明細類型的字', () => {
     expect(printed).toEqual(['雜項', '折扣', '補收']);
   });
 });
+
+// #3696：負號跟學生檔案、家長端同一個「−」，不是鍵盤的「-」
+describe('InvoiceDetailDialog 明細的負數金額', () => {
+  const item = {
+    id: 'i1',
+    type: 'misc',
+    enrollmentId: null,
+    amount: 3600,
+    billingPeriodId: null,
+    periodMonth: null,
+    note: null,
+  };
+  const items = [item, { ...item, id: 'i2', type: 'adjustment', amount: -3600 }];
+
+  function amounts(selector: string) {
+    TestBed.configureTestingModule({
+      imports: [InvoiceDetailDialogComponent],
+      providers: [
+        MessageService,
+        { provide: InvoicesService, useValue: {} },
+        { provide: DialogService, useValue: {} },
+        { provide: DynamicDialogRef, useValue: ref },
+        { provide: DynamicDialogConfig, useValue: { data: { invoice: { ...invoice, items } } } },
+        { provide: SystemClockService, useValue: { todayTaipei: signal('2026-10-10') } },
+      ],
+    });
+    const fixture = TestBed.createComponent(InvoiceDetailDialogComponent);
+    fixture.detectChanges();
+    const cells = (fixture.nativeElement as HTMLElement).querySelectorAll(selector);
+    return [...cells].map((td) => td.textContent?.trim());
+  }
+
+  it('畫面明細', () => {
+    expect(amounts('td[appRtColCell="amount"]')).toEqual(['3,600', '−3,600']);
+  });
+
+  it('列印的收費單', () => {
+    expect(amounts('.print-doc__table tbody .print-doc__amount')).toEqual(['3,600', '−3,600']);
+  });
+});
