@@ -43,16 +43,19 @@ export function restBackedSessionBatchPool(supabase: SupabaseLike): RestBackedSe
   let pending: Array<() => PromiseLike<{ error: { message?: string; code?: string } | null }>> = [];
   const query = async (sql: string, params: unknown[] = []) => {
     const text = sql.trim();
-    statements.push(text.split('\n')[0]!);
+    const seen = () => statements.push(text.split('\n')[0]!);
     if (/^(BEGIN|COMMIT|ROLLBACK)$/i.test(text)) {
       const writes = /^COMMIT$/i.test(text) ? pending : [];
       pending = [];
       for (const write of writes) {
         const { error } = await write();
+        // 真的 DB 在那一句就失敗、走不到 COMMIT，所以失敗時不記 COMMIT
         if (error) throw fail(error);
       }
+      seen();
       return { rows: [] };
     }
+    seen();
     const update = UPDATE.exec(text);
     if (update) {
       const cols = update[1]!.split(', ').map((part) => part.split(' = ')[0]!);
