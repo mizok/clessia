@@ -477,7 +477,6 @@ const BASIC_CAN_READ = [
   'GET /api/sessions/changes',
   'GET /api/sessions/:id/changes',
   'GET /api/sessions/:id/makeup-candidates',
-  'GET /api/sessions/:id/attendees',
   'GET /api/students',
   'GET /api/students/:id',
   'GET /api/students/:id/attendance-days',
@@ -534,6 +533,7 @@ const BASIC_CANNOT_READ = [
   'GET /api/classes/:id/end-preview',
   'GET /api/classes/:id/reopen-preview',
   'GET /api/sessions/:id/makeup-attendees',
+  'GET /api/sessions/:id/attendees',
   'GET /api/enrollments/:id/withdrawal',
   'GET /api/enrollments/:id/suspension',
   'GET /api/enrollments/:id/removal',
@@ -655,7 +655,10 @@ describe('普通與高級各跑一遍每一支管理端路由（#3705）', () =>
       Object.entries(o)
         .map(([k, why]) => `- \`${k}\`：${why}`)
         .join('\n');
+    const reads = all.filter(isRead).length;
     const block = [
+      // tools/a11y-scan/walk-api.mjs 拿這個數字核對「真的打過幾支」
+      `管理端共 ${all.length} 支（讀 ${reads}、寫 ${all.length - reads}），高級每一支都進得去。`,
       '### 普通寫得進去的（其餘寫入一律 403）',
       list(BASIC_CAN_WRITE),
       '### 普通讀得到的',

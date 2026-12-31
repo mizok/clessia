@@ -25,6 +25,8 @@ updated: 2027-01-01
 
 <!-- api-levels:start -->
 
+管理端共 274 支（讀 107、寫 167），高級每一支都進得去。
+
 ### 普通寫得進去的（其餘寫入一律 403）
 
 - `POST /api/attendance`
@@ -82,7 +84,6 @@ updated: 2027-01-01
 - `GET /api/sessions/changes`
 - `GET /api/sessions/:id/changes`
 - `GET /api/sessions/:id/makeup-candidates`
-- `GET /api/sessions/:id/attendees`
 - `GET /api/students`
 - `GET /api/students/:id`
 - `GET /api/students/:id/attendance-days`
@@ -139,6 +140,7 @@ updated: 2027-01-01
 - `GET /api/classes/:id/end-preview`
 - `GET /api/classes/:id/reopen-preview`
 - `GET /api/sessions/:id/makeup-attendees`
+- `GET /api/sessions/:id/attendees`
 - `GET /api/enrollments/:id/withdrawal`
 - `GET /api/enrollments/:id/suspension`
 - `GET /api/enrollments/:id/removal`

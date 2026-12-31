@@ -2748,6 +2748,8 @@ app.openapi(
   createRoute({
     method: 'get',
     path: '/{id}/attendees',
+    // 同 makeup-attendees：名單會寫誰退過費、剩幾堂（#3705）
+    middleware: [requireAdminPermission('manage_courses')] as const,
     tags: ['Sessions'],
     summary: '改補課名單用：可以勾的學生，勾著的是現在名單上的',
     request: { params: z.object({ id: DbUuidSchema }) },
