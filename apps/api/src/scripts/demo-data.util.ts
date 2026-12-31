@@ -90,7 +90,7 @@ export interface ParentCreate {
 
 /** 人員電話：依姓名排序給號，重跑結果一樣。 */
 export function demoStaffPhone(i: number): string {
-  return `0911${String(200001 + i * 37).padStart(6, '0')}`;
+  return `0911${String(300001 + i * 37).padStart(6, '0')}`;
 }
 
 export function planDemoUsers(
@@ -125,6 +125,18 @@ export function planDemoUsers(
     }
   }
   return { updates: [...updates.values()], creates };
+}
+
+/**
+ * 寫回名字與電話。電話照排序給號，多一位人員後面整排會往後移，而電話不能重複，
+ * 所以先全部清空再填；中途失敗重跑就好。
+ */
+export async function applyDemoUserUpdates(
+  updates: readonly UserUpdate[],
+  updateUser: (userId: string, data: { name?: string; phone: string | null }) => Promise<unknown>,
+): Promise<void> {
+  for (const u of updates) await updateUser(u.userId, { phone: null });
+  for (const u of updates) await updateUser(u.userId, { name: u.name, phone: u.phone });
 }
 
 /** 保留帳號掛的 demo 孩子（seed-demo 的固定 id 前兩位，#2894） */

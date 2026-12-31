@@ -10,6 +10,7 @@ import {
   keepDemoUsers,
   parseKeepUserIds,
   planDemoUsers,
+  applyDemoUserUpdates,
   resolveDemoTarget,
 } from './demo-data.util';
 
@@ -62,6 +63,22 @@ describe('planDemoUsers', () => {
         studentIds: ['s29'],
       },
     ]);
+  });
+
+  it('多一位人員、號碼整排往後移：電話不能重複也寫得進去', async () => {
+    const phones = new Map<string, string | null>();
+    const write = async (id: string, { phone }: { phone: string | null }) => {
+      if (phone && [...phones].some(([other, p]) => other !== id && p === phone))
+        throw new Error(`電話重複：${phone}`);
+      phones.set(id, phone);
+    };
+    await applyDemoUserUpdates(planDemoUsers(staff, families).updates, write);
+    const more = [{ userId: 't0', displayName: '丁一' }, ...staff];
+    const next = planDemoUsers(more, families).updates;
+    await applyDemoUserUpdates(next, write);
+    expect(Object.fromEntries(phones)).toEqual(
+      Object.fromEntries(next.map((u) => [u.userId, u.phone])),
+    );
   });
 
   it('重跑結果一樣', () => expect(planDemoUsers(staff, families)).toEqual({ updates, creates }));

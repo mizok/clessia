@@ -15,6 +15,7 @@ import { resolve } from 'node:path';
 import { Pool } from 'pg';
 import { createAuth } from '../auth';
 import {
+  applyDemoUserUpdates,
   keepDemoUsers,
   parseKeepUserIds,
   planDemoUsers,
@@ -99,9 +100,7 @@ async function main() {
     // 不用 auth.api.adminUpdateUser —— 它的 adminMiddleware 要一個 BA 管理員 session
     // （BA 自己的 role 欄位，我們的角色在 user_roles），腳本拿不到。改走 Better Auth
     // 自己的 internalAdapter：一樣經它的 adapter 與 schema，只動 name 與 phone。
-    for (const u of updates) {
-      await ctx.internalAdapter.updateUser(u.userId, { name: u.name, phone: u.phone });
-    }
+    await applyDemoUserUpdates(updates, (id, data) => ctx.internalAdapter.updateUser(id, data));
 
     let created = 0;
     for (const c of creates) {
