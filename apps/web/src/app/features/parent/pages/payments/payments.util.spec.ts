@@ -554,6 +554,14 @@ describe('paidLine（③A 色面摘要一行，R40，#3378）', () => {
       );
     });
 
+    it('0 元買的堂數（#3469）：堂數制照舊，寫「已繳 0 元」，不寫「不收學費」', () => {
+      for (const over of [{}, { ended: 'withdrawn' as const, kept: true }]) {
+        const { detail } = ended({ paid: 0, ...over });
+        expect(detail).toContain('買了 8 堂，目前還剩 1 堂。已繳 0 元。');
+        expect(detail).not.toContain('不收學費');
+      }
+    });
+
     it('同一班又重新報名：不說這個班的課結束，也不說已經退班', () => {
       for (const over of [{}, { ended: 'withdrawn' as const, kept: true }]) {
         expect(ended({ reenrolled: true, ...over }).detail).toMatch(
