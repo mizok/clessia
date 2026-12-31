@@ -351,6 +351,19 @@ run('收據的抬頭與修業期間（#3506）', () => {
       expect(lastDay < '2026-10-31').toBe(true);
     });
 
+    it('補開那張的開帳時間就是退班當天：靠「退班：」前綴認出來，一樣到最後上課日', async () => {
+      const enrollment = await enroll(await withSessions(), '2026-10-01');
+      const { opened, lastDay } = await settle(enrollment, '2026-10-15');
+      expect(opened).toHaveLength(1);
+      const inv = opened[0]!.id;
+      const at = '2026-10-15T04:00:00Z';
+      await q('update invoices set created_at = $2 where id = $1', [inv, at]);
+      await q('update invoice_items set priced_at = $2 where invoice_id = $1', [inv, at]);
+      const { periods } = (await read(inv))!;
+      expect(periods.map((p) => [p.from, p.to])).toEqual([['2026-10-01', lastDay]]);
+      expect(lastDay < '2026-10-31').toBe(true);
+    });
+
     it('班延到那期之後：還沒改期印帳單上那期，不印顛倒的；改期之後印新那期', async () => {
       const enrollment = await enroll(await withSessions('2026-11-03'), '2026-10-01');
       const inv = await invoice();

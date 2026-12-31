@@ -126,6 +126,23 @@ describe('收據（#3506）', () => {
     expect(add).not.toHaveBeenCalled();
   });
 
+  it('只繳一部分：總額、實收、尚欠各印各的', async () => {
+    const { cmp, fixture, text, flush } = await setup();
+    fixture.componentRef.setInput('invoice', {
+      ...INVOICE,
+      status: 'partial',
+      netPaid: 2500,
+      payments: [pay('p1', { amount: 2500 })],
+    });
+    fixture.detectChanges();
+    expect(cmp.print()).toBe(true);
+    await flush();
+    const t = text().replace(/\s/g, '');
+    expect(t).toContain('總額6,100元');
+    expect(t).toContain('實收合計2,500元');
+    expect(t).toContain('本張帳單尚欠3,600元');
+  });
+
   // 討論席 12-31：開好帳之後班延期、學費已改到新那期（#3529）
   it('改過期的：說明跟帳單詳情同一句，寫原本那期與班改到哪天開課', async () => {
     const { cmp, fixture, win, flush } = await setup(
