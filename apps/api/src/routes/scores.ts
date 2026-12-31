@@ -17,19 +17,18 @@ import {
 } from '../lib/campus-scope';
 import { buildScoresOverview, type OverviewEnrollment } from '../lib/scores-overview';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
-import {
-  isListedOn,
-  loadDaySlots,
-  ENROLLMENT_RANGE_COLUMNS,
-  toEnrollmentRange,
-} from '../lib/session-roster';
+import { CLASS_END_EMBED, loadDaySlots, ENROLLMENT_RANGE_COLUMNS } from '../lib/session-roster';
 import { classWriteScope, studentWriteScope } from '../lib/campus-write-guard';
 import { DbUuidSchema } from '../lib/validation';
 import { TAIPEI_TIME_NOTE, toCsv } from '../lib/csv';
 import { getAuth } from '../lib/get-auth';
 import { isFailingScore } from '../lib/score-threshold';
 import { scorePercent } from '../lib/score-percent';
-import { buildAcademyExamExpectedCounts, type ExamEnrollmentRow } from '../lib/academy-exam-roster';
+import {
+  buildAcademyExamExpectedCounts,
+  isOnExamRoster,
+  type ExamEnrollmentRow,
+} from '../lib/academy-exam-roster';
 import { buildExamAggregates } from '../lib/exam-aggregates';
 import {
   ACADEMY_SCORE_SELECT,
@@ -1730,9 +1729,11 @@ app.openapi(classExamStatsRoute, async (c) => {
   // 名單＝**考試那天**在籍 ∪ 已登錄（#1280，跟考試列表的分母同一個定義，issue #424）。
   // 原本用「現在 status='active'」：考完才轉入的會永遠掛在名單上，考試日在籍、後來退班的卻消失。
   // 排除 void、保留 withdrawal —— 同 loadAcademyExamCounts
-  const { data: enrollments, error: enrollmentsError } = await supabase
+  const { data: enrollmentRows, error: enrollmentsError } = await supabase
     .from('enrollments')
-    .select(`student_id, ${ENROLLMENT_RANGE_COLUMNS}, students(name)`)
+    .select<string, Omit<ExamEnrollmentRow, 'class_id'> & { students: { name: string } | null }>(
+      `student_id, ${ENROLLMENT_RANGE_COLUMNS}, ${CLASS_END_EMBED}, students(name)`,
+    )
     .eq('org_id', orgId)
     .eq('class_id', classId)
     .neq('status', 'void');
@@ -1740,8 +1741,9 @@ app.openapi(classExamStatsRoute, async (c) => {
   if (enrollmentsError) {
     return c.json({ error: enrollmentsError.message, code: 'DB_ERROR' }, 500);
   }
+  const enrollments = enrollmentRows ?? [];
 
-  const studentIds = Array.from(new Set((enrollments ?? []).map((row) => row.student_id)));
+  const studentIds = Array.from(new Set(enrollments.map((row) => row.student_id)));
   const examDate = (exam as { exam_date?: string | null }).exam_date ?? null;
   const { data: scoreRows, error: scoreError } =
     studentIds.length > 0
@@ -1773,14 +1775,13 @@ app.openapi(classExamStatsRoute, async (c) => {
   const daySlots = await loadDaySlots(
     () => getAuth(c).pool,
     orgId,
-    (enrollments ?? []).map((row) => ({ ...row, class_id: classId })),
+    enrollments.map((row) => ({ ...row, class_id: classId })),
+    examDate === null ? [] : [examDate],
   );
-  for (const row of enrollments ?? []) {
-    const onExamDay =
-      examDate === null || isListedOn(toEnrollmentRange(row), classId, examDate, daySlots);
+  for (const row of enrollments) {
+    const onExamDay = examDate === null || isOnExamRoster(row, classId, examDate, daySlots);
     if (!onExamDay && !scoreMap.has(row.student_id)) continue;
-    const student = Array.isArray(row.students) ? row.students[0] : row.students;
-    roster.set(row.student_id, student?.name ?? '');
+    roster.set(row.student_id, row.students?.name ?? '');
   }
 
   const scores = [...roster].map(([studentId, studentName]) => {
@@ -1980,8 +1981,8 @@ app.openapi(examAggregatesRoute, async (c) => {
             academyWhere(
               supabase
                 .from('enrollments')
-                .select(
-                  `class_id, student_id, ${ENROLLMENT_RANGE_COLUMNS}, classes!inner(academy_exam_classes!inner(academy_exams!inner(org_id)))`,
+                .select<string, ExamEnrollmentRow>(
+                  `class_id, student_id, ${ENROLLMENT_RANGE_COLUMNS}, ${CLASS_END_EMBED}, classes!inner(academy_exam_classes!inner(academy_exams!inner(org_id)))`,
                 )
                 .eq('org_id', orgId)
                 .neq('status', 'void'),
@@ -2030,7 +2031,12 @@ app.openapi(examAggregatesRoute, async (c) => {
       ),
       enrollments,
       scores: academyScores.map((s) => ({ exam_id: s.examId, student_id: s.studentId })),
-      daySlots: await loadDaySlots(() => getAuth(c).pool, orgId, enrollments),
+      daySlots: await loadDaySlots(
+        () => getAuth(c).pool,
+        orgId,
+        enrollments,
+        academyExams.map((e) => e.examDate),
+      ),
     });
 
     const schoolExamsAll = schoolExamRows
@@ -2278,8 +2284,8 @@ app.openapi(overviewRoute, async (c) => {
               inWindow(
                 supabase
                   .from('enrollments')
-                  .select(
-                    `id, class_id, student_id, ${ENROLLMENT_RANGE_COLUMNS}, classes!inner(academy_exam_classes!inner(academy_exams!inner(org_id)))`,
+                  .select<string, OverviewEnrollment>(
+                    `id, class_id, student_id, ${ENROLLMENT_RANGE_COLUMNS}, ${CLASS_END_EMBED}, classes!inner(academy_exam_classes!inner(academy_exams!inner(org_id)))`,
                   )
                   .eq('org_id', orgId)
                   // 同 academy-exam-roster：排除作廢、保留退班
@@ -2304,7 +2310,12 @@ app.openapi(overviewRoute, async (c) => {
           status: s['status'] as string,
         })),
         enrollments,
-        daySlots: await loadDaySlots(() => getAuth(c).pool, orgId, enrollments),
+        daySlots: await loadDaySlots(
+          () => getAuth(c).pool,
+          orgId,
+          enrollments,
+          exams.map((e) => e.examDate),
+        ),
       }),
       200,
     );
