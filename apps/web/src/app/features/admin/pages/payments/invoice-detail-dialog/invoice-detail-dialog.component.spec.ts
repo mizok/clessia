@@ -790,7 +790,7 @@ describe('InvoiceDetailDialog 明細類型的字', () => {
 });
 
 // #3696：負號跟學生檔案、家長端同一個「−」，不是鍵盤的「-」
-describe('InvoiceDetailDialog 明細的負數金額', () => {
+describe('InvoiceDetailDialog 的負數金額', () => {
   const item = {
     id: 'i1',
     type: 'misc',
@@ -802,7 +802,7 @@ describe('InvoiceDetailDialog 明細的負數金額', () => {
   };
   const items = [item, { ...item, id: 'i2', type: 'adjustment', amount: -3600 }];
 
-  function amounts(selector: string) {
+  function mount(over: object) {
     TestBed.configureTestingModule({
       imports: [InvoiceDetailDialogComponent],
       providers: [
@@ -810,21 +810,43 @@ describe('InvoiceDetailDialog 明細的負數金額', () => {
         { provide: InvoicesService, useValue: {} },
         { provide: DialogService, useValue: {} },
         { provide: DynamicDialogRef, useValue: ref },
-        { provide: DynamicDialogConfig, useValue: { data: { invoice: { ...invoice, items } } } },
+        { provide: DynamicDialogConfig, useValue: { data: { invoice: { ...invoice, ...over } } } },
         { provide: SystemClockService, useValue: { todayTaipei: signal('2026-10-10') } },
       ],
     });
     const fixture = TestBed.createComponent(InvoiceDetailDialogComponent);
     fixture.detectChanges();
-    const cells = (fixture.nativeElement as HTMLElement).querySelectorAll(selector);
-    return [...cells].map((td) => td.textContent?.trim());
+    return fixture.nativeElement as HTMLElement;
   }
+  const texts = (el: HTMLElement, selector: string) =>
+    [...el.querySelectorAll(selector)].map((n) => n.textContent!.replace(/\s+/g, ' ').trim());
 
   it('畫面明細', () => {
-    expect(amounts('td[appRtColCell="amount"]')).toEqual(['3,600', '−3,600']);
+    expect(texts(mount({ items }), 'td[appRtColCell="amount"]')).toEqual(['3,600', '−3,600']);
   });
 
   it('列印的收費單', () => {
-    expect(amounts('.print-doc__table tbody .print-doc__amount')).toEqual(['3,600', '−3,600']);
+    expect(texts(mount({ items }), '.print-doc__table tbody .print-doc__amount')).toEqual([
+      '3,600',
+      '−3,600',
+    ]);
+  });
+
+  // 收費單是給家長看的：溢繳印「尚欠 −300」會被讀成欠錢，字跟畫面一樣
+  it('多退：畫面與列印都寫「多退」，已收是負數', () => {
+    const el = mount({ status: 'overrefunded', netPaid: -1500 });
+    expect(texts(el, 'dl > div')).toEqual(expect.arrayContaining(['已收 −1,500', '多退 1,500']));
+    expect(texts(el, '.print-doc__total')).toContain('已收 −1,500 元 · 多退 1,500 元');
+  });
+
+  it('溢繳：畫面與列印都寫「溢繳」', () => {
+    const el = mount({ status: 'paid', netPaid: 6000 });
+    expect(texts(el, 'dl > div')).toEqual(expect.arrayContaining(['已收 6,000', '溢繳 1,500']));
+    expect(texts(el, '.print-doc__total')).toContain('已收 6,000 元 · 溢繳 1,500 元');
+  });
+
+  it('還沒繳完：列印照舊寫「尚欠」', () => {
+    const el = mount({ status: 'partial', netPaid: 1000 });
+    expect(texts(el, '.print-doc__total')).toContain('已收 1,000 元 · 尚欠 3,500 元');
   });
 });

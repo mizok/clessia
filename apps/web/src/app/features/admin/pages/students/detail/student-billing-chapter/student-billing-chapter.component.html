@@ -81,7 +81,7 @@
                   }
                 </div>
                 <div class="text-sm text-zinc-700">
-                  應繳 {{ invoice.total | number }} · 已收 {{ invoice.netPaid | number }}
+                  應繳 {{ invoice.total | number }} · 已收 {{ signedAmount(invoice.netPaid) }}
                   @if (overpaid(invoice); as over) {
                     · 溢繳 {{ over | number }}
                   }
