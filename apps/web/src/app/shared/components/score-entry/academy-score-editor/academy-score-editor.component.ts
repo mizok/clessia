@@ -14,7 +14,6 @@ import {
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Subject, catchError, of, switchMap } from 'rxjs';
 
 import { InputNumberModule } from 'primeng/inputnumber';
 import { InputTextModule } from 'primeng/inputtext';
@@ -37,6 +36,7 @@ import {
 } from '@core/academy-exams.service';
 import { StudentsService, type Student } from '@core/students.service';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
+import { injectPersonSearch } from '@shared/utils/person-search.util';
 
 export interface ScoreRow {
   studentId: string;
@@ -131,7 +131,10 @@ export class AcademyScoreEditorComponent implements OnInit {
   protected readonly classFilter = signal<string | null>(null);
   /** 「加入其他學生」對話框開關 —— 觸發鈕在外殼的灰帶工具列（A6 .tbar__act，#1925） */
   readonly addingStudent = signal(false);
-  protected readonly studentSuggestions = signal<Student[]>([]);
+  // 已經在名單裡的人照樣列出來：點了會說「已經在名單裡」，比搜不到清楚
+  protected readonly studentSearch = injectPersonSearch('學生', (search) =>
+    this.studentsService.list({ search, searchScope: 'student_name', pageSize: 20 }),
+  );
 
   // Bottom sheet state
   protected sheetVisible = false;
@@ -220,18 +223,6 @@ export class AcademyScoreEditorComponent implements OnInit {
   }
 
   ngOnInit(): void {
-    this.studentQuery$
-      .pipe(
-        switchMap((query) =>
-          query.trim()
-            ? this.studentsService
-                .list({ search: query, searchScope: 'student_name', pageSize: 20 })
-                .pipe(catchError(() => of({ data: [] as Student[] })))
-            : of({ data: [] as Student[] }),
-        ),
-        takeUntilDestroyed(this.destroyRef),
-      )
-      .subscribe((res) => this.studentSuggestions.set(res.data));
     this.loadScores();
   }
 
@@ -421,18 +412,11 @@ export class AcademyScoreEditorComponent implements OnInit {
    * 加進來的列**不算未存變更** —— 還沒輸入分數就沒有東西可以存（存一筆空分數的「已登錄」是假資料）；
    * 輸入分數或標缺考後它才變 dirty、才會送出。API 管理員可寫班外學生、老師限任課班（403）。
    */
-  // 打字會連續送查詢；switchMap 讓慢回來的舊結果不會蓋掉新結果（亂序）
-  private readonly studentQuery$ = new Subject<string>();
-
-  protected onStudentQuery(query: string): void {
-    this.studentQuery$.next(query);
-  }
-
   protected onStudentPicked(value: Student | string | null): void {
     // 打字中間是字串，還不是選定的學生
     if (value === null || typeof value === 'string') return;
     this.addingStudent.set(false);
-    this.studentSuggestions.set([]);
+    this.studentSearch.reset();
     if (this.rows().some((r) => r.studentId === value.id)) {
       this.messageService.add({ severity: 'info', summary: `${value.name} 已經在名單裡` });
       return;
