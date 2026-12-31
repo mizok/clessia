@@ -159,22 +159,20 @@ export interface SessionFixRow {
   invoiceId: string;
   /** 期繳（寫「這期」） */
   term: boolean;
-  /** 以下金額只回給有財務管理權限的人（沒有的只看得到名字，計畫席 12-30） */
-  before?: number;
-  after?: number;
-  suggested?: number;
-  left?: number;
-  expected?: { total: number; netPaid: number };
+  before: number;
+  after: number;
+  suggested: number;
+  left: number;
+  expected: { total: number; netPaid: number };
 }
 
 /** 那天有訂餐、沒有別的課的孩子：取消或保留 */
 export interface SessionFixMeal {
   studentId: string;
   name: string;
-  /** 已開進帳單：取消要財務權限 */
+  /** 已開進帳單：取消會改帳單金額 */
   invoiced: boolean;
-  /** 只回給有財務管理權限的人 */
-  price?: number;
+  price: number;
   invoiceId: string | null;
 }
 
@@ -546,7 +544,7 @@ export class SessionsService {
 
   /**
    * 刪除一堂（排錯了，#3481）：通知課表更正、照堂數折算的少收、餐取消或保留。
-   * 擋的回 409 帶 `blocks`；名單或帳單變了 409 `FIX_STALE`；沒財務權限 403 `FINANCE_REQUIRED`
+   * 擋的回 409 帶 `blocks`；名單或帳單變了 409 `FIX_STALE`；沒有課務＋財務 403 `DELETE_PERMISSION_REQUIRED`
    */
   deleteSession(
     sessionId: string,

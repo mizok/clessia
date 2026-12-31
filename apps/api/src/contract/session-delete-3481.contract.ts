@@ -123,14 +123,13 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
     return { id, slot, sessions };
   };
   const NOTHING: FixDecision = { rows: [], meals: [] };
-  const del = (sessionId: string, decision: FixDecision = NOTHING, canFinance = true) =>
+  const del = (sessionId: string, decision: FixDecision = NOTHING) =>
     deleteSession(pool!, {
       orgId: ctx.orgId,
       sessionId,
       scope: null,
       userId: ctx.userId,
       userName: '林主任',
-      canFinance,
       today: '2026-12-30',
       decision,
     });
@@ -378,16 +377,12 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       { studentId: e.studentId, name: '小明', invoiced: false, price: 80, invoiceId: null },
     ]);
     // 沒選完（漏了那位）＝名單對不上
-    expect(await del(c.sessions[1]!, NOTHING, false)).toMatchObject({
+    expect(await del(c.sessions[1]!, NOTHING)).toMatchObject({
       status: 'rejected',
       problem: { code: 'STALE' },
     });
     expect(
-      await del(
-        c.sessions[1]!,
-        { rows: [], meals: [{ studentId: e.studentId, cancel: true }] },
-        false,
-      ),
+      await del(c.sessions[1]!, { rows: [], meals: [{ studentId: e.studentId, cancel: true }] }),
     ).toMatchObject({ status: 'done' });
     expect(
       await q<{ ordered: boolean }>(
@@ -813,25 +808,7 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       expect((await check(at(m, '2027-03-02'))).blocks).toEqual(['undecided']);
     });
 
-    it('沒有財務權限：有人要少收不能刪；什麼都沒動', async () => {
-      const m = await midway();
-      const row = (await check(at(m, '2027-03-23'))).fix.rows[0]!;
-      expect(
-        await del(
-          at(m, '2027-03-23'),
-          {
-            rows: [{ enrollmentId: m.enrollment, amount: 208, expected: row.expected }],
-            meals: [],
-          },
-          false,
-        ),
-      ).toEqual({ status: 'rejected', problem: { code: 'FINANCE_REQUIRED' } });
-      expect(await slots(m.id)).toHaveLength(9);
-      expect(await total(m.invoice)).toBe(1333);
-      expect(await notices('parent')).toEqual([]);
-    });
-
-    it('已開帳的餐：沒財務權限不能取消；有就取消、餐費明細跟著減，通知寫餐費少收', async () => {
+    it('已開帳的餐：取消、餐費明細跟著減，通知寫餐費少收', async () => {
       const m = await midway({ from: '2027-01-01', amount: 3000, billed: [9, 9] });
       const mealItem = await one(
         `insert into invoice_items (invoice_id, type, amount, note) values ($1, 'meal', 80, '餐費')`,
@@ -848,10 +825,6 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
         meals: [{ studentId: m.studentId, invoiced: true, price: 80, invoiceId: m.invoice }],
       });
       const cancel = { rows: [], meals: [{ studentId: m.studentId, cancel: true }] };
-      expect(await del(at(m, '2027-03-23'), cancel, false)).toEqual({
-        status: 'rejected',
-        problem: { code: 'FINANCE_REQUIRED' },
-      });
       expect(await del(at(m, '2027-03-23'), cancel)).toMatchObject({ status: 'done' });
       expect(await total(m.invoice)).toBe(3000);
       const [parent] = await notices('parent');
@@ -1239,36 +1212,41 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       expect(parent!.body).toContain('已繳的會退給您。');
     });
 
-    it('沒有財務管理權限：刪課前的檢查只回名字，不回學費、已繳、剩多少、餐費（計畫席 12-30）', async () => {
+    it('刪課的預覽與刪除都要課務＋財務兩個都要，少一個就 403、什麼都沒動（擁有者 12-31，#3705）', async () => {
       const m = await midway();
-      await q(
-        `insert into meal_records (org_id, student_id, meal_date, ordered, campus_id, unit_price)
-         values ($1, $2, '2027-03-23', true, $3, 80)`,
-        [ctx.orgId, m.studentId, fx.campus],
-      );
-      const path = `/api/sessions/${at(m, '2027-03-23')}/delete-check`;
-      ctx.permissions = [];
-      try {
-        const res = await send('GET', path);
-        expect(res.status).toBe(200);
-        expect(res.body['fix'].rows).toEqual([
-          {
-            enrollmentId: m.enrollment,
-            studentId: m.studentId,
-            studentName: '陳小華',
-            invoiceId: m.invoice,
-            term: false,
-          },
-        ]);
-        expect(res.body['fix'].meals).toEqual([
-          { studentId: m.studentId, name: '陳小華', invoiced: false, invoiceId: null },
-        ]);
-      } finally {
-        ctx.permissions = null;
-      }
-      const full = await send('GET', path);
-      expect(full.body['fix'].rows[0]).toMatchObject({ suggested: 208, left: 1333 });
-      expect(full.body['fix'].meals[0]).toMatchObject({ price: 80 });
+      const id = at(m, '2027-03-23');
+      const tries = async (permissions: string[]) => {
+        ctx.permissions = permissions;
+        try {
+          return {
+            check: await send('GET', `/api/sessions/${id}/delete-check`),
+            del: await send('DELETE', `/api/sessions/${id}`, { rows: [], meals: [] }),
+          };
+        } finally {
+          ctx.permissions = null;
+        }
+      };
+      const courses = await tries(['manage_courses']);
+      expect(courses.check.status).toBe(403);
+      expect(courses.check.body['code']).toBe('DELETE_PERMISSION_REQUIRED');
+      expect(courses.del.status).toBe(403);
+      expect(courses.del.body['code']).toBe('DELETE_PERMISSION_REQUIRED');
+      // 只有財務：預覽在路由擋；刪除在掛載就被 manage_courses 擋（寫入要課務），一樣 403
+      const finance = await tries(['manage_finance']);
+      expect(finance.check.status).toBe(403);
+      expect(finance.check.body['code']).toBe('DELETE_PERMISSION_REQUIRED');
+      expect(finance.del.status).toBe(403);
+      expect((await tries([])).check.status).toBe(403);
+      expect(await slots(m.id)).toHaveLength(9);
+      expect(await total(m.invoice)).toBe(1333);
+      expect(await notices('parent')).toEqual([]);
+      // 兩個都有：預覽照回、金額也回
+      const both = await tries(['manage_courses', 'manage_finance']);
+      expect(both.check.status).toBe(200);
+      expect(both.check.body['fix'].rows[0]).toMatchObject({ suggested: 208, left: 1333 });
+      // 權限過了才輪到比對決定：沒帶那位的少收＝名單對不上（409），證明不是被權限擋
+      expect(both.del.status).toBe(409);
+      expect(both.del.body['code']).toBe('FIX_STALE');
     });
 
     describe('錢已經算過的退班生不少收；預定退班、還沒算帳、停權的照常少收並通知（反方席 8226674054）', () => {

@@ -21,6 +21,7 @@ import { DialogService } from 'primeng/dynamicdialog';
 import { LIVE_REFRESH_STAFF_MS, liveRefresh } from '@core/live-refresh';
 import { CampusContextService, type CampusUse } from '@core/campus-context.service';
 import type { TabLifecycle } from '@core/tab-reuse.strategy';
+import { AuthService } from '@core/auth.service';
 import { ClassesService } from '@core/classes.service';
 import { CoursesService, courseFilterLabel, type Course } from '@core/courses.service';
 import { EnrollmentsService, type Enrollment } from '@core/enrollments.service';
@@ -126,6 +127,7 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
   protected readonly coursesService = inject(CoursesService);
   protected readonly enrollmentsService = inject(EnrollmentsService);
   protected readonly sessionsService = inject(SessionsService);
+  private readonly auth = inject(AuthService);
   protected readonly sessionsActionsService = inject(SessionsActionsService);
   protected readonly messageService = inject(MessageService);
   protected readonly overlayContainerService = inject(OverlayContainerService);
@@ -424,13 +426,17 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
       );
     }
     // #3481：排錯了就刪（通知家長課表更正、照堂數算學費的當場少收）；開始上課後只能停課。能不能刪由伺服器在視窗裡說
+    // 只給課務＋財務兩個都有的人（擁有者 12-31，#3705；伺服器也擋），沒有的不出現、不反灰
+    const canDelete =
+      this.auth.hasPermission('manage_courses') && this.auth.hasPermission('manage_finance');
     if (
-      s.status === 'cancelled' ||
-      (s.status === 'scheduled' &&
-        !hasSessionStarted(
-          { date: s.sessionDate, startTime: s.startTime, endTime: s.endTime },
-          this.taipeiNow(),
-        ))
+      canDelete &&
+      (s.status === 'cancelled' ||
+        (s.status === 'scheduled' &&
+          !hasSessionStarted(
+            { date: s.sessionDate, startTime: s.startTime, endTime: s.endTime },
+            this.taipeiNow(),
+          )))
     ) {
       items.push({
         label: '刪除這堂',

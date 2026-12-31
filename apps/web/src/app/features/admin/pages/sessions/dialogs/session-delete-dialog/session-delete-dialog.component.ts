@@ -2,7 +2,6 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { HttpErrorResponse } from '@angular/common/http';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
-import { AuthService } from '@core/auth.service';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import {
   SessionsService,
@@ -31,12 +30,12 @@ const BLOCK_TEXT: Record<Exclude<SessionDeleteBlock, 'undecided'>, string> = {
 };
 
 const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
-const money = (n: number | undefined) => (n ?? 0).toLocaleString('en-US');
+const money = (n: number) => n.toLocaleString('en-US');
 
 /**
  * 刪除一堂（排錯了，#3481；擁有者 12-30 定案）：先問伺服器能不能刪、要更正什麼。
  * 能刪：會通知家長「課表更正」；照堂數折算的人列出少收（系統算的，財務只能〔改〕多）；改過金額的送出前再確認一次（送出後不能收回）；那天有訂餐、沒有別的課的孩子逐人選取消或保留。
- * 有人要少收時，沒有財務管理權限不能刪；已開帳的餐沒財務權限只能保留。
+ * 只有課務＋財務兩個都有的人看得到入口（擁有者 12-31，#3705；伺服器也擋），所以這裡不分權限。
  * 不能刪：列原因，請改用停課。送出時才被擋、或名單變了，照樣列原因或重新載入。
  */
 @Component({
@@ -50,7 +49,6 @@ export class SessionDeleteDialogComponent {
   private readonly ref = inject(DynamicDialogRef);
   private readonly sessionsService = inject(SessionsService);
 
-  protected readonly canFinance = inject(AuthService).hasPermission('manage_finance');
   protected readonly session = signal<Session | null>(this.config.data?.session ?? null);
   protected readonly check = signal<SessionDeleteCheck | null>(null);
   protected readonly loadError = signal<string | null>(null);
@@ -121,18 +119,14 @@ export class SessionDeleteDialogComponent {
         ? '照堂數算學費的，要少收：'
         : '那天訂了便當、沒有別的課：',
   );
-  /** 有人要少收卻沒有財務權限：不給刪 */
-  protected readonly financeBlocked = computed(() => this.rows().length > 0 && !this.canFinance);
-  protected readonly amountOf = (r: SessionFixRow) =>
-    this.amounts()[r.enrollmentId] ?? r.suggested ?? 0;
+  protected readonly amountOf = (r: SessionFixRow) => this.amounts()[r.enrollmentId] ?? r.suggested;
   /** 只能改多、不能改少：系統算的到剩的學費之間（擁有者 12-30） */
   protected readonly badAmount = (r: SessionFixRow) => {
     const n = this.amountOf(r);
-    return !Number.isInteger(n) || n < (r.suggested ?? 0) || n > (r.left ?? 0);
+    return !Number.isInteger(n) || n < r.suggested || n > r.left;
   };
   /** 系統算的已經是剩的學費：不能再改 */
-  protected readonly editable = (r: SessionFixRow) =>
-    this.canFinance && (r.suggested ?? 0) < (r.left ?? 0);
+  protected readonly editable = (r: SessionFixRow) => r.suggested < r.left;
   protected readonly changed = computed(() =>
     this.rows().filter((r) => this.amountOf(r) !== r.suggested),
   );
@@ -145,15 +139,13 @@ export class SessionDeleteDialogComponent {
     () =>
       !!this.check() &&
       this.reasons().length === 0 &&
-      !this.financeBlocked() &&
       this.rows().every((r) => !this.badAmount(r)) &&
       this.meals().every((m) => !!this.mealChoice()[m.studentId]),
   );
 
   /** 按不下去時寫還差什麼（擁有者 12-31） */
   protected readonly missing = computed(() => {
-    if (!this.check() || this.reasons().length > 0 || this.financeBlocked() || this.ready())
-      return '';
+    if (!this.check() || this.reasons().length > 0 || this.ready()) return '';
     const meals = this.meals().filter((m) => !this.mealChoice()[m.studentId]).length;
     const bad = this.rows().filter((r) => this.badAmount(r)).length;
     return [
@@ -211,7 +203,7 @@ export class SessionDeleteDialogComponent {
         rows: this.rows().map((r) => ({
           enrollmentId: r.enrollmentId,
           amount: this.amountOf(r),
-          expected: r.expected!,
+          expected: r.expected,
         })),
         meals: this.meals().map((m) => ({
           studentId: m.studentId,

@@ -4,7 +4,6 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError, type Observable } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
-import { AuthService } from '@core/auth.service';
 import {
   SessionsService,
   type Session,
@@ -50,7 +49,7 @@ const MEAL: SessionFixMeal = {
 describe('SessionDeleteDialogComponent（#3481）', () => {
   function setup(
     check: Partial<SessionDeleteCheck> = {},
-    opts: { finance?: boolean; del?: () => Observable<unknown> } = {},
+    opts: { del?: () => Observable<unknown> } = {},
   ) {
     const close = vi.fn();
     const deleteSession = vi.fn(opts.del ?? (() => of({ success: true })));
@@ -61,10 +60,6 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
         { provide: DynamicDialogRef, useValue: { close } },
         { provide: DynamicDialogConfig, useValue: { data: { session } } },
         { provide: SessionsService, useValue: { deleteCheck, deleteSession } },
-        {
-          provide: AuthService,
-          useValue: { hasPermission: (p: string) => p === 'manage_finance' && !!opts.finance },
-        },
       ],
     });
     const fixture = TestBed.createComponent(SessionDeleteDialogComponent);
@@ -113,8 +108,8 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
     );
   });
 
-  it('有人要少收（有財務權限）：列「1,333 → 1,125，少收 208」、只能〔改〕多；改過的送出前再確認一次', () => {
-    const t = setup({ fix: { rows: [ROW], meals: [], manual: [] } }, { finance: true });
+  it('有人要少收：列「1,333 → 1,125，少收 208」、只能〔改〕多；改過的送出前再確認一次', () => {
+    const t = setup({ fix: { rows: [ROW], meals: [], manual: [] } });
     expect(t.text('[data-testid="del-fix-row"]')).toBe('學費 1,333 → 1,125，這個月少收 208 元');
     // 名字連到學生檔案、開新分頁（擁有者 12-31）
     const name = t.el.querySelector<HTMLAnchorElement>('[data-testid="del-student"]')!;
@@ -165,17 +160,14 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
   });
 
   it('沒改金額直接送，不再問；系統算的已經是剩的學費就不能改', () => {
-    const t = setup({ fix: { rows: [ROW], meals: [], manual: [] } }, { finance: true });
+    const t = setup({ fix: { rows: [ROW], meals: [], manual: [] } });
     t.submit()!.click();
     expect(t.deleteSession).toHaveBeenCalledWith('s1', {
       rows: [{ enrollmentId: 'e1', amount: 208, expected: { total: 1333, netPaid: 1333 } }],
       meals: [],
     });
     TestBed.resetTestingModule();
-    const u = setup(
-      { fix: { rows: [{ ...ROW, left: 208 }], meals: [], manual: [] } },
-      { finance: true },
-    );
+    const u = setup({ fix: { rows: [{ ...ROW, left: 208 }], meals: [], manual: [] } });
     expect(u.el.querySelector('[data-testid="del-fix-edit"]')).toBeNull();
   });
 
@@ -207,66 +199,24 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
   });
 
   it('期繳寫「這期」', () => {
-    const t = setup(
-      { fix: { rows: [{ ...ROW, term: true }], meals: [], manual: [] } },
-      { finance: true },
-    );
+    const t = setup({ fix: { rows: [{ ...ROW, term: true }], meals: [], manual: [] } });
     expect(t.text('[data-testid="del-fix-row"]')).toContain('這期少收 208 元');
   });
 
-  it('有人要少收、沒有財務權限：伺服器只回名字，畫面只列名字（不能改），寫請有財務權限的人來刪，沒有刪除鈕', () => {
-    const { enrollmentId, studentId, studentName, invoiceId, term } = ROW;
-    const t = setup({
-      fix: {
-        rows: [{ enrollmentId, studentId, studentName, invoiceId, term }],
-        meals: [],
-        manual: [],
-      },
-    });
-    expect(t.text('[data-testid="del-student"]')).toContain('陳小華');
-    expect(t.text('[data-testid="del-fix-row"]')).toBe('學費少收（金額要有財務管理權限才看得到）');
-    expect(t.text('[data-testid="del-finance"]')).toBe('請有財務管理權限的人來刪。');
-    expect(t.el.querySelector('[data-testid="del-fix-edit"]')).toBeNull();
-    expect(t.submit()).toBeNull();
-  });
-
-  it('沒有財務權限又有人要少收（刪不了）：便當只寫「那天有訂便當」，不放按鈕（討論席 12-31）', () => {
-    const { enrollmentId, studentId, studentName, invoiceId, term } = ROW;
-    const t = setup({
-      fix: {
-        rows: [{ enrollmentId, studentId, studentName, invoiceId, term }],
-        meals: [
-          { ...MEAL, price: undefined },
-          { ...MEAL, studentId: 'st3', name: '林小美', invoiced: false, price: undefined },
-        ],
-        manual: [],
-      },
-    });
-    expect(t.el.querySelector('[data-choice]')).toBeNull();
-    expect(t.text('[data-meal="st2"]')).toBe('那天有訂便當（已開帳）');
-    expect(t.text('[data-meal="st3"]')).toBe('那天有訂便當');
-    expect(t.el.querySelector('[data-testid="del-missing"]')).toBeNull();
-    expect(t.submit()).toBeNull();
-  });
-
-  it('餐：沒選完不能送；已開帳的沒財務權限只能保留；選了取消就是「刪除並更正」', () => {
+  it('餐：沒選完不能送；已開帳的也能取消；選了取消就是「刪除並更正」', () => {
     const t = setup({
       fix: {
         rows: [],
-        // 沒有財務權限：伺服器不回餐費
-        meals: [
-          { ...MEAL, price: undefined },
-          { ...MEAL, studentId: 'st3', name: '林小美', invoiced: false, price: undefined },
-        ],
+        meals: [MEAL, { ...MEAL, studentId: 'st3', name: '林小美', invoiced: false }],
         manual: [],
       },
     });
     expect(t.text('[data-student="st2"] [data-testid="del-student"]')).toContain('張家豪');
-    expect(t.text('[data-meal="st2"]')).toContain('那天的便當（已開帳）');
+    expect(t.text('[data-meal="st2"]')).toContain('那天的便當（已開帳 80 元）');
+    expect(t.text('[data-meal="st3"]')).toContain('那天的便當');
+    expect(t.text('[data-meal="st3"]')).not.toContain('已開帳');
     expect(t.radio('st2', 'cancel').textContent!.trim()).toBe('取消這份餐');
-    expect(t.radio('st2', 'cancel').disabled).toBe(true);
-    expect(t.text('[data-meal="st2"]')).toContain('已開帳的餐要有財務管理權限才能從「餐費」取消');
-    expect(t.radio('st3', 'cancel').disabled).toBe(false);
+    expect(t.radio('st2', 'cancel').disabled).toBe(false);
     expect(t.submit()!.disabled).toBe(true);
     // 按不下去時寫還差什麼（擁有者 12-31）
     expect(t.text('[data-testid="del-missing"]')).toBe('還有 2 份餐沒選');
@@ -292,10 +242,9 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
   });
 
   it('同一位學生學費和便當都有：放同一格；金額改錯時按不下去的旁邊寫還差什麼（擁有者 12-31）', () => {
-    const t = setup(
-      { fix: { rows: [ROW], meals: [{ ...MEAL, studentId: 'st1', name: '陳小華' }], manual: [] } },
-      { finance: true },
-    );
+    const t = setup({
+      fix: { rows: [ROW], meals: [{ ...MEAL, studentId: 'st1', name: '陳小華' }], manual: [] },
+    });
     const cards = t.el.querySelectorAll('[data-student]');
     expect(cards).toHaveLength(1);
     expect(cards[0]!.querySelector('[data-testid="del-fix-row"]')).not.toBeNull();
@@ -312,16 +261,13 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
   });
 
   it('同一位有兩筆要少收（退班後又報回來）：兩格學費，便當只掛第一格', () => {
-    const t = setup(
-      {
-        fix: {
-          rows: [ROW, { ...ROW, enrollmentId: 'e9' }],
-          meals: [{ ...MEAL, studentId: 'st1', name: '陳小華' }],
-          manual: [],
-        },
+    const t = setup({
+      fix: {
+        rows: [ROW, { ...ROW, enrollmentId: 'e9' }],
+        meals: [{ ...MEAL, studentId: 'st1', name: '陳小華' }],
+        manual: [],
       },
-      { finance: true },
-    );
+    });
     expect(t.el.querySelectorAll('[data-student="st1"]')).toHaveLength(2);
     expect(t.el.querySelectorAll('[data-meal="st1"]')).toHaveLength(1);
     expect(
@@ -371,7 +317,6 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
     const t = setup(
       { fix: { rows: [ROW], meals: [], manual: [] } },
       {
-        finance: true,
         del: () =>
           throwError(
             () =>

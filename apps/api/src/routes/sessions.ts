@@ -5663,6 +5663,17 @@ const DeleteBlockSchema = z.enum([
 
 const MoneySchema = z.object({ total: z.number().int(), netPaid: z.number().int() });
 
+/**
+ * 刪課（預覽與刪除）要課務＋財務兩個都要（擁有者 12-31，#3705）。在路由裡擋、不用 mount 的 except：
+ * except 對 GET 放行（預覽擋不到），而且是取代不是疊加（會變成只要財務）。
+ */
+const canDeleteSessions = (permissions: readonly string[]) =>
+  hasPermission(permissions, 'manage_courses') && hasPermission(permissions, 'manage_finance');
+const DELETE_FORBIDDEN = {
+  error: '刪除課堂要有課務管理與財務管理權限',
+  code: 'DELETE_PERMISSION_REQUIRED',
+} as const;
+
 const SessionDeleteCheckSchema = z.object({
   sessionId: z.string(),
   classId: z.string(),
@@ -5685,12 +5696,11 @@ const SessionDeleteCheckSchema = z.object({
         studentName: z.string(),
         invoiceId: z.string(),
         term: z.boolean(),
-        /** 以下金額只回給有財務管理權限的人（計畫席 12-30，比照停課名單）；沒有的只看得到名字 */
-        before: z.number().int().optional(),
-        after: z.number().int().optional(),
-        suggested: z.number().int().optional(),
-        left: z.number().int().optional(),
-        expected: MoneySchema.optional(),
+        before: z.number().int(),
+        after: z.number().int(),
+        suggested: z.number().int(),
+        left: z.number().int(),
+        expected: MoneySchema,
       }),
     ),
     /** 那天有訂餐、沒有別的課的孩子：逐人選取消或保留 */
@@ -5699,8 +5709,8 @@ const SessionDeleteCheckSchema = z.object({
         studentId: z.string(),
         name: z.string(),
         invoiced: z.boolean(),
-        /** 餐費單價：同上，只回給有財務管理權限的人 */
-        price: z.number().int().optional(),
+        /** 餐費單價 */
+        price: z.number().int(),
         invoiceId: z.string().nullable(),
       }),
     ),
@@ -5726,7 +5736,7 @@ const SessionDeleteBodySchema = z.object({
 
 const sessionDeleteErrors = {
   403: {
-    description: '沒有這個分校的權限',
+    description: '沒有課務管理＋財務管理權限；或沒有這個分校的權限',
     content: { 'application/json': { schema: ErrorSchema } },
   },
   404: { description: '課堂不存在', content: { 'application/json': { schema: ErrorSchema } } },
@@ -5752,6 +5762,7 @@ app.openapi(
     const { id } = c.req.valid('param');
     const orgId = c.get('orgId');
     const pool = getAuth(c).pool;
+    if (!canDeleteSessions(c.get('permissions') ?? [])) return c.json(DELETE_FORBIDDEN, 403);
     if (!pool) return c.json({ error: '讀取失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
     const scope = await sessionWriteScope(c, id);
     if (scope === 'not-found') return c.json({ error: '課堂不存在', code: 'NOT_FOUND' }, 404);
@@ -5763,25 +5774,15 @@ app.openapi(
       scope: getCampusScope(c),
     });
     if (!check) return c.json({ error: '課堂不存在', code: 'NOT_FOUND' }, 404);
-    // 沒有財務管理權限：只回名字，不回學費、已繳、剩多少、餐費（伺服器端就不回，不是只在畫面藏；計畫席 12-30）
-    const canFinance = hasPermission(c.get('permissions') ?? [], 'manage_finance');
-    const rows = check.fix.rows.map((r) =>
-      canFinance
-        ? r
-        : {
-            enrollmentId: r.enrollmentId,
-            studentId: r.studentId,
-            studentName: r.studentName,
-            invoiceId: r.invoiceId,
-            term: r.term,
-          },
-    );
-    const meals = check.fix.meals.map(({ price, ...m }) => (canFinance ? { ...m, price } : m));
     return c.json(
       {
         ...check,
         blocks: [...check.blocks],
-        fix: { rows, meals, manual: [...check.fix.manual] },
+        fix: {
+          rows: [...check.fix.rows],
+          meals: [...check.fix.meals],
+          manual: [...check.fix.manual],
+        },
       },
       200,
     );
@@ -5820,10 +5821,6 @@ app.openapi(
         },
       },
       ...sessionDeleteErrors,
-      403: {
-        description: '沒有這個分校的權限；或要少收、取消已開帳的餐，卻沒有財務管理權限',
-        content: { 'application/json': { schema: ErrorSchema } },
-      },
     },
   }),
   async (c) => {
@@ -5831,6 +5828,7 @@ app.openapi(
     const orgId = c.get('orgId');
     const userId = c.get('userId');
     const pool = getAuth(c).pool;
+    if (!canDeleteSessions(c.get('permissions') ?? [])) return c.json(DELETE_FORBIDDEN, 403);
     if (!pool) return c.json({ error: '刪除失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
     const scope = await sessionWriteScope(c, id);
     if (scope === 'not-found') return c.json({ error: '課堂不存在', code: 'NOT_FOUND' }, 404);
@@ -5842,7 +5840,6 @@ app.openapi(
       scope: getCampusScope(c),
       userId,
       userName: await loadDisplayName(c.get('supabase'), orgId, userId),
-      canFinance: hasPermission(c.get('permissions') ?? [], 'manage_finance'),
       today: getCurrentTaipeiDateString(),
       decision: c.req.valid('json'),
     });
@@ -5854,11 +5851,6 @@ app.openapi(
       );
     if (out.status === 'rejected') {
       const p = out.problem;
-      if (p.code === 'FINANCE_REQUIRED')
-        return c.json(
-          { error: '要少收或取消已開帳的餐，請有財務管理權限的人來刪', code: 'FINANCE_REQUIRED' },
-          403,
-        );
       if (p.code === 'AMOUNT')
         return c.json(
           {

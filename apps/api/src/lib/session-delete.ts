@@ -35,7 +35,7 @@ import { formatAuditSessionResourceName } from '../utils/audit';
  * - `undecided`：停課了、停課名單上還有人沒決定退不退：先到停課名單決定
  *
  * 不擋、當場更正的（擁有者 12-30 定案，`session-delete-fix.ts`）：照堂數折算的人少收、那天的餐、通知家長「課表更正」。
- * 有人要少收、或要取消已開帳的餐時，要財務管理權限。
+ * 預覽與刪除都要課務管理＋財務管理（擁有者 12-31，#3705；在 `routes/sessions.ts` 擋）。
  *
  * 刪的時候在同一筆交易：鎖帳單 → 報名 → 那堂（同停課名單存檔的鎖序）→ 檢查、比對送來的決定 → 少收、取消餐
  * → 寫通知（課刪了就查不到誰在那堂）→ 寫稽核（**刪之前**：之後用課堂 id 反查不到分校，受限的管理員會看不到）
@@ -216,8 +216,6 @@ export async function deleteSession(
     readonly scope: CampusScope;
     readonly userId: string;
     readonly userName: string | null;
-    /** 有沒有財務管理權限：要少收、取消已開帳的餐時要有 */
-    readonly canFinance: boolean;
     /** 台北今天（少收到付清時，報名轉正式的日子） */
     readonly today: string;
     readonly decision: FixDecision;
@@ -244,7 +242,7 @@ export async function deleteSession(
     const r = await inspect(db, input, true);
     if (!r) return { status: 'not-found' } as const;
     if (r.blocks.length > 0) return { status: 'blocked', blocks: r.blocks } as const;
-    const problem = checkDecision(r.fix, input.decision, input.canFinance);
+    const problem = checkDecision(r.fix, input.decision);
     if (problem) return { status: 'rejected', problem } as const;
     const { eventId, ...check } = r;
 

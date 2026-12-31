@@ -51,64 +51,28 @@ describe('checkDecision：送來的決定對不對得上', () => {
   };
 
   it('對得上、有財務權限＝null', () => {
-    expect(checkDecision(plan, ok, true)).toBeNull();
+    expect(checkDecision(plan, ok)).toBeNull();
   });
 
   it('少了人、應收已繳變了＝STALE', () => {
-    expect(checkDecision(plan, { ...ok, meals: [] }, true)).toEqual({ code: 'STALE' });
+    expect(checkDecision(plan, { ...ok, meals: [] })).toEqual({ code: 'STALE' });
     expect(
-      checkDecision(
-        plan,
-        { ...ok, rows: [{ ...ok.rows[0]!, expected: { total: 1333, netPaid: 100 } }] },
-        true,
-      ),
+      checkDecision(plan, {
+        ...ok,
+        rows: [{ ...ok.rows[0]!, expected: { total: 1333, netPaid: 100 } }],
+      }),
     ).toEqual({ code: 'STALE' });
   });
 
   it('金額只能改多：系統算的 ～ 剩的學費（擁有者 12-30）', () => {
     for (const amount of [207, 0, 501, 208.5])
-      expect(checkDecision(plan, { ...ok, rows: [{ ...ok.rows[0]!, amount }] }, true)).toEqual({
+      expect(checkDecision(plan, { ...ok, rows: [{ ...ok.rows[0]!, amount }] })).toEqual({
         code: 'AMOUNT',
         enrollmentId: 'e1',
         min: 208,
         left: 500,
       });
     for (const amount of [208, 300, 500])
-      expect(checkDecision(plan, { ...ok, rows: [{ ...ok.rows[0]!, amount }] }, true)).toBeNull();
-  });
-
-  it('要少收、或取消已開帳的餐：沒財務權限擋；只取消還沒開帳的餐不擋', () => {
-    expect(checkDecision(plan, ok, false)).toEqual({ code: 'FINANCE_REQUIRED' });
-    const mealsOnly: FixPlan = {
-      rows: [],
-      meals: [meal, { ...meal, studentId: 's3', invoiced: false }],
-      manual: [],
-    };
-    expect(
-      checkDecision(
-        mealsOnly,
-        {
-          rows: [],
-          meals: [
-            { studentId: 's2', cancel: true },
-            { studentId: 's3', cancel: false },
-          ],
-        },
-        false,
-      ),
-    ).toEqual({ code: 'FINANCE_REQUIRED' });
-    expect(
-      checkDecision(
-        mealsOnly,
-        {
-          rows: [],
-          meals: [
-            { studentId: 's2', cancel: false },
-            { studentId: 's3', cancel: true },
-          ],
-        },
-        false,
-      ),
-    ).toBeNull();
+      expect(checkDecision(plan, { ...ok, rows: [{ ...ok.rows[0]!, amount }] })).toBeNull();
   });
 });

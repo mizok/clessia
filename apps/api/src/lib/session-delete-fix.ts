@@ -44,7 +44,7 @@ export interface FixRow {
 export interface FixMeal {
   readonly studentId: string;
   readonly name: string;
-  /** 已經開進帳單：取消會改帳單金額，要財務權限（第 5 點） */
+  /** 已經開進帳單：取消會改帳單金額 */
   readonly invoiced: boolean;
   readonly price: number;
   /** 開在哪張（鎖帳單用） */
@@ -336,16 +336,10 @@ export type FixProblem =
       readonly enrollmentId: string;
       readonly min: number;
       readonly left: number;
-    }
-  /** 要少收、或取消已開帳的餐，卻沒有財務權限（第 5 點） */
-  | { readonly code: 'FINANCE_REQUIRED' };
+    };
 
 /** 送來的決定跟現在算的對不對得上；對不上回原因（交易內、鎖過之後再判一次） */
-export function checkDecision(
-  plan: FixPlan,
-  d: FixDecision,
-  canFinance: boolean,
-): FixProblem | null {
+export function checkDecision(plan: FixPlan, d: FixDecision): FixProblem | null {
   const sameSet = (a: readonly string[], b: readonly string[]) =>
     a.length === b.length && [...a].sort().join() === [...b].sort().join();
   if (
@@ -367,10 +361,6 @@ export function checkDecision(
     if (!Number.isInteger(r.amount) || r.amount < p.suggested || r.amount > p.left)
       return { code: 'AMOUNT', enrollmentId: r.enrollmentId, min: p.suggested, left: p.left };
   }
-  const touchesBill =
-    plan.rows.length > 0 ||
-    d.meals.some((m) => m.cancel && plan.meals.find((x) => x.studentId === m.studentId)!.invoiced);
-  if (touchesBill && !canFinance) return { code: 'FINANCE_REQUIRED' };
   return null;
 }
 
