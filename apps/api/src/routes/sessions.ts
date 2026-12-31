@@ -5806,10 +5806,10 @@ app.openapi(
     },
   }),
   async (c) => {
+    if (!canDeleteSessions(c.get('permissions') ?? [])) return c.json(DELETE_FORBIDDEN, 403);
     const { id } = c.req.valid('param');
     const orgId = c.get('orgId');
     const pool = getAuth(c).pool;
-    if (!canDeleteSessions(c.get('permissions') ?? [])) return c.json(DELETE_FORBIDDEN, 403);
     if (!pool) return c.json({ error: '讀取失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
     const scope = await sessionWriteScope(c, id);
     if (scope === 'not-found') return c.json({ error: '課堂不存在', code: 'NOT_FOUND' }, 404);
@@ -5872,11 +5872,11 @@ app.openapi(
     },
   }),
   async (c) => {
+    if (!canDeleteSessions(c.get('permissions') ?? [])) return c.json(DELETE_FORBIDDEN, 403);
     const { id } = c.req.valid('param');
     const orgId = c.get('orgId');
     const userId = c.get('userId');
     const pool = getAuth(c).pool;
-    if (!canDeleteSessions(c.get('permissions') ?? [])) return c.json(DELETE_FORBIDDEN, 403);
     if (!pool) return c.json({ error: '刪除失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
     const scope = await sessionWriteScope(c, id);
     if (scope === 'not-found') return c.json({ error: '課堂不存在', code: 'NOT_FOUND' }, 404);
