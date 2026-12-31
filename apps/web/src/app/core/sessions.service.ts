@@ -192,8 +192,12 @@ export interface SessionDeleteCheck {
   cancelled: boolean;
   blocks: SessionDeleteBlock[];
   undecided: number;
-  /** manual：那期學費系統算不出少收的學生名字（手動開、或同一期兩筆以上），請自己看 */
-  fix: { rows: SessionFixRow[]; meals: SessionFixMeal[]; manual: string[] };
+  /** manual：那期學費系統算不出少收的學生（手動開、或同一期兩筆以上），請自己看 */
+  fix: {
+    rows: SessionFixRow[];
+    meals: SessionFixMeal[];
+    manual: { studentId: string; name: string }[];
+  };
   /** 會通知家長與學生本人（課表更正）；已停課的不發 */
   notifies: boolean;
 }

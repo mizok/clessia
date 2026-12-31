@@ -59,12 +59,12 @@
                   class="inline-flex min-h-11 items-center self-start text-md font-semibold text-zinc-900 no-underline wide:min-h-0"
                   data-testid="del-student"
                   [href]="studentUrl(s.studentId)"
+                  [attr.aria-label]="s.name + '（開新分頁看學生檔案）'"
                   target="_blank"
                   rel="noopener"
                   ><span class="underline underline-offset-3">{{ s.name }}</span
                   ><i class="pi pi-external-link ml-1 text-xs text-zinc-500" aria-hidden="true"></i
-                  ><span class="sr-only">（開新分頁看學生檔案）</span></a
-                >
+                ></a>
                 @if (s.row; as r) {
                   <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span class="text-md text-zinc-800 tabular-nums" data-testid="del-fix-row">
@@ -163,9 +163,9 @@
       }
 
       @if (manual().length > 0) {
-        <p class="m-0 text-md text-zinc-700" data-testid="del-manual">
-          {{ manual().join('、') }}的帳單是手動開的，系統算不出來，請自己看。
-        </p>
+        <!-- 名字之間不能有換行：會變成空白（「陳小華、 林小美」） -->
+        <!-- prettier-ignore -->
+        <p class="m-0 text-md text-zinc-700" data-testid="del-manual">@for (s of manual(); track s.studentId; let last = $last) {<a class="font-semibold text-zinc-900 no-underline" data-testid="del-student" [href]="studentUrl(s.studentId)" [attr.aria-label]="s.name + '（開新分頁看學生檔案）'" target="_blank" rel="noopener"><span class="underline underline-offset-3">{{ s.name }}</span><i class="pi pi-external-link ml-1 text-xs text-zinc-500" aria-hidden="true"></i></a>{{ last ? '的帳單是手動開的，系統算不出來，請自己看。' : '、' }}}</p>
       }
     }
     @if (confirming()) {

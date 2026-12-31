@@ -56,9 +56,9 @@ export interface FixPlan {
   readonly meals: readonly FixMeal[];
   /**
    * 那期學費系統算不出來的學生名字（手動開、沒記堂數；或同一期有兩筆以上沒作廢的學費，例如行政手動再加一筆）：
-   * 視窗寫名字、請自己看；不擋刪除
+   * 視窗寫名字（連學生檔案，擁有者 12-31）、請自己看；不擋刪除
    */
-  readonly manual: readonly string[];
+  readonly manual: readonly ManualStudent[];
 }
 
 interface FixSession {
@@ -87,8 +87,15 @@ const settledAfterLastDaySql = (en: string, date: string, time: string) => `(
                      -- 錢在退班時算過了（同 class-settle.ts candidates，reviewer3 8227495474）
                      and x.status <> 'withdrawal'))`;
 
+/** 系統算不出少收、請自己看的學生 */
+export interface ManualStudent {
+  readonly studentId: string;
+  readonly name: string;
+}
+
 interface EnrollmentRow {
   id: string;
+  student_id: string;
   student_name: string;
   billing_mode: 'monthly' | 'period';
   calendar_id: string | null;
@@ -132,7 +139,7 @@ async function planRows(
   db: Queryable,
   orgId: string,
   s: FixSession,
-): Promise<{ rows: FixRow[]; manual: string[] }> {
+): Promise<{ rows: FixRow[]; manual: ManualStudent[] }> {
   const org = await rowsOf<{ basis: string }>(
     db,
     'select proration_basis::text as basis from public.organizations where id = $1::uuid',
@@ -141,7 +148,7 @@ async function planRows(
   if (org[0]?.basis !== 'sessions') return { rows: [], manual: [] };
   const ens = await rowsOf<EnrollmentRow>(
     db,
-    `select e.id, st.name as student_name, e.billing_mode::text as billing_mode, ft.calendar_id
+    `select e.id, e.student_id, st.name as student_name, e.billing_mode::text as billing_mode, ft.calendar_id
        from public.enrollments e
        join public.students st on st.id = e.student_id
        left join public.fee_templates ft on ft.id = e.fee_template_id
@@ -155,7 +162,7 @@ async function planRows(
   const classStart =
     (await classDays(db, { orgId, classIds: [s.classId] })).get(s.classId)?.start ?? null;
   const out: FixRow[] = [];
-  const manual: string[] = [];
+  const manual: ManualStudent[] = [];
   // ponytail: 一位一位查（班上幾十人），慢了再合成一條 SQL
   for (const e of ens) {
     const found = await tuitionOf(db, orgId, e, s.sessionDate);
@@ -164,7 +171,7 @@ async function planRows(
     const item = items[0]!;
     // 同一期兩筆以上（行政手動再加一筆）或沒記堂數：系統算不出來，列名字請自己看（計畫席 12-30，reviewer2 ②）
     if (items.length > 1 || item.billed_sessions === null || item.billed_total_sessions === null) {
-      manual.push(e.student_name);
+      manual.push({ studentId: e.student_id, name: e.student_name });
       continue;
     }
     if (item.amount <= 0 || item.billed_total_sessions <= 0) continue;

@@ -180,7 +180,26 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
   });
 
   it('那期有系統算不出來的帳單：寫出是哪幾位、請自己看，不擋刪除', () => {
-    const t = setup({ fix: { rows: [], meals: [], manual: ['陳小華', '林小美'] } });
+    const t = setup({
+      fix: {
+        rows: [],
+        meals: [],
+        manual: [
+          { studentId: 'st1', name: '陳小華' },
+          { studentId: 'st4', name: '林小美' },
+        ],
+      },
+    });
+    // 名字也連學生檔案（擁有者 12-31：視窗裡每一個學生名字）
+    expect(
+      [...t.el.querySelectorAll<HTMLAnchorElement>('[data-testid="del-manual"] a')].map((a) => [
+        a.getAttribute('href'),
+        a.target,
+      ]),
+    ).toEqual([
+      ['/admin/students/st1', '_blank'],
+      ['/admin/students/st4', '_blank'],
+    ]);
     expect(t.text('[data-testid="del-manual"]')).toBe(
       '陳小華、林小美的帳單是手動開的，系統算不出來，請自己看。',
     );
@@ -271,6 +290,24 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
     t.fixture.detectChanges();
     expect(t.submit()!.disabled).toBe(true);
     expect(t.text('[data-testid="del-missing"]')).toBe('1 位的少收金額不在範圍內');
+  });
+
+  it('同一位有兩筆要少收（退班後又報回來）：兩格學費，便當只掛第一格', () => {
+    const t = setup(
+      {
+        fix: {
+          rows: [ROW, { ...ROW, enrollmentId: 'e9' }],
+          meals: [{ ...MEAL, studentId: 'st1', name: '陳小華' }],
+          manual: [],
+        },
+      },
+      { finance: true },
+    );
+    expect(t.el.querySelectorAll('[data-student="st1"]')).toHaveLength(2);
+    expect(t.el.querySelectorAll('[data-meal="st1"]')).toHaveLength(1);
+    expect(
+      t.el.querySelectorAll('[data-student="st1"]')[0]!.querySelector('[data-meal]'),
+    ).not.toBeNull();
   });
 
   it('不能刪：列原因、請改用停課，沒有刪除鈕；只因為停課名單還沒決定的不叫人改用停課', () => {

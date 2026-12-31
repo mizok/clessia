@@ -93,7 +93,10 @@ export class SessionDeleteDialogComponent {
   protected readonly rows = computed(() => this.check()?.fix.rows ?? []);
   protected readonly meals = computed(() => this.check()?.fix.meals ?? []);
   protected readonly manual = computed(() => this.check()?.fix.manual ?? []);
-  /** 一位學生一格：學費少收和那天的便當都有的放同一格（擁有者 12-31） */
+  /**
+   * 一位學生一格：學費少收和那天的便當都有的放同一格（擁有者 12-31）。
+   * 同一班同一位可能有兩筆要少收（退班後又報回來：唯一索引不含 withdrawal），便當只掛第一格
+   */
   protected readonly students = computed(() => {
     const meals = new Map(this.meals().map((m) => [m.studentId, m]));
     const out: {
@@ -102,17 +105,13 @@ export class SessionDeleteDialogComponent {
       name: string;
       row?: SessionFixRow;
       meal?: SessionFixMeal;
-    }[] = this.rows().map((r) => ({
-      key: r.enrollmentId,
-      studentId: r.studentId,
-      name: r.studentName,
-      row: r,
-      meal: meals.get(r.studentId),
-    }));
-    const seen = new Set(out.map((s) => s.studentId));
-    for (const m of this.meals())
-      if (!seen.has(m.studentId))
-        out.push({ key: m.studentId, studentId: m.studentId, name: m.name, meal: m });
+    }[] = this.rows().map((r) => {
+      const meal = meals.get(r.studentId);
+      meals.delete(r.studentId);
+      return { key: r.enrollmentId, studentId: r.studentId, name: r.studentName, row: r, meal };
+    });
+    for (const m of meals.values())
+      out.push({ key: m.studentId, studentId: m.studentId, name: m.name, meal: m });
     return out;
   });
   protected readonly fixTitle = computed(() =>

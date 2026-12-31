@@ -1054,7 +1054,7 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       );
       expect((await check(at(m, '2027-03-23'))).fix).toMatchObject({
         rows: [],
-        manual: ['陳小華'],
+        manual: [{ studentId: m.studentId, name: '陳小華' }],
       });
     });
 
@@ -1066,7 +1066,7 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       );
       expect((await check(at(m, '2027-03-23'))).fix).toMatchObject({
         rows: [],
-        manual: ['陳小華'],
+        manual: [{ studentId: m.studentId, name: '陳小華' }],
       });
     });
 
@@ -1451,7 +1451,7 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
         ]);
         const after = await check(at(m, '2027-03-30'));
         expect(after.fix.meals).toEqual([expect.objectContaining({ studentId: m.studentId })]);
-        expect(after.fix.manual).toEqual(['陳小華']);
+        expect(after.fix.manual).toEqual([{ studentId: m.studentId, name: '陳小華' }]);
       });
 
       it('7c. 預定讀到 3/31 期間開了 3 月學費、後來改 3/25 就退班結算、再收班到 3/20 → 刪 3/30：不列（舊預定的 last_day 仍是 3/31，billed_to 會蓋過快照，reviewer3 判讀 ⑨b）', async () => {

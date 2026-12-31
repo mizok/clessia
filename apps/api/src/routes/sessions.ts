@@ -5704,8 +5704,8 @@ const SessionDeleteCheckSchema = z.object({
         invoiceId: z.string().nullable(),
       }),
     ),
-    /** 那期學費系統算不出少收的學生名字（手動開、或同一期不只一筆學費）：請自己看；不擋 */
-    manual: z.array(z.string()),
+    /** 那期學費系統算不出少收的學生（手動開、或同一期不只一筆學費）：請自己看；不擋。名字在視窗連學生檔案 */
+    manual: z.array(z.object({ studentId: z.string(), name: z.string() })),
   }),
   /** 會通知家長與學生本人（課表更正）；已停課的不發 */
   notifies: z.boolean(),
