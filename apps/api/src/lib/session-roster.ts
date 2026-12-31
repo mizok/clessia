@@ -524,7 +524,7 @@ export function countEnrolledOn(
  * 停權、恢復、繳費當天也要看那堂幾點下課（#3402）。考試、聯絡簿只有日期，走 `isListedOn`，不走這支。
  *
  * **狀態前提（#953，計畫席 11-13 裁「在籍依課堂日期」做滿）**：呼叫端只撈 `ENROLLED_STATUSES`，
- * 再交給生效區間判。退班一定會寫 `effective_to`（唯一入口 `PATCH /enrollments/:id/status`），
+ * 再交給生效區間判。退班一定會寫 `effective_to`（退班端點 `POST /enrollments/:id/withdrawal`），
  * 所以上個月的課不會因為這個月退班而少一人，退班日之後的課也不會有他。
  * 停權期間與繳費前的課不算（`pauseOn`）：停權以前上過的照看，恢復之後那段也還是不算。
  * 不算的：作廢（這筆報名不算數）、待繳費（還沒生效）。
