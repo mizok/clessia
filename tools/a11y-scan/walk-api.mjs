@@ -61,6 +61,8 @@ const UNDECIDABLE = [
 const JUDGED = { 'GET /api/cancelled-unmade/member': { basic: false, advanced: true } };
 /** 進得去、但示範資料裡回的不是 200 */
 const OTHER_STATUS = {
+  'GET /api/invoices/:id/refund-proofs/:paymentId': [404, '示範資料的退費沒有退費證明，內容沒驗到'],
+  'GET /api/class-settlements/:enrollmentId': [404, '示範資料裡這位不在結算名單，內容沒驗到'],
   'GET /api/notifications/:id/schedule-change': [404, '只看得到自己的通知，示範帳號沒有這種'],
 };
 /** 老師與家長自己的公告收件匣（同 mount-authz.spec.ts） */
@@ -167,6 +169,8 @@ const [ids] = (
     (select course_id from classes where id = (select class_id from enr)) as course,
     (select invoice_id from enr) as invoice, (select id from refund) as refund,
     (select invoice_id from refund) as "refundInvoice",
+    (select s.id from sessions s join classes c on c.id = s.class_id where s.status = 'cancelled'
+       and c.campus_id = (select id from camp) order by s.session_date, s.id limit 1) as "cancelledSession",
     (select id from ses) as session, (select event_id from ses) as event,
     (select id from exam) as "academyExam", (select class_id from exam) as "examClass",
     (select id from school_exams order by exam_date desc nulls last limit 1) as "schoolExam",
@@ -187,6 +191,7 @@ const BY_ROUTE = {
   '/api/invoices/:id/refund-proofs/:paymentId': { id: 'refundInvoice', paymentId: 'refund' },
   '/api/scores/class/:classId/exam/:examId': { classId: 'examClass', examId: 'academyExam' },
   '/api/leave-streaks/students/:id': { id: 'student' },
+  '/api/sessions/:id/makeup-attendees': { id: 'cancelledSession' },
   '/api/classes/:id/reopen-preview': { id: 'endedClass' },
 };
 const BY_PREFIX = {
@@ -216,6 +221,13 @@ const BY_NAME = {
   studentIds: 'student',
 };
 const DATES = { from: -14, dateFrom: -14, startDate: 0, date: 0, to: 14, dateTo: 14, endDate: 7 };
+/** 規格上可不帶、少了就回 400 的 query */
+const EXTRA_QUERY = {
+  'GET /api/classes/:id/end-preview': () => `endDate=${day(7)}`,
+  'GET /api/sessions/:id/makeup-attendees': () => `date=${day(7)}&startTime=10:00&endTime=11:00`,
+  'GET /api/scores/students': () => `classId=${ids.examClass}`,
+  'GET /api/meals': () => `date=${day(0)}`,
+};
 const missing = [];
 function readUrl(key) {
   const path = key.slice(4);
@@ -229,6 +241,7 @@ function readUrl(key) {
   const query = (opOf(key)?.parameters ?? [])
     .filter((p) => p.in === 'query' && p.required)
     .map((p) => `${p.name}=${p.name in DATES ? day(DATES[p.name]) : pick(p.name)}`);
+  if (EXTRA_QUERY[key]) query.push(EXTRA_QUERY[key]());
   return query.length ? `${url}?${query.join('&')}` : url;
 }
 
