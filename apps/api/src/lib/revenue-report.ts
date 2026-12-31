@@ -9,6 +9,7 @@
  * | 退款 | 區間內的 `refund` 總和，**單獨列不要淨額混算** |
  * | 應收未收 | 區間內開出的帳單應繳總額 − 已收；其中**逾期**的另外標出 |
  * | 免收 | 區間內開出的 0 元帳單張數（免收生，報名一律開單 12-07）；不進營收，只讓老闆看得到 |
+ * | 轉班折抵 | 區間內 `class_transfer` 的收款（#3299）：沒有現金經手，不算實收、退款。分組時舊班記負、新班記正 |
  *
  * 退款不淨額的理由：「這個月收了 10 萬、退了 3 萬」與「這個月收了 7 萬」是兩個不同的
  * 經營訊號，壓成一個數字就看不出退費在發生。
@@ -23,6 +24,8 @@ import { isOverdueOn } from './invoice-overdue';
 export interface RevenuePayment {
   kind: 'payment' | 'refund';
   amount: number;
+  /** 轉班折抵（#3299）另列，不進實收、退款 */
+  classTransfer?: boolean;
   /** 分組鍵（分校名／課程名／月份）。不分組時全部給同一個值 */
   groupKey: string;
 }
@@ -41,6 +44,8 @@ export interface RevenueInvoice {
 export interface RevenueFigures {
   received: number;
   refunded: number;
+  /** 轉班折抵：摘要是抵了多少；分組是淨額（舊班負、新班正，合起來 0） */
+  transferred: number;
   billed: number;
   outstanding: number;
   overdueOutstanding: number;
@@ -55,6 +60,7 @@ export interface RevenueGroup extends RevenueFigures {
 const zero = (): RevenueFigures => ({
   received: 0,
   refunded: 0,
+  transferred: 0,
   billed: 0,
   outstanding: 0,
   overdueOutstanding: 0,
@@ -79,6 +85,12 @@ export function aggregateRevenue(input: {
   };
 
   for (const payment of input.payments) {
+    if (payment.classTransfer) {
+      if (payment.kind === 'payment') summary.transferred += payment.amount;
+      bucket(payment.groupKey).transferred +=
+        payment.kind === 'refund' ? -payment.amount : payment.amount;
+      continue;
+    }
     const target = payment.kind === 'refund' ? 'refunded' : 'received';
     summary[target] += payment.amount;
     bucket(payment.groupKey)[target] += payment.amount;

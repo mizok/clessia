@@ -23,6 +23,7 @@ import {
   countTrialPriced,
   priceFirstItem,
   zeroAmountMessage,
+  type FirstInvoiceOutcome,
   type NoBillingPeriod,
   type NoLessonsLeft,
   type ZeroAmount,
@@ -61,6 +62,7 @@ import {
 import { outOfCampusScope } from './students/read-scope';
 import { getCurrentTaipeiDateString, taipeiDateOf } from '../lib/taipei-date';
 import { taipeiTimeNow } from '../lib/withdraw-enrollment';
+import { planTransfer, transferWithSettlement, type TransferBlock } from '../lib/class-transfer';
 import {
   planSettlement,
   withdrawWithSettlement,
@@ -1415,6 +1417,10 @@ const WITHDRAW_FORBIDDEN = {
   error: 'FINANCE_REQUIRED',
   message: '退班要「財務管理」權限',
 } as const;
+const TRANSFER_FORBIDDEN = {
+  error: 'FINANCE_REQUIRED',
+  message: '轉班要「財務管理」權限',
+} as const;
 const SUSPEND_FORBIDDEN = {
   error: 'FINANCE_REQUIRED',
   message: '停權與恢復要「財務管理」權限',
@@ -1539,6 +1545,46 @@ const WITHDRAWAL_ERRORS = {
   },
 };
 
+/** 退班與轉班（#3299）共用的舊班那一段 */
+const WITHDRAWAL_BODY = {
+  /** 不給＝`noClass` */
+  lastDay: z.string().date().optional(),
+  /** 一堂都不上：日期由伺服器在這一刻算，過了午夜才按也不會錯（#3539） */
+  noClass: z.boolean().default(false),
+  finishToday: z.boolean().default(false),
+  reason: z.string().trim().min(1).max(500),
+  /**
+   * 這班的每張帳單都要有：`waive` 少收多少、null＝全部照收；`total`／`netPaid` 是畫面上看到的，
+   * 跟伺服器鎖住後重算的不同就 409
+   */
+  invoices: z
+    .array(
+      z.object({
+        id: DbUuidSchema,
+        // 上限同 parent-requests 的金額欄
+        waive: z.number().int().positive().max(1_000_000).nullable(),
+        total: z.number().int(),
+        netPaid: z.number().int(),
+      }),
+    )
+    .max(100),
+  /** 還沒開帳的月或期都要有：填多少就開多少，0 也開 */
+  unbilled: z
+    .array(
+      z.object({
+        periodMonth: z.string().date().nullable(),
+        billingPeriodId: DbUuidSchema.nullable(),
+        amount: z.number().int().nonnegative().max(1_000_000),
+      }),
+    )
+    .max(24)
+    .default([]),
+  /** 照收、少收、不收的原因（家長看不到）；跟退班原因分開 */
+  keepNote: z.string().trim().max(500).nullable().default(null),
+  cancelMeals: z.array(z.string().date()).max(200).default([]),
+};
+const PICK_LAST_DAY = { message: '請選最後上課日', path: ['lastDay'] };
+
 // GET /api/enrollments/:id/withdrawal —— 退班視窗：帳單、餐、能選的日期；改日期就帶 lastDay 再問一次（#3300）
 app.openapi(
   createRoute({
@@ -1618,48 +1664,7 @@ app.openapi(
       body: {
         content: {
           'application/json': {
-            schema: z
-              .object({
-                /** 不給＝`noClass` */
-                lastDay: z.string().date().optional(),
-                /** 一堂都不上：日期由伺服器在這一刻算，過了午夜才按也不會錯（#3539） */
-                noClass: z.boolean().default(false),
-                finishToday: z.boolean().default(false),
-                reason: z.string().trim().min(1).max(500),
-                /**
-                 * 這班的每張帳單都要有：`waive` 少收多少、null＝全部照收；`total`／`netPaid` 是畫面上看到的，
-                 * 跟伺服器鎖住後重算的不同就 409
-                 */
-                invoices: z
-                  .array(
-                    z.object({
-                      id: DbUuidSchema,
-                      // 上限同 parent-requests 的金額欄
-                      waive: z.number().int().positive().max(1_000_000).nullable(),
-                      total: z.number().int(),
-                      netPaid: z.number().int(),
-                    }),
-                  )
-                  .max(100),
-                /** 還沒開帳的月或期都要有：填多少就開多少，0 也開 */
-                unbilled: z
-                  .array(
-                    z.object({
-                      periodMonth: z.string().date().nullable(),
-                      billingPeriodId: DbUuidSchema.nullable(),
-                      amount: z.number().int().nonnegative().max(1_000_000),
-                    }),
-                  )
-                  .max(24)
-                  .default([]),
-                /** 照收、少收、不收的原因（家長看不到）；跟退班原因分開 */
-                keepNote: z.string().trim().max(500).nullable().default(null),
-                cancelMeals: z.array(z.string().date()).max(200).default([]),
-              })
-              .refine((b) => b.noClass || b.lastDay, {
-                message: '請選最後上課日',
-                path: ['lastDay'],
-              }),
+            schema: z.object(WITHDRAWAL_BODY).refine((b) => b.noClass || b.lastDay, PICK_LAST_DAY),
           },
         },
       },
@@ -1765,6 +1770,434 @@ app.openapi(
             c,
             result.paidOff.flatMap((p) => p.activated),
           ),
+        },
+      },
+      200,
+    );
+  },
+);
+
+// ============================================================
+// 轉班（R21，#3299 設計第 2 版）：舊班照退班結算＋新班照直接報名，同一個交易；新班直接正式
+// ============================================================
+const TRANSFER_MESSAGE: Record<TransferBlock, string> = {
+  'pending-payment': '還沒繳費轉正式，不能轉班。請先移除，再報新班',
+  suspended: '停權中，請先恢復再轉班',
+  'same-class': '要轉到別的班',
+  overlap: '新班的開始日要晚於舊班的最後上課日（同一天不收兩次）',
+  'class-not-found': '找不到要轉去的班',
+  'class-ended': '要轉去的班已經結束了',
+  'class-inactive': '要轉去的班已停用',
+  full: '要轉去的班額滿了',
+};
+const TRANSFER_STATUS: Record<TransferBlock, 400 | 404 | 409> = {
+  'pending-payment': 409,
+  suspended: 409,
+  'same-class': 400,
+  overlap: 400,
+  'class-not-found': 404,
+  'class-ended': 409,
+  'class-inactive': 409,
+  full: 409,
+};
+const transferError = (reason: TransferBlock) => ({
+  error: reason,
+  message: TRANSFER_MESSAGE[reason],
+});
+const isTransferBlock = (r: string): r is TransferBlock => r in TRANSFER_MESSAGE;
+
+/** 新班開不成：照直接報名同一套字與狀態碼（`POST /api/enrollments`） */
+function firstInvoiceFailure(r: Exclude<FirstInvoiceOutcome, { status: 'done' }>): {
+  status: 400 | 403 | 409;
+  body: { error: string; message: string; suggested?: number };
+} {
+  switch (r.status) {
+    case 'already-enrolled':
+      return {
+        status: 409,
+        body: { error: 'ALREADY_ENROLLED', message: '這個學生已經在要轉去的班了' },
+      };
+    case 'invalid-fee-template':
+      return {
+        status: 400,
+        body: { error: 'INVALID_FEE_TEMPLATE', message: '費用方案不存在、已停用或計費方式不符' },
+      };
+    case 'no-billing-period':
+      // 轉班要 manage_finance，看得到「請先建立」那一句
+      return {
+        status: 409,
+        body: { error: 'NO_BILLING_PERIOD', message: noBillingPeriodMessage(r, true, '再轉班') },
+      };
+    case 'no-lessons-left':
+      return { status: 400, body: { error: 'NO_LESSONS_LEFT', message: r.message } };
+    case 'amount-note-required':
+      return {
+        status: 400,
+        body: {
+          error: 'AMOUNT_NOTE_REQUIRED',
+          message: '新班第一張帳單金額跟試算不同，要寫原因',
+          suggested: r.suggested,
+        },
+      };
+    case 'zero-amount-note-required':
+      return {
+        status: 400,
+        body: {
+          error: 'ZERO_AMOUNT_NOTE_REQUIRED',
+          message: zeroAmountMessage(r, '0 元要寫原因（為什麼不收）', '要寫原因（為什麼不收）'),
+        },
+      };
+    case 'finance-required':
+      return {
+        status: 403,
+        body: { error: 'FINANCE_REQUIRED', message: '議價、免費或改第一張帳單金額需要財務權限' },
+      };
+  }
+}
+
+const TRANSFER_ERRORS = {
+  ...WITHDRAWAL_ERRORS,
+  409: {
+    content: { 'application/json': { schema: WithdrawalErrorSchema } },
+    description: '待繳費、停權、額滿、已結束，或視窗開著時資料變了',
+  },
+};
+
+// GET /api/enrollments/:id/transfer —— 轉班視窗：舊班結算（同退班視窗）、能不能轉、同不同分校
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/{id}/transfer',
+    tags: ['Enrollments'],
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      query: z.object({
+        classId: DbUuidSchema,
+        startDate: z.string().date(),
+        lastDay: z.string().date().optional(),
+        noClass: z.literal('true').optional(),
+        finishToday: z.enum(['true', 'false']).optional(),
+      }),
+    },
+    responses: {
+      200: {
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: z.object({
+                plan: WithdrawalPlanSchema,
+                /** 不能轉的原因；null＝可以 */
+                block: z.object({ error: z.string(), message: z.string() }).nullable(),
+                /** 同分校：舊班這次可以退的錢直接抵新班第一張（換分校不抵） */
+                sameCampus: z.boolean(),
+              }),
+            }),
+          },
+        },
+        description: 'OK',
+      },
+      ...WITHDRAWAL_ERRORS,
+    },
+  }),
+  async (c) => {
+    if (!canWithdraw(c)) return c.json(TRANSFER_FORBIDDEN, 403);
+    const { id } = c.req.valid('param');
+    const q = c.req.valid('query');
+    const orgId = c.get('orgId');
+    const scope = getCampusScope(c);
+    const { data: inScope } = await findEnrollmentInScope(c.get('supabase'), orgId, id, scope);
+    if (!inScope) return c.json({ error: 'NOT_FOUND' }, 404);
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE' }, 500);
+    const result = await planTransfer(pool, {
+      orgId,
+      enrollmentId: id,
+      today: getCurrentTaipeiDateString(),
+      now: taipeiTimeNow(),
+      lastDay: q.lastDay,
+      noClass: q.noClass === 'true',
+      finishToday: q.finishToday === undefined ? undefined : q.finishToday === 'true',
+      scope,
+      classId: q.classId,
+      startDate: q.startDate,
+    });
+    if (!result.ok) {
+      if (result.reason === 'not-found') return c.json({ error: 'NOT_FOUND' }, 404);
+      return c.json(withdrawalError(result.reason), 400);
+    }
+    const { plan } = result;
+    return c.json(
+      {
+        data: {
+          plan: {
+            ...plan,
+            upcoming: [...plan.upcoming],
+            pendingReports: [...plan.pendingReports],
+            invoices: plan.invoices.map(({ later: _later, ...invoice }) => invoice),
+            unbilled: [...plan.unbilled],
+            meals: [...plan.meals],
+            unbilledMeals: plan.unbilledMeals,
+          },
+          block: result.block ? transferError(result.block) : null,
+          sameCampus: result.sameCampus,
+        },
+      },
+      200,
+    );
+  },
+);
+
+// POST /api/enrollments/:id/transfer —— 轉班：新班報名＋舊班結算＋同分校折抵，同一筆交易
+app.openapi(
+  createRoute({
+    method: 'post',
+    path: '/{id}/transfer',
+    tags: ['Enrollments'],
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      body: {
+        content: {
+          'application/json': {
+            schema: z
+              .object({
+                ...WITHDRAWAL_BODY,
+                classId: DbUuidSchema,
+                /** 新班從哪天開始；可以是過去，要晚於舊班最後上課日 */
+                startDate: z.string().date(),
+                billingMode: BillingModeSchema,
+                feeTemplateId: DbUuidSchema,
+                agreedAmount: z.number().int().min(0).optional(),
+                adjustmentNote: z.string().max(500).optional(),
+                /** 新班第一張：同直接報名。堂數制的堂數、金額都能改（改了金額要寫原因） */
+                firstInvoice: z.object({
+                  amount: z.number().int().min(0).optional(),
+                  amountNote: z.string().max(500).optional(),
+                  dueDate: z.string().date().optional(),
+                  sessionCount: z.number().int().min(1).optional(),
+                }),
+              })
+              .refine((b) => b.noClass || b.lastDay, PICK_LAST_DAY)
+              .refine((b) => b.billingMode !== 'session_pack' || !!b.firstInvoice.sessionCount, {
+                message: '堂數制要有堂數',
+                path: ['firstInvoice', 'sessionCount'],
+              }),
+          },
+        },
+      },
+    },
+    responses: {
+      200: {
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: z.object({
+                enrollmentId: z.string(),
+                invoice: FirstInvoiceResultSchema,
+                /** 轉班折抵：從舊班哪張抵了多少（換分校是空的） */
+                credits: z.array(z.object({ fromInvoiceId: z.string(), amount: z.number() })),
+                /** 新班那張抵完還要繳 */
+                newDue: z.number(),
+                /** 舊班處理完：還要收、抵完還多（要退給家長） */
+                oldDue: z.number(),
+                refund: z.number(),
+                lastDay: z.string(),
+                /** 開始日早於今天、那幾天刷過卡的堂：給行政自己補（#3490）；讀不到是 null */
+                arrivalsToMark: z.array(ArrivalsSchema).nullable(),
+              }),
+            }),
+          },
+        },
+        description: 'OK',
+      },
+      ...TRANSFER_ERRORS,
+    },
+  }),
+  async (c) => {
+    if (!canWithdraw(c)) return c.json(TRANSFER_FORBIDDEN, 403);
+    const { id } = c.req.valid('param');
+    const body = c.req.valid('json');
+    const orgId = c.get('orgId');
+    const userId = c.get('userId');
+    const supabase = c.get('supabase');
+    const scope = getCampusScope(c);
+    const { data: inScope } = await findEnrollmentInScope(supabase, orgId, id, scope);
+    if (!inScope) return c.json({ error: 'NOT_FOUND' }, 404);
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE' }, 500);
+    const issuedAt = getCurrentTaipeiDateString();
+    const dueError = dueBeforeIssueError(body.firstInvoice.dueDate, issuedAt);
+    if (dueError) return c.json({ error: dueError.code, message: dueError.error }, 400);
+    const { data: before } = await supabase
+      .from('enrollments')
+      .select(ENROLLMENT_ROW)
+      .eq('id', id)
+      .eq('org_id', orgId)
+      .single();
+
+    const result = await transferWithSettlement(pool, {
+      orgId,
+      userId,
+      enrollmentId: id,
+      today: issuedAt,
+      now: taipeiTimeNow(),
+      lastDay: body.lastDay,
+      noClass: body.noClass,
+      finishToday: body.finishToday,
+      reason: body.reason,
+      invoices: body.invoices,
+      unbilled: body.unbilled,
+      keepNote: body.keepNote,
+      cancelMeals: body.cancelMeals,
+      scope,
+      classId: body.classId,
+      startDate: body.startDate,
+      billingMode: body.billingMode,
+      feeTemplateId: body.feeTemplateId,
+      agreedAmount: body.agreedAmount ?? null,
+      adjustmentNote: body.adjustmentNote ?? null,
+      amount: body.firstInvoice.amount ?? null,
+      amountNote: body.firstInvoice.amountNote ?? null,
+      issuedAt,
+      dueDate: body.firstInvoice.dueDate ?? null,
+      sessionCount: body.firstInvoice.sessionCount ?? null,
+      // 轉班本來就要 manage_finance（canWithdraw），議價、改首期金額照直接報名的規則
+      canSetPrice: true,
+    });
+    if (!result.ok) {
+      const { reason } = result;
+      if (reason === 'first-invoice') {
+        const f = firstInvoiceFailure(
+          result.outcome as Exclude<FirstInvoiceOutcome, { status: 'done' }>,
+        );
+        return c.json(f.body, f.status);
+      }
+      if (reason === 'not-found') return c.json({ error: 'NOT_FOUND' }, 404);
+      if (isTransferBlock(reason)) {
+        const status = TRANSFER_STATUS[reason];
+        if (status === 404) return c.json({ error: 'NOT_FOUND' }, 404);
+        return c.json(transferError(reason), status);
+      }
+      if (reason === 'stale' || reason === 'negative') return c.json(withdrawalError(reason), 409);
+      return c.json(withdrawalError(reason), 400);
+    }
+
+    // 以下都在 commit 之後：錢與報名已經寫好，任何一步失敗只記 log，不能回 500 讓人以為沒轉（二讀 3）
+    const studentId = before?.student_id as string;
+    // 新班直接正式：已請好的整天假補成請假，再把今天刷過的卡算進還沒下課的那堂（同收款轉正式的
+    // afterActivated；不直接走它，因為它的稽核寫「待繳費 → 正式」，轉班沒有待繳費那一段）
+    await syncLeaveAttendanceForEnrollment({
+      supabase,
+      orgId,
+      studentId,
+      classId: body.classId,
+      effectiveFrom: body.startDate,
+      effectiveTo: null,
+      recordedBy: userId,
+    })
+      .catch((err: unknown) =>
+        console.error('[enrollments] 轉班後回補請假出勤失敗（已轉班）:', err),
+      )
+      .then(() => fillActivatedAttendance(supabase, orgId, { studentId, classId: body.classId }))
+      .catch((err: unknown) => console.error('[enrollments] 轉班後補刷卡出席失敗（已轉班）:', err));
+    // 舊班少收讓同一張帳單付清：別班轉正式、申請完成之後的事（同退班）
+    for (const p of result.paidOff) {
+      if (p.activated.length > 0 || p.completed.length > 0) {
+        await afterActivated(c, p.invoiceId, p, { via: 'withdrawal', enrollmentId: id }).catch(
+          (err: unknown) =>
+            console.error('[enrollments] 轉班後別班轉正式的收尾失敗（已轉班）:', err),
+        );
+      }
+    }
+    // 新報名自己的「誰把這個學生加進這個班」（同直接報名的 create），寫明從哪一筆轉來
+    const { data: created } = await supabase
+      .from('enrollments')
+      .select(ENROLLMENT_ROW)
+      .eq('id', result.enrollmentId)
+      .eq('org_id', orgId)
+      .maybeSingle();
+    if (created) {
+      logAudit(
+        supabase,
+        {
+          orgId,
+          userId,
+          resourceType: 'enrollment',
+          resourceId: result.enrollmentId,
+          resourceName: buildEnrollmentAuditResourceName(created),
+          action: 'create',
+          details: {
+            ...buildEnrollmentCreateDetails(created as Record<string, unknown>),
+            invoice_id: result.invoiceId,
+            invoice_no: result.invoiceNo,
+            amount: result.amount,
+            transferred_from_enrollment_id: id,
+            credits: result.credits,
+          },
+        },
+        waitUntilFrom(c),
+      );
+    }
+    // 開始日早於今天：那幾天刷過卡的堂列給行政自己補（#3490，不是收款也轉正式的那幾條路一樣只提醒）
+    const arrivals = await arrivalsToMark(c, [
+      {
+        id: result.enrollmentId,
+        studentId,
+        studentName: '',
+        className: '',
+        classId: body.classId,
+        effectiveFrom: body.startDate,
+        effectiveTo: null,
+      },
+    ]);
+    logAudit(
+      supabase,
+      {
+        orgId,
+        userId,
+        resourceType: 'enrollment',
+        resourceId: id,
+        resourceName: before ? buildEnrollmentAuditResourceName(before) : undefined,
+        action: 'update',
+        details: {
+          before: { status: before?.status ?? null },
+          after: { status: 'withdrawal', status_reason: body.reason, effective_to: result.lastDay },
+          transfer: {
+            to_enrollment_id: result.enrollmentId,
+            to_class_id: body.classId,
+            start_date: body.startDate,
+            invoice_id: result.invoiceId,
+            amount: result.amount,
+            credits: result.credits,
+            same_campus: result.sameCampus,
+          },
+          invoices: result.settled.invoices,
+          opened: result.settled.opened,
+          keep_note: body.keepNote,
+          mealsCancelled: result.settled.mealsCancelled,
+          attendanceCleared: result.settled.attendanceCleared,
+        },
+      },
+      waitUntilFrom(c),
+    );
+    return c.json(
+      {
+        data: {
+          enrollmentId: result.enrollmentId,
+          invoice: {
+            id: result.invoiceId,
+            invoiceNo: result.invoiceNo,
+            amount: result.amount,
+            dueDate: result.dueDate,
+          },
+          credits: result.credits.map((x) => ({
+            fromInvoiceId: x.fromInvoiceId,
+            amount: x.amount,
+          })),
+          newDue: result.newDue,
+          oldDue: result.oldDue,
+          refund: result.refund,
+          lastDay: result.lastDay,
+          arrivalsToMark: arrivals,
         },
       },
       200,

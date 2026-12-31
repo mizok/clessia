@@ -249,6 +249,8 @@ describe('GET /api/me/billing', () => {
         'className',
         'id',
         'isWaived',
+        // 轉班時舊班調整的那筆（#3299）
+        'isTransfer',
         // 班延期改過期的（#3529）
         'movedFrom',
         'isWithdrawal',

@@ -39,6 +39,8 @@ const REVENUE_CSV_COLUMNS = ['日期', '分校', '課程', '金額', '類型', '
 const FiguresSchema = z.object({
   received: z.number(),
   refunded: z.number(),
+  /** 轉班折抵（#3299）：沒有現金經手，不算實收、退款 */
+  transferred: z.number(),
   billed: z.number(),
   outstanding: z.number(),
   overdueOutstanding: z.number(),
@@ -163,7 +165,7 @@ app.openapi(
       fetchAllPages((from, to) =>
         supabase
           .from('payment_records')
-          .select(`kind, amount, paid_at, invoices!inner(${INVOICE_SELECT})`)
+          .select(`kind, amount, method, paid_at, invoices!inner(${INVOICE_SELECT})`)
           .eq('org_id', orgId)
           .gte('paid_at', params.dateFrom)
           .lte('paid_at', params.dateTo)
@@ -198,6 +200,7 @@ app.openapi(
       payments.push({
         kind: (row['kind'] as 'payment' | 'refund') ?? 'payment',
         amount: Number(row['amount']),
+        classTransfer: row['method'] === 'class_transfer',
         groupKey: groupKeyOf(invoice, groupBy, row['paid_at'] as string),
       });
     }
@@ -287,7 +290,7 @@ app.openapi(
     const { rows: paymentRows, error } = await fetchAllPages((from, to) =>
       supabase
         .from('payment_records')
-        .select(`kind, amount, paid_at, note, invoices!inner(${INVOICE_SELECT})`)
+        .select(`kind, amount, method, paid_at, note, invoices!inner(${INVOICE_SELECT})`)
         .eq('org_id', orgId)
         .gte('paid_at', params.dateFrom)
         .lte('paid_at', params.dateTo)
@@ -311,7 +314,12 @@ app.openapi(
         groupKeyOf(invoice, 'campus', row['paid_at'] as string),
         groupKeyOf(invoice, 'course', row['paid_at'] as string),
         Number(row['amount']),
-        row['kind'] === 'refund' ? '退款' : '實收',
+        // 轉班折抵沒有現金經手（#3299）：舊班那筆寫「轉班折抵（轉出）」、新班寫「轉班折抵（轉入）」
+        row['method'] === 'class_transfer'
+          ? `轉班折抵（${row['kind'] === 'refund' ? '轉出' : '轉入'}）`
+          : row['kind'] === 'refund'
+            ? '退款'
+            : '實收',
         (row['note'] as string | null) ?? null,
       ]);
     }

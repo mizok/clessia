@@ -6,7 +6,7 @@ import { INVOICE_SELECT, toInvoiceResponse, type InvoiceResponse } from '../../l
 import { isOpenInvoice } from '../../lib/invoice-status';
 import { remainingSessions } from '../../lib/session-pack';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
-import { WITHDRAW_NOTE } from '../../lib/withdraw-settlement';
+import { TRANSFER_NOTE, WITHDRAW_NOTE } from '../../lib/withdraw-settlement';
 import { DbUuidSchema } from '../../lib/validation';
 import { waitUntilFrom } from '../../lib/wait-until';
 import { paymentInfoEntries } from '../../lib/payment-info';
@@ -45,6 +45,8 @@ const ParentInvoiceItemSchema = z
     movedFrom: z.object({ label: z.string(), opensOn: z.string() }).nullable(),
     /** 退班時減的那筆（#3300）：畫面寫「退班」不寫「折扣」。備註本身不給家長看 */
     isWithdrawal: z.boolean(),
+    /** 轉班減的那筆（#3299）：寫「轉班」 */
+    isTransfer: z.boolean(),
     /** 沒上的課不收，減的那筆（#3455）：畫面寫「沒上的課」不寫「折扣」 */
     isWaived: z.boolean(),
   })
@@ -55,7 +57,8 @@ const ParentPaymentRecordSchema = z
     id: DbUuidSchema,
     kind: z.enum(['payment', 'refund']),
     amount: z.number(),
-    method: z.enum(['cash', 'transfer']),
+    /** class_transfer：轉班折抵（#3299），沒有錢經手 */
+    method: z.enum(['cash', 'transfer', 'class_transfer']),
     paidAt: z.string(),
     receiptNo: z.number().nullable(),
   })
@@ -96,7 +99,10 @@ const ParentInvoiceSchema = z
      * 多繳是退班造成的（#3512）：哪幾班、財務決定不退了沒。不帶原因（只給行政）。
      * 不是退班來的、沒多繳、退完了 → null
      */
-    withdrawal: z.object({ classNames: z.array(z.string()), kept: z.boolean() }).nullable(),
+    /** `transfer`：其中有轉班來的（#3299），寫「轉班」不寫「退班」 */
+    withdrawal: z
+      .object({ classNames: z.array(z.string()), kept: z.boolean(), transfer: z.boolean() })
+      .nullable(),
     createdAt: z.string(),
   })
   .openapi('ParentInvoice');
@@ -210,6 +216,7 @@ function toParentInvoice(
       billingPeriodName: (item.billingPeriodId && periodNames.get(item.billingPeriodId)) || null,
       movedFrom: item.movedFrom,
       isWithdrawal: item.type === 'adjustment' && !!item.note?.startsWith(WITHDRAW_NOTE),
+      isTransfer: item.type === 'adjustment' && !!item.note?.startsWith(TRANSFER_NOTE),
       isWaived: item.waiverRole === 'waive',
     })),
     payments: invoice.payments.map((payment) => ({
@@ -227,7 +234,7 @@ function toParentInvoice(
 }
 
 const withdrawalOf = (w: WithdrawSettling | undefined) =>
-  w ? { classNames: [...w.classNames], kept: w.kept } : null;
+  w ? { classNames: [...w.classNames], kept: w.kept, transfer: w.transfer } : null;
 
 /** 每張帳單最新一筆回報（R5-7）；最新的是 confirmed 就不回（那張已經有收款紀錄） */
 function latestReports(rows: Array<Record<string, unknown>>): Map<string, ParentReport> {

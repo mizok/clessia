@@ -160,11 +160,31 @@ describe('aggregateRevenue', () => {
     expect(result.summary).toEqual({
       received: 0,
       refunded: 0,
+      transferred: 0,
       billed: 0,
       outstanding: 0,
       overdueOutstanding: 0,
       waivedCount: 0,
     });
     expect(result.groups).toEqual([]);
+  });
+
+  // #3299：同分校轉班，舊班可以退的 1,800 直接付新班第一張——沒有現金經手
+  it('轉班折抵另列：不算實收、退款；分組時舊班負、新班正', () => {
+    const result = aggregateRevenue({
+      payments: [
+        { kind: 'payment', amount: 400, groupKey: '新班' },
+        { kind: 'payment', amount: 1800, groupKey: '新班', classTransfer: true },
+        { kind: 'refund', amount: 1800, groupKey: '舊班', classTransfer: true },
+      ],
+      invoices: [],
+      today: TODAY,
+    });
+    expect(result.summary).toMatchObject({ received: 400, refunded: 0, transferred: 1800 });
+    expect(
+      Object.fromEntries(
+        result.groups.map((g) => [g.key, [g.received, g.refunded, g.transferred]]),
+      ),
+    ).toEqual({ 新班: [400, 0, 1800], 舊班: [0, 0, -1800] });
   });
 });

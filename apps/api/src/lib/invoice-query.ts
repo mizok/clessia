@@ -19,7 +19,7 @@ export const INVOICE_SELECT =
 type ItemType = 'tuition' | 'meal' | 'session_pack' | 'misc' | 'adjustment' | 'trial';
 type EnrollmentStatus = 'pending_payment' | 'active' | 'suspended' | 'withdrawal' | 'void';
 type PaymentKind = 'payment' | 'refund';
-type PaymentMethod = 'cash' | 'transfer';
+type PaymentMethod = 'cash' | 'transfer' | 'class_transfer';
 
 /** postgrest 的 numeric 回來是字串，加總前一定要 Number() */
 function num(value: unknown): number {

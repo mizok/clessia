@@ -93,7 +93,10 @@ const ITEM_TYPES = ['tuition', 'meal', 'session_pack', 'misc', 'adjustment', 'tr
 /** 手開帳單、加明細收的型別：不收 `trial` —— 試聽單跟著試聽走（billing-rules §9） */
 const WRITE_ITEM_TYPES = ['tuition', 'meal', 'session_pack', 'misc', 'adjustment'] as const;
 const PAYMENT_KINDS = ['payment', 'refund'] as const;
+/** 收款、退款能選的方式；轉班折抵（#3299）只由轉班寫，這裡送 class_transfer 會 400 */
 const PAYMENT_METHODS = ['cash', 'transfer'] as const;
+/** 讀出來的收付紀錄多一種：轉班折抵 */
+const RECORDED_METHODS = [...PAYMENT_METHODS, 'class_transfer'] as const;
 const INVOICE_STATUSES = ['unpaid', 'partial', 'paid', 'void', 'overrefunded'] as const;
 const DUE_STATES = ['overdue', 'dueSoon', 'notDue'] as const;
 
@@ -129,7 +132,7 @@ const PaymentRecordSchema = z
     id: DbUuidSchema,
     kind: z.enum(PAYMENT_KINDS),
     amount: z.number(),
-    method: z.enum(PAYMENT_METHODS),
+    method: z.enum(RECORDED_METHODS),
     paidAt: z.string(),
     proofPath: z.string().nullable(),
     receiptNo: z.number().nullable(),
@@ -886,8 +889,10 @@ const OverpaidRowSchema = z.object({
   total: z.number(),
   netPaid: z.number(),
   overpaid: z.number(),
-  /** 退班造成的（#3512） */
+  /** 退班造成的（#3512；轉班也算，字另看 fromTransfer） */
   fromWithdrawal: z.boolean(),
+  /** 轉班造成的（#3299）：寫「轉班」不寫「退班」 */
+  fromTransfer: z.boolean(),
 });
 
 app.openapi(

@@ -271,11 +271,13 @@ describe('mount() 的授權（#1730）', () => {
     );
   });
 
-  it('退班、停權、恢復只看 manage_finance；/status（標失效）與其他寫入看 manage_students（#3300、#3455）', async () => {
+  it('退班、轉班、停權、恢復只看 manage_finance；/status（標失效）與其他寫入看 manage_students（#3300、#3455、#3299）', async () => {
     const status = (method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', sub: string, perm: string) =>
       probe('/api/enrollments', method, ['admin'], [perm], sub);
     expect(await status('POST', '/e-1/withdrawal', 'manage_finance')).not.toBe(403);
     expect(await status('POST', '/e-1/withdrawal', 'manage_students')).toBe(403);
+    expect(await status('POST', '/e-1/transfer', 'manage_finance')).not.toBe(403);
+    expect(await status('POST', '/e-1/transfer', 'manage_students')).toBe(403);
     expect(await status('POST', '/e-1/suspension', 'manage_finance')).not.toBe(403);
     expect(await status('POST', '/e-1/suspension', 'manage_students')).toBe(403);
     for (const sub of ['/e-1/resume', '/e-1/resume/preview']) {
@@ -295,6 +297,7 @@ describe('mount() 的授權（#1730）', () => {
       ['DELETE', '/e-1'],
       ['POST', '/withdrawal'],
       ['POST', '/e-1/withdrawal/other'],
+      ['POST', '/e-1/transfer/other'],
     ] as const) {
       expect(await status(method, sub, 'manage_finance'), sub).toBe(403);
     }

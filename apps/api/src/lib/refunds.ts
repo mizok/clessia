@@ -783,6 +783,8 @@ export interface RefundOptions {
     readonly paymentId: string | null;
     /** 退班時少收、列不出堂的：還能整筆補收多少；其他是 null（#3477） */
     readonly rechargeable: number | null;
+    /** 退班的決定其實是轉班（#3299）：寫「轉班時的決定」 */
+    readonly transfer: boolean;
   }>;
 }
 
@@ -885,7 +887,10 @@ export async function refundOptions(
                  then (select coalesce(-sum(ii.amount), 0)::int from public.invoice_items ii
                         where ii.refund_action_id = ra.id) end as rechargeable,
             exists (select 1 from public.payment_records p
-                     where p.id = ra.payment_id and p.invoice_id <> ra.invoice_id) as money_on_voided
+                     where p.id = ra.payment_id and p.invoice_id <> ra.invoice_id) as money_on_voided,
+            -- 轉班共用退班結算，原因一樣是 withdrawal_settle：靠新報名指回這筆報名分（#3299）
+            (reason = 'withdrawal_settle' and exists (select 1 from public.enrollments t
+                     where t.transferred_from_enrollment_id = ra.enrollment_id)) as transfer
        from public.refund_actions ra where org_id = $1::uuid and invoice_id = $2::uuid
       order by created_at desc, id`,
     [orgId, invoiceId],
@@ -901,6 +906,7 @@ export async function refundOptions(
     receipt_no: number | null;
     payment_id: string | null;
     rechargeable: number | null;
+    transfer: boolean;
   }>) {
     const checked = a.revoked_at
       ? { block: 'already-revoked' as const }
@@ -915,6 +921,7 @@ export async function refundOptions(
       receiptNo: a.receipt_no,
       paymentId: a.payment_id,
       rechargeable: a.rechargeable !== null && a.rechargeable > 0 ? a.rechargeable : null,
+      transfer: a.transfer,
       block:
         'block' in checked && checked.block !== 'already-revoked' && checked.block !== 'not-found'
           ? REVOKE_BLOCK_MESSAGE[checked.block]

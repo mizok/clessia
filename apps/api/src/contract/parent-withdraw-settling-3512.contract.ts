@@ -184,7 +184,7 @@ run('家長端「已退班，結算中」（#3512）', () => {
   };
   const SETTLING = {
     status: 'paid',
-    withdrawal: { classNames: ['國二數學'], kept: false },
+    withdrawal: { classNames: ['國二數學'], kept: false, transfer: false },
     overpaid: 0,
     settling: ['國二數學'],
   };
@@ -289,7 +289,7 @@ run('家長端「已退班，結算中」（#3512）', () => {
     const action = await keep(invoice, 3500, 5000);
     expect(await seen(invoice)).toEqual({
       ...PLAIN,
-      withdrawal: { classNames: ['國二數學'], kept: true },
+      withdrawal: { classNames: ['國二數學'], kept: true, transfer: false },
     });
     const undone = await send(`/api/invoices/${invoice}/refunds/${action}/revoke`, 'POST', {
       moneyReturned: false,
