@@ -431,7 +431,7 @@ describe('StudentsPage', () => {
       const { empty } = emptyFor(['basic_operations']);
       expect(empty.querySelector('button')).toBeNull();
       expect(empty.querySelector('[data-testid="empty-who"]')!.textContent).toContain(
-        '要加學生，請找有高級權限的人',
+        '這裡還沒有學生。要加學生，請找有高級權限的人幫忙。',
       );
     });
   });
@@ -509,7 +509,7 @@ describe('StudentsPage', () => {
       expect(el.querySelector('.page-actions__header-primary')).toBeNull();
       expect(el.querySelector('[data-testid="students-page-menu-mobile"]')).toBeNull();
       expect(el.querySelector('[data-testid="ask-advanced"]')!.textContent!.trim()).toBe(
-        '調課、停課、改資料，請找有高級權限的人。',
+        '要調課、停課，或是改學生資料，請找有高級權限的人幫忙。',
       );
       expect(
         (fixture.nativeElement as HTMLElement).querySelector('[data-testid="ask-advanced"]'),
@@ -913,7 +913,14 @@ describe('StudentsPage', () => {
       expect(checkinCardsMock.print).toHaveBeenCalledWith(['s1']);
     });
 
-    it('有學生要第一次發卡而沒有權限：關掉空視窗，說是幾位、要誰來印', async () => {
+    it.each([
+      [['s1'], '這位學生還沒有到班卡', '第一次發卡，請找有高級權限的人來印。'],
+      [
+        ['s1', 's2'],
+        '有 2 位學生還沒有到班卡',
+        '第一次發卡，請找有高級權限的人來印。已經有卡的，您可以重印。',
+      ],
+    ])('%j 要第一次發卡而沒有權限：關掉空視窗，說要誰來印', async (studentIds, summary, detail) => {
       const win = { document: document.implementation.createHTMLDocument(''), close: vi.fn() };
       vi.spyOn(window, 'open').mockReturnValue(win as never);
       const add = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');
@@ -922,19 +929,14 @@ describe('StudentsPage', () => {
           () =>
             new HttpErrorResponse({
               status: 403,
-              error: { code: 'NEEDS_MANAGE_STUDENTS', studentIds: ['s1'] },
+              error: { code: 'NEEDS_MANAGE_STUDENTS', studentIds },
             }),
         ),
       );
 
       (component as any).printCards([student]);
       await vi.waitFor(() =>
-        expect(add).toHaveBeenCalledWith(
-          expect.objectContaining({
-            summary: '有學生還沒有到班卡',
-            detail: expect.stringContaining('1 位'),
-          }),
-        ),
+        expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary, detail })),
       );
       expect(win.close).toHaveBeenCalled();
     });
@@ -1027,7 +1029,7 @@ describe('StudentsPage', () => {
 
         expect(print).toHaveBeenCalledWith([has]);
         expect(add).toHaveBeenCalledWith(
-          expect.objectContaining({ summary: '略過 1 位還沒有到班卡的學生' }),
+          expect.objectContaining({ summary: '這位學生還沒有到班卡' }),
         );
       });
 

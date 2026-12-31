@@ -872,8 +872,8 @@ export class StudentsPage implements OnInit, TabLifecycle {
       if (lacking.length > 0) {
         this.messageService.add({
           severity: 'info',
-          summary: `略過 ${lacking.length} 位還沒有到班卡的學生`,
-          detail: '第一次發卡，請找有高級權限的人來印',
+          summary: '這位學生還沒有到班卡',
+          detail: '第一次發卡，請找有高級權限的人來印。',
         });
       }
       if (printable.length > 0) this.printCards(printable);

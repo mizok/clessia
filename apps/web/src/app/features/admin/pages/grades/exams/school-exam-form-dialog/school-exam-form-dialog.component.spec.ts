@@ -246,7 +246,7 @@ describe('SchoolExamFormDialogComponent', () => {
       return (fixture.nativeElement as HTMLElement).textContent!;
     };
     const basic = await render(['basic_operations']);
-    expect(basic).toContain('還沒有學校，請有高級權限的人先建立。');
+    expect(basic).toContain('還沒有學校資料，請找有高級權限的人先新增。');
     expect(basic).not.toContain('學校管理');
     TestBed.resetTestingModule();
     expect(await render(['manage_org_settings'])).toContain('前往學校管理');
