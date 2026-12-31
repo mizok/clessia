@@ -72,6 +72,11 @@ run('家長課表的報名狀態（R37）', () => {
     const unpaid = await enroll('待繳班', 'pending_payment', null);
     unpaidClass = unpaid.klass;
     suspendedClass = (await enroll('停權班', 'suspended', today)).klass;
+    // 停權的起點是資料庫寫的「現在」：深夜 23:59 後跑會晚於下課，今天那堂就算停權前上完（#3711）。固定在中午
+    await q(
+      `UPDATE enrollment_pauses SET started_at = ($2 || ' 12:00+08')::timestamptz WHERE org_id = $1`,
+      [org, today],
+    );
     invoice = await one(
       `INSERT INTO invoices (org_id, campus_id, student_id) VALUES ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
       [org, student],
