@@ -57,10 +57,7 @@
                 <div class="mt-1 grid grid-cols-[1fr_auto] gap-x-6 text-md text-zinc-700">
                   @for (item of invoice.items; track item.id) {
                     <span>{{ itemLabel(item) }}</span>
-                    <span class="text-right tabular-nums">{{
-                      (item.amount < 0 ? '−' : '') +
-                        (item.amount < 0 ? -item.amount : (item.amount | number))
-                    }}</span>
+                    <span class="text-right tabular-nums">{{ signedAmount(item.amount) }}</span>
                   }
                 </div>
               </div>
@@ -84,7 +81,7 @@
                   }
                 </div>
                 <div class="text-sm text-zinc-700">
-                  應繳 {{ invoice.total | number }} · 已收 {{ invoice.netPaid | number }}
+                  應繳 {{ invoice.total | number }} · 已收 {{ signedAmount(invoice.netPaid) }}
                   @if (overpaid(invoice); as over) {
                     · 溢繳 {{ over | number }}
                   }
