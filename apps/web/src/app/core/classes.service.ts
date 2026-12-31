@@ -304,11 +304,6 @@ export interface BatchUpdateSessionTimeInput {
   dryRun?: boolean;
 }
 
-export interface BatchCancelSessionsInput {
-  sessionIds: string[];
-  dryRun?: boolean;
-}
-
 export interface GenerateSessionsResult {
   createdAssigned: number;
   createdUnassigned: number;
@@ -573,26 +568,6 @@ export class ClassesService {
   ): Observable<BatchSessionActionResult> {
     return this.http.patch<BatchSessionActionResult>(
       `${this.endpoint}/${classId}/sessions/batch-update-time`,
-      input,
-    );
-  }
-
-  batchCancelSessions(
-    classId: string,
-    input: BatchCancelSessionsInput,
-  ): Observable<BatchSessionActionResult> {
-    return this.http.patch<BatchSessionActionResult>(
-      `${this.endpoint}/${classId}/sessions/batch-cancel`,
-      input,
-    );
-  }
-
-  batchUncancelSessions(
-    classId: string,
-    input: BatchCancelSessionsInput,
-  ): Observable<BatchSessionActionResult> {
-    return this.http.patch<BatchSessionActionResult>(
-      `${this.endpoint}/${classId}/sessions/batch-uncancel`,
       input,
     );
   }

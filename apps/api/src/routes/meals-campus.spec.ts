@@ -14,12 +14,18 @@ const C2 = '00000000-0000-0000-0000-0000000000c2';
 const S = '00000000-0000-0000-0000-000000000001';
 const DATE = '2026-09-30';
 
-const enrolled = (id: string, campus_id: string, start_time: string, session_date = DATE) => ({
+const enrolled = (
+  id: string,
+  campus_id: string,
+  start_time: string,
+  session_date = DATE,
+  session_status = 'scheduled',
+) => ({
   id,
   org_id: ORG,
   student_id: S,
   status: 'active',
-  classes: { campus_id, sessions: [{ session_date, start_time }] },
+  classes: { campus_id, sessions: [{ session_date, start_time, status: session_status }] },
 });
 const ordered = (campus_id: string, over: Record<string, unknown> = {}) => ({
   id: 'm1',
@@ -94,6 +100,18 @@ describe('POST /api/meals/batch —— 便當算哪間分校（#3298）', () => 
   it('全部分校、取消過又重訂（#3468）：不沿用取消那份的分校，重新看當天的課', async () => {
     const meals = [ordered(C1, { ordered: false })];
     expect((await save({ meals })).meals).toEqual([[C2, 95]]);
+  });
+
+  it('停掉的課不算（#3479）：早的那堂停了，重訂算還有課的那校；全停就用原本的分校', async () => {
+    const meals = [ordered(C1, { ordered: false })];
+    const off = enrolled('e1', C1, '15:00', DATE, 'cancelled');
+    const other = (status: string) => enrolled('e2', C2, '18:00', DATE, status);
+    expect((await save({ meals, enrollments: [off, other('scheduled')] })).meals).toEqual([
+      [C2, 95],
+    ]);
+    expect((await save({ meals, enrollments: [off, other('cancelled')] })).meals).toEqual([
+      [C1, 95],
+    ]);
   });
 
   it('全部分校、取消過、當天查不到課：重訂或這次也沒訂，都用原本的分校，不擋整批（#3468）', async () => {

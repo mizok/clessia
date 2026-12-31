@@ -184,16 +184,16 @@ run('#2227 第 2 張：今天有課的在籍學生在 DB 端篩（作業台日�
     expect(await expected()).toEqual({ status: 200, ids: sorted(fx.held) });
   });
 
-  it('餐費單日（不受限）：候選 = 當天有課班的在籍學生（停課照列，見 meals.ts 註解）', async () => {
+  it('餐費單日（不受限）：候選 = 當天有課班的在籍學生，停課班的不在（#3479）', async () => {
     ctx.campusScope = null;
     expect(await meals()).toEqual({
       status: 200,
-      ids: sorted([...fx.held, ...fx.off, ...fx.b]),
+      ids: sorted([...fx.held, ...fx.b]),
     });
   });
 
   it('餐費單日（受限：只管 A 校）：B 校的學生不在候選', async () => {
     ctx.campusScope = [fx.campusA];
-    expect(await meals()).toEqual({ status: 200, ids: sorted([...fx.held, ...fx.off]) });
+    expect(await meals()).toEqual({ status: 200, ids: sorted(fx.held) });
   });
 });

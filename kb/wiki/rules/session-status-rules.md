@@ -68,7 +68,7 @@ tags: [rules, sessions, attendance, classes]
 
 ### (ii) `.neq('status', 'completed')` —— 今天是空條件，那天起才第一次作用
 
-- `routes/classes.ts:2896`（班級層批次停課）
+- `routes/classes.ts`（班級層批次停課；沒有畫面在用，#3479 已刪）
 - `routes/courses.ts:459`（課程層批次停課）
 
 兩處的本意是「取消未來課堂時排除已完成的」。當時的資料一筆都篩不掉；**#2546 之後這個條件才真的作用**：

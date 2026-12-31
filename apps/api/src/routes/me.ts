@@ -77,7 +77,7 @@ app.use('*', async (c, next) => {
     isKioskOnly(c.get('roles')) &&
     !(c.req.method === 'GET' && /\/api\/me\/?$/.test(c.req.path))
   ) {
-    return c.json({ error: '掃碼機台只能讀自己的身分', code: 'FORBIDDEN' }, 403);
+    return c.json({ error: '到班機台只能讀自己的身分', code: 'FORBIDDEN' }, 403);
   }
   // 學生帳號 v1：個人資料是行政在學生詳情維護的（姓名、聯絡方式），學生不自己改；
   // 「把家長身分加到自己」是教職員用的。家長端子路徑各自判斷（canReadAsFamily／isParentRole）

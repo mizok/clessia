@@ -325,7 +325,7 @@ describe('app.routes —— 機台打錯網址不會卡死', () => {
             isAuthenticated: signal(true),
             roles: signal<UserRole[]>(['kiosk']),
             activeRole: signal<UserRole | null>('kiosk'),
-            profile: signal({ id: 'k1', display_name: '門口掃碼機台', branch_id: null }),
+            profile: signal({ id: 'k1', display_name: '門口平板', branch_id: null }),
             user: signal({ id: 'k1', email: 'k@example.com' }),
             navigateToRoleShell: vi.fn(),
             signOut: vi.fn(),
