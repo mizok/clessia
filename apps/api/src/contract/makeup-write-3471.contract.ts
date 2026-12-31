@@ -694,6 +694,18 @@ run('#3471 ② 排補課的共用寫入', () => {
           expect(s.twice).toEqual([]);
         }));
 
+      it('兩堂都退過錢：原本那堂不會回停課清單，不用提醒', () =>
+        world(async (w) => {
+          const { hua } = w.student;
+          const s = await swapped(w, [hua], [hua], async (other) => {
+            await waive(w, other);
+            await waive(w, w.cancelled);
+          });
+          expect(s.picked).toEqual([hua]);
+          expect(await asked(w, w.cancelled)).not.toContain(hua);
+          expect(s.twice).toEqual([]);
+        }));
+
       it('買堂數的：剩餘堂數不變、出席還在；刷卡分校不在名單上的人也不會多扣', () =>
         world(async (w) => {
           const { hua } = w.student;

@@ -160,6 +160,17 @@ describe('SessionAddMakeupDialogComponent（#1314 S7）', () => {
       );
     });
 
+    it('改時間重讀還沒回來：不能拿舊的名單送出', async () => {
+      const { fixture, c, sessions } = setup();
+      expect(button(fixture).disabled).toBe(false);
+      sessions.listMakeupAttendees.mockReturnValue(new Subject());
+      c.form.patchValue({ end: new Date(2026, 0, 1, 20, 0) });
+      fixture.detectChanges();
+      expect(button(fixture).disabled).toBe(true);
+      await c.submit();
+      expect(sessions.create).not.toHaveBeenCalled();
+    });
+
     // 新加的一堂，沒勾的人沒聽過，不會收到「不用來」
     it('只寫勾的會收到補課通知', () => {
       expect(

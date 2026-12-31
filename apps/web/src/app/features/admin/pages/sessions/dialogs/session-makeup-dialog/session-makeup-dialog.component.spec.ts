@@ -258,6 +258,9 @@ describe('SessionMakeupDialogComponent', () => {
 
     it('換補另一堂：重新勾，走指定補課', () => {
       const f = create({ session: linked }, now);
+      // 在原本名單上改過的勾，換一堂就不算了
+      box(f, '小華').click();
+      box(f, '小明').click();
       act(f).select('c1');
       f.detectChanges();
       expect(rosterSpy).toHaveBeenCalledWith('c1', { sessionId: 's1' });

@@ -13,7 +13,7 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
  * **不收的堂，後來記成有來（R22，#3475）**：帳單不動，通知帳單那間分校有 `manage_finance` 的管理員；
  * 行政當下看到提示。走真的路由與 PostgREST，每個會寫出「出席」的入口各一則。
  *
- * 課都在 C1，帳單都開在 C2：收件人只看帳單的分校。C1 財務、C2 櫃檯（沒有財務權限）不收。
+ * 課都在 C1，帳單都開在 C2：收件人只看帳單的分校。C1 財務、兩間的櫃檯（沒有財務權限）不收。
  */
 
 const URL = process.env['SUPABASE_URL'];
@@ -115,6 +115,7 @@ run('不收的堂後來記成有來（#3475）', () => {
     who[ctx.userId] = '王主任';
     for (const [name, permissions, campusId] of [
       ['C1 財務', ['manage_finance'], fx.c1],
+      ['C1 櫃檯', ['basic_operations', 'manage_students'], fx.c1],
       ['C2 財務', ['manage_finance'], fx.c2],
       ['C2 櫃檯', ['basic_operations', 'manage_students'], fx.c2],
     ] as const) {
