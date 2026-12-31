@@ -15,6 +15,7 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
  *
  * 程式的時鐘固定在台北 3/1 00:30（UTC 還是 2/28）：用 UTC 的日期就會讀到昨天那份。
  */
+// scope-contract: GET /api/meals-today
 
 const URL = process.env['SUPABASE_URL'];
 const KEY = process.env['SUPABASE_SERVICE_ROLE_KEY'];
@@ -306,6 +307,8 @@ run('#3705 D 今天誰訂了便當', () => {
     expect(body.data.map((r) => r.studentName)).not.toContain('庚');
     expect(byName(body.data)['己']).toMatchObject({ sessions: [], classElsewhere: true });
     expect(JSON.stringify(body)).not.toContain('乙校專屬班');
+    // 一間分校都沒被指派＝0 列
+    expect((await as({ campusScope: [] }, () => list())).data).toEqual([]);
     const narrowed = await as({}, () => list(`/api/meals-today?campusId=${fx.campusA}`));
     expect(narrowed).toEqual(body);
     expect(
