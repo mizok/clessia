@@ -259,13 +259,15 @@
     }
 
     <ng-container dialogFoot>
-      <button
-        type="button"
-        class="inline-flex h-11 cursor-pointer items-center rounded-md border border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:border-zinc-400"
-        (click)="goToClassDetail()"
-      >
-        班級詳情
-      </button>
+      @if (canOpenClass()) {
+        <button
+          type="button"
+          class="inline-flex h-11 cursor-pointer items-center rounded-md border border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:border-zinc-400"
+          (click)="goToClassDetail()"
+        >
+          班級詳情
+        </button>
+      }
       @if (examScope() === 'all' && selectedExam(); as exam) {
         <button
           type="button"

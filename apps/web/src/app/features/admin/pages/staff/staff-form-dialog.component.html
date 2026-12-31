@@ -1,6 +1,6 @@
 <!-- 共用殼（#2290）：標題、副標照 A6 staff.html baseFields；編輯沒有副標（Email 是表單裡的唯讀欄位，R5 使用者 11-05） -->
 <app-dialog-frame
-  [title]="isEditing() ? '編輯 ' + staff()!.displayName : '新增人員'"
+  [title]="isEditing() ? '編輯 ' + staff()!.displayName : iAmOwner ? '新增人員' : '新增老師'"
   (closed)="cancel()"
 >
   <!-- #2920：同一個帳號也是家長 -->
@@ -136,37 +136,89 @@
       <p class="m-0 mt-1 text-sm text-zinc-600">公開課程目錄顯示暱稱，沒填就顯示本名</p>
     </div>
 
-    <!-- 角色、服務分校、教學科目：稿是單選，現況多選 —— ST7 待使用者裁定，選取方式不動 -->
-    <div class="form-dialog__field min-w-0">
-      <span id="staff-roles-label" class="mb-1 block text-md font-semibold text-zinc-700"
-        >角色 <span class="text-error-700" aria-hidden="true">*</span></span
-      >
-      <div
-        class="flex flex-wrap gap-4 rounded-md bg-zinc-50 p-3"
-        role="group"
-        aria-labelledby="staff-roles-label"
-      >
-        @for (role of roleOptions; track role.value) {
-          <div class="flex items-center gap-2">
-            <p-checkbox
-              [inputId]="'role_' + role.value"
-              [name]="'role'"
-              [value]="role.value"
-              [ngModel]="formData().roles"
-              (onChange)="toggleRole(role.value, $event.checked)"
-              [disabled]="loading() || !!roleBlock(role.value)"
-            />
-            <label [for]="'role_' + role.value" class="ml-2">{{ role.label }}</label>
-          </div>
+    @if (iAmOwner) {
+      <!-- 角色、服務分校、教學科目：稿是單選，現況多選 —— ST7 待使用者裁定，選取方式不動 -->
+      <div class="form-dialog__field min-w-0">
+        <span id="staff-roles-label" class="mb-1 block text-md font-semibold text-zinc-700"
+          >角色 <span class="text-error-700" aria-hidden="true">*</span></span
+        >
+        <div
+          class="flex flex-wrap gap-4 rounded-md bg-zinc-50 p-3"
+          role="group"
+          aria-labelledby="staff-roles-label"
+        >
+          @for (role of roleOptions; track role.value) {
+            <div class="flex items-center gap-2">
+              <p-checkbox
+                [inputId]="'role_' + role.value"
+                [name]="'role'"
+                [value]="role.value"
+                [ngModel]="formData().roles"
+                (onChange)="toggleRole(role.value, $event.checked)"
+                [disabled]="loading() || !!roleBlock(role.value)"
+              />
+              <label [for]="'role_' + role.value" class="ml-2">{{ role.label }}</label>
+            </div>
+          }
+        </div>
+        @if (roleNote(); as note) {
+          <p class="m-0 mt-1 text-sm text-zinc-600" data-testid="role-note">{{ note }}</p>
+        }
+        @if (errors()['roles']; as msg) {
+          <span class="mt-1 block text-xs text-error-600">{{ msg }}</span>
         }
       </div>
-      @if (roleNote(); as note) {
-        <p class="m-0 mt-1 text-sm text-zinc-600" data-testid="role-note">{{ note }}</p>
-      }
-      @if (errors()['roles']; as msg) {
-        <span class="mt-1 block text-xs text-error-600">{{ msg }}</span>
-      }
-    </div>
+    }
+
+    <!-- 普通／高級兩選一（#3705）：不預選，沒選不能存 -->
+    @if (picksLevel()) {
+      <fieldset class="col-span-full m-0 min-w-0 border-0 p-0" data-part="level">
+        <legend class="mb-1 p-0 text-md font-semibold text-zinc-700">
+          權限 <span class="text-error-700" aria-hidden="true">*</span>
+        </legend>
+        <div class="grid grid-cols-2 gap-3 max-wide:grid-cols-1">
+          @for (o of levelOptions; track o.value) {
+            <label
+              class="flex cursor-pointer items-start gap-2 rounded-md border border-solid border-zinc-300 p-3 has-checked:border-zinc-900 has-checked:bg-zinc-50 max-wide:min-h-11"
+            >
+              <input
+                type="radio"
+                name="staff-level"
+                class="mt-1 shrink-0"
+                [value]="o.value"
+                [checked]="formData().level === o.value"
+                [disabled]="loading()"
+                (change)="updateForm('level', o.value)"
+              />
+              <span class="min-w-0">
+                <span class="block text-base font-semibold text-zinc-900">{{ o.label }}</span>
+                <span class="block text-sm text-zinc-700">{{ o.description }}</span>
+              </span>
+            </label>
+          }
+        </div>
+        @if (errors()['level']; as msg) {
+          <p class="m-0 mt-1 text-sm text-error-700">{{ msg }}</p>
+        }
+      </fieldset>
+      <fieldset class="col-span-full m-0 min-w-0 border-0 p-0" data-part="scope">
+        <legend class="mb-1 p-0 text-md font-semibold text-zinc-700">看哪幾間分校</legend>
+        <div class="flex flex-wrap gap-x-6 gap-y-1">
+          @for (o of scopeOptions; track o.label) {
+            <label class="flex min-h-11 cursor-pointer items-center gap-2 text-base text-zinc-900">
+              <input
+                type="radio"
+                name="staff-scope"
+                [checked]="formData().allCampuses === o.value"
+                [disabled]="loading()"
+                (change)="updateForm('allCampuses', o.value)"
+              />
+              {{ o.label }}
+            </label>
+          }
+        </div>
+      </fieldset>
+    }
 
     <!-- Campuses -->
     <div class="form-dialog__field min-w-0">
@@ -228,8 +280,6 @@
         }
       </div>
     }
-
-    <!-- 管理權限搬到獨立的「權限設定」（A6 `staff.html:81`，#1314 ST2） -->
 
     <div class="col-span-full min-w-0">
       <label class="mb-1 block text-md font-semibold text-zinc-700" for="staff-notes">備註</label>

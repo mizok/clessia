@@ -29,7 +29,7 @@ export function printFailureMessage(err: unknown): { summary: string; detail: st
     const n = Array.isArray(body['studentIds']) ? body['studentIds'].length : 0;
     return {
       summary: '有學生還沒有到班卡',
-      detail: `${n} 位學生是第一次發卡，要有「學生管理」權限的人來印；已有卡的可以重印。`,
+      detail: `${n} 位學生是第一次發卡，請找有高級權限的人來印；已有卡的可以重印。`,
     };
   }
   if (body?.['code'] === 'STUDENT_INACTIVE') {

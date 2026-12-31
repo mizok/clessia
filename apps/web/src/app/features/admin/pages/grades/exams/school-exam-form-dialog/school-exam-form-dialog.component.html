@@ -10,16 +10,22 @@
       <i class="pi pi-building text-[2.5rem] text-zinc-400"></i>
       <h3 class="m-0 text-lg font-semibold text-zinc-800">尚未建立任何學校</h3>
       <p class="m-0 max-w-[28rem] text-sm leading-normal text-zinc-500">
-        學校考試需要綁定一所學校。請先到「學校管理」建立學校後，再回來新增學校考試。
+        @if (canAddSchool) {
+          學校考試需要綁定一所學校。請先到「學校管理」建立學校後，再回來新增學校考試。
+        } @else {
+          還沒有學校，請有高級權限的人先建立。
+        }
       </p>
       <div class="mt-2 flex justify-center gap-2">
         <p-button label="取消" [text]="true" severity="secondary" (onClick)="cancel()" />
-        <p-button
-          label="前往學校管理"
-          icon="pi pi-arrow-right"
-          iconPos="right"
-          (onClick)="goToSchools()"
-        />
+        @if (canAddSchool) {
+          <p-button
+            label="前往學校管理"
+            icon="pi pi-arrow-right"
+            iconPos="right"
+            (onClick)="goToSchools()"
+          />
+        }
       </div>
     </div>
   } @else {

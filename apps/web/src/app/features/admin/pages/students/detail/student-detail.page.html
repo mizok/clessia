@@ -107,14 +107,16 @@
           (primaryClick)="onPrimary()"
           (secondaryClick)="openLeaveDialog()"
         />
-        <button
-          type="button"
-          class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
-          aria-label="更多動作"
-          (click)="moreMenu.toggle($event)"
-        >
-          <i class="pi pi-ellipsis-h text-base" aria-hidden="true"></i>
-        </button>
+        @if (menuItems().length > 0) {
+          <button
+            type="button"
+            class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
+            aria-label="更多動作"
+            (click)="moreMenu.toggle($event)"
+          >
+            <i class="pi pi-ellipsis-h text-base" aria-hidden="true"></i>
+          </button>
+        }
       </div>
     </div>
   </div>
@@ -168,17 +170,17 @@
                 class="vt-row border-b border-surface-border"
                 [style.view-transition-name]="'enrollment-' + enrollment.id"
               >
-                <!-- 範圍外分校的班（#2864）：看得到、點不進去 -->
+                <!-- 範圍外分校的班（#2864）、進不了班級頁的人（#3705）：看得到、點不進去 -->
                 <div
                   class="flex min-h-11 items-center gap-4 py-5 select-none"
                   [class]="
-                    inScope(enrollment)
+                    opensClass(enrollment)
                       ? 'group cursor-pointer hover:bg-zinc-50 focus-visible:bg-zinc-50'
                       : ''
                   "
                   data-testid="enrollment-item"
-                  [attr.role]="inScope(enrollment) ? 'button' : null"
-                  [attr.tabindex]="inScope(enrollment) ? 0 : null"
+                  [attr.role]="opensClass(enrollment) ? 'button' : null"
+                  [attr.tabindex]="opensClass(enrollment) ? 0 : null"
                   (click)="navigateToClass(enrollment)"
                   (keydown.enter)="navigateToClass(enrollment)"
                   (keydown.space)="navigateToClass(enrollment)"
@@ -233,7 +235,7 @@
                         {{ withdrawLabel(enrollment) }}
                       </button>
                     }
-                    @if (inScope(enrollment)) {
+                    @if (opensClass(enrollment)) {
                       <i
                         class="pi pi-chevron-right text-xs text-zinc-600 transition-transform group-hover:translate-x-0.5"
                         aria-hidden="true"
@@ -301,13 +303,17 @@
           家長詳情頁手上就有完整清單。但使用者的脈絡在學生身上，**所以他不知道那條路存在**。
         -->
           <p class="m-0 py-6 text-base text-zinc-700">
-            尚未關聯家長 —— 到
-            <a
-              [routerLink]="['/admin/parents']"
-              class="inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-2"
-              >家長管理</a
-            >
-            找到該家長，在詳情裡用「綁定既有學生」把這位學生加進去。
+            @if (canManageCards) {
+              尚未關聯家長 —— 到
+              <a
+                [routerLink]="['/admin/parents']"
+                class="inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-2"
+                >家長管理</a
+              >
+              找到該家長，在詳情裡用「綁定既有學生」把這位學生加進去。
+            } @else {
+              還沒有家長資料。要加家長，請找有高級權限的人。
+            }
           </p>
         } @else {
           <ul class="m-0 list-none p-0">
@@ -342,7 +348,7 @@
                         <i class="pi pi-phone text-xs" aria-hidden="true"></i>{{ parent.phone }}
                       </a>
                     }
-                    @if (parent.email) {
+                    @if (canManageCards && parent.email) {
                       <a
                         [href]="'mailto:' + parent.email"
                         class="inline-flex min-h-11 items-center gap-1.5 text-base text-zinc-900 underline decoration-zinc-300 underline-offset-4 tabular-nums hover:decoration-zinc-900"
@@ -394,20 +400,23 @@
                 }
               </dd>
             </div>
-            <div class="flex flex-col gap-1">
-              <dt class="text-sm font-semibold text-zinc-600">Email</dt>
-              <dd class="m-0 text-base text-zinc-900">
-                @if (s.email) {
-                  <a
-                    [href]="'mailto:' + s.email"
-                    class="inline-flex min-h-11 items-center gap-1.5 text-base text-zinc-900 underline decoration-zinc-300 underline-offset-4 tabular-nums hover:decoration-zinc-900"
-                    >{{ s.email }}</a
-                  >
-                } @else {
-                  <span class="m-0 text-base text-zinc-600 italic">未填寫</span>
-                }
-              </dd>
-            </div>
+            <!-- 學生 Email、地址只給能改資料的人（#3705）；看權限不看有沒有值，沒填的照寫「未填寫」 -->
+            @if (canManageCards) {
+              <div class="flex flex-col gap-1">
+                <dt class="text-sm font-semibold text-zinc-600">Email</dt>
+                <dd class="m-0 text-base text-zinc-900">
+                  @if (s.email) {
+                    <a
+                      [href]="'mailto:' + s.email"
+                      class="inline-flex min-h-11 items-center gap-1.5 text-base text-zinc-900 underline decoration-zinc-300 underline-offset-4 tabular-nums hover:decoration-zinc-900"
+                      >{{ s.email }}</a
+                    >
+                  } @else {
+                    <span class="m-0 text-base text-zinc-600 italic">未填寫</span>
+                  }
+                </dd>
+              </div>
+            }
             @if (canSeeCard) {
               <div class="flex flex-col gap-1">
                 <dt class="text-sm font-semibold text-zinc-600">到班卡</dt>
@@ -421,17 +430,19 @@
                 </dd>
               </div>
             }
-            <div class="flex flex-col gap-1 md:col-span-2">
-              <dt class="text-sm font-semibold text-zinc-600">地址</dt>
-              <dd
-                class="m-0 text-base"
-                [class.text-zinc-900]="!!s.address"
-                [class.text-zinc-600]="!s.address"
-                [class.italic]="!s.address"
-              >
-                {{ s.address ?? '未填寫' }}
-              </dd>
-            </div>
+            @if (canManageCards) {
+              <div class="flex flex-col gap-1 md:col-span-2">
+                <dt class="text-sm font-semibold text-zinc-600">地址</dt>
+                <dd
+                  class="m-0 text-base"
+                  [class.text-zinc-900]="!!s.address"
+                  [class.text-zinc-600]="!s.address"
+                  [class.italic]="!s.address"
+                >
+                  {{ s.address ?? '未填寫' }}
+                </dd>
+              </div>
+            }
             <div class="flex flex-col gap-1">
               <dt class="text-sm font-semibold text-zinc-600">緊急聯絡人</dt>
               <dd

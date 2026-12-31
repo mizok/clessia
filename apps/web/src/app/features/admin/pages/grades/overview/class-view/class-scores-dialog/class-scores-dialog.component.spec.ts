@@ -1,3 +1,4 @@
+import { AuthService } from '@core/auth.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { Router } from '@angular/router';
@@ -9,6 +10,11 @@ import { AcademyExamsService, type AcademyExam } from '@core/academy-exams.servi
 import { ScoresService, type ClassExamStats } from '@core/scores.service';
 
 import { ClassScoresDialogComponent } from './class-scores-dialog.component';
+
+let permissions = ['basic_operations', 'manage_courses', 'manage_org_settings'];
+afterEach(() => {
+  permissions = ['basic_operations', 'manage_courses', 'manage_org_settings'];
+});
 
 describe('ClassScoresDialogComponent', () => {
   let fixture: ComponentFixture<ClassScoresDialogComponent>;
@@ -89,6 +95,10 @@ describe('ClassScoresDialogComponent', () => {
         { provide: Router, useValue: { navigate: navigateMock } },
         { provide: MessageService, useValue: { add: vi.fn() } },
         { provide: DynamicDialogRef, useValue: { close: closeMock } },
+        {
+          provide: AuthService,
+          useValue: { hasPermission: (p: string) => permissions.includes(p) },
+        },
         {
           provide: DynamicDialogConfig,
           useValue: {
@@ -220,6 +230,13 @@ describe('ClassScoresDialogComponent', () => {
       expect(names).toHaveLength(2);
       expect(names.join('')).not.toContain('王小明');
       expect(host.textContent).toContain('登錄這場成績（還差 2 人）');
+    });
+
+    it('「班級詳情」進得去班級頁的人才有（#3705）', async () => {
+      const has = (host: HTMLElement) => host.textContent!.includes('班級詳情');
+      expect(has(await open(rows))).toBe(true);
+      permissions = ['basic_operations'];
+      expect(has(await open(rows))).toBe(false);
     });
 
     it('都登錄完：沒有「待登錄」籌碼，CTA 改「看這場的成績登錄」', async () => {

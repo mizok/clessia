@@ -492,10 +492,10 @@ if (existsSync(apiIndex) && existsSync(permissionsFile)) {
   // `apps/api` 的 tsconfig paths 目前解析不到 `packages/`（issue #782），
   // 所以前端只能抄一份。**抄的清單必須有機制守。**
   //
-  // 少一個值的後果在畫面上是**看不見的**：那個權限的勾選框不存在，於是沒有人給得出來，
+  // 少一個值的後果在畫面上是**看不見的**：那個權限不屬於普通或高級，於是沒有人給得出來，
   // 而「給不出來」跟「這個權限不擋任何東西」長得一模一樣（#772 就是這樣活了好幾個月）。
   //
-  // **順序也比對** —— 它決定人員表單上勾選框的排列，讓兩邊能逐項對照。
+  // **順序也比對**，讓兩邊能逐項對照。
   const webPermissionsFile = join(ROOT, 'apps/web/src/app/core/staff.service.ts');
   if (existsSync(webPermissionsFile)) {
     const webSource = readFileSync(webPermissionsFile, 'utf8');
@@ -503,7 +503,7 @@ if (existsSync(apiIndex) && existsSync(permissionsFile)) {
     if (webStart === -1) {
       fail(
         'apps/web/src/app/core/staff.service.ts 找不到 `export const PERMISSIONS` —— ' +
-          '前端的權限詞彙表不見了，人員表單的勾選框就沒有來源（#772）',
+          '前端的權限詞彙表不見了，人員表單的普通／高級就沒有來源（#772）',
       );
     } else {
       const webVocabulary = [
@@ -516,7 +516,28 @@ if (existsSync(apiIndex) && existsSync(permissionsFile)) {
           '前端與 API 的權限詞彙表不一致（#772）：\n' +
             `      API（權威，apps/api/src/lib/permissions.ts）：${vocabulary.join(', ')}\n` +
             `      web（apps/web/src/app/core/staff.service.ts）：${webVocabulary.join(', ')}\n` +
-            '      少一個值＝那個權限在人員表單上沒有勾選框＝沒有人給得出來',
+            '      少一個值＝那個權限不屬於任何一級＝沒有人給得出來',
+        );
+      }
+      // 普通／高級的分級同一份（#3705）：分得不一樣，畫面給出去的那組就跟 API 認的對不上
+      const levels = (source) => {
+        const at = source.indexOf('export const PERMISSION_LEVEL');
+        return at === -1
+          ? ''
+          : [
+              ...source
+                .slice(at, source.indexOf('};', at))
+                .matchAll(/^  ([a-z_]+): '(basic|advanced|owner)'/gm),
+            ]
+              .map(([, permission, level]) => `${permission}=${level}`)
+              .join(', ');
+      };
+      const apiLevels = levels(readFileSync(join(ROOT, 'apps/api/src/lib/permissions.ts'), 'utf8'));
+      if (apiLevels !== levels(webSource)) {
+        fail(
+          '前端與 API 的權限分級（PERMISSION_LEVEL）不一致（#3705）：\n' +
+            `      API：${apiLevels || '（沒有）'}\n` +
+            `      web：${levels(webSource) || '（沒有）'}`,
         );
       }
     }

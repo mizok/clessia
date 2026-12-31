@@ -6,7 +6,7 @@ import { vi } from 'vitest';
 import { provideRouter, Router } from '@angular/router';
 
 import { OverlayContainerService } from '@core/overlay-container.service';
-import { StaffService } from '@core/staff.service';
+import { LEVEL_PERMISSIONS, StaffService } from '@core/staff.service';
 import { AuthService } from '@core/auth.service';
 import { SubjectManagerComponent } from '@shared/components/subject-manager/subject-manager.component';
 import { StaffFormDialogComponent } from './staff-form-dialog.component';
@@ -89,6 +89,7 @@ describe('StaffFormDialogComponent', () => {
       notes: '',
       campusIds: ['campus-1'],
       roles: ['admin'],
+      level: 'basic',
       subjectIds: [],
       status: 'active',
     });
@@ -109,8 +110,8 @@ describe('StaffFormDialogComponent', () => {
   });
 
   // 新增管理員的預設權限（#1314 ST2，計畫席 11-05 裁 (a)；審核席 #2324 二讀要求專門一條）
-  describe('新增時的預設權限', () => {
-    const create = (roles: string[], subjectIds: string[] = []) => {
+  describe('新增管理員：普通／高級、看哪幾間分校（#3705）', () => {
+    const create = (roles: string[], subjectIds: string[] = [], more: object = {}) => {
       const c = component as unknown as {
         formData: { set: (v: unknown) => void };
         save: () => void;
@@ -125,17 +126,51 @@ describe('StaffFormDialogComponent', () => {
         campusIds: ['campus-1'],
         roles,
         subjectIds,
+        level: null,
+        allCampuses: false,
+        ...more,
       });
       c.save();
-      return (staffServiceMock.create as any).mock.calls.at(-1)[0] as { permissions: string[] };
+      return (staffServiceMock.create as any).mock.calls.at(-1)?.[0] as { permissions: string[] };
     };
 
-    it('新增管理員只給「日常行政」', () => {
-      expect(create(['admin']).permissions).toEqual(['basic_operations']);
+    it.each([
+      ['basic', ['basic_operations']],
+      ['advanced', LEVEL_PERMISSIONS.advanced],
+    ] as const)('新增管理員選 %s：送那一組權限', (level, expected) => {
+      expect(create(['admin'], [], { level }).permissions).toEqual(expected);
+    });
+
+    it('高級不含角色管理與跨分校（只有擁有者有）', () => {
+      expect(LEVEL_PERMISSIONS.advanced).not.toContain('manage_roles');
+      expect(LEVEL_PERMISSIONS.advanced).not.toContain('all_campuses');
+    });
+
+    it('選「全部分校」：多給跨分校，分校可以不選；兼老師還是要選', () => {
+      const all = { level: 'basic', allCampuses: true, campusIds: [] };
+      expect(create(['admin'], [], all)).toEqual(
+        expect.objectContaining({
+          permissions: ['basic_operations', 'all_campuses'],
+          campusIds: [],
+        }),
+      );
+      staffServiceMock.create.mockClear();
+      create(['admin', 'teacher'], ['subject-1'], all);
+      expect(staffServiceMock.create).not.toHaveBeenCalled();
+    });
+
+    it('兩格都沒預選；沒選普通或高級不能存，寫請他選', () => {
+      create(['admin']);
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelectorAll('input[name="staff-level"]').length).toBe(2);
+      expect(el.querySelectorAll('input[name="staff-level"]:checked').length).toBe(0);
+      expect(staffServiceMock.create).not.toHaveBeenCalled();
+      expect(el.querySelector('[data-part="level"]')!.textContent).toContain('請選普通或高級');
     });
 
     it('新增純老師不給任何權限（權限只掛在管理員角色上）', () => {
-      expect(create(['teacher'], ['subject-1']).permissions).toEqual([]);
+      expect(create(['teacher'], ['subject-1'])).not.toHaveProperty('permissions');
     });
   });
 
@@ -245,6 +280,8 @@ describe('StaffFormDialogComponent —— 編輯', () => {
       /** #3651：沒有分校列；campusUnassigned 照 API 給 */
       noCampus?: boolean;
       campusUnassigned?: boolean;
+      roles?: string[];
+      permissions?: string[];
     } = {},
   ) {
     update.mockClear();
@@ -278,8 +315,8 @@ describe('StaffFormDialogComponent —— 編輯', () => {
                 campusIds: target.noCampus ? [] : ['campus-1'],
                 campusUnassigned: target.campusUnassigned ?? false,
                 subjectIds: [],
-                roles: ['admin'],
-                permissions: target.owner ? ['*'] : ['manage_courses'],
+                roles: target.roles ?? ['admin'],
+                permissions: target.owner ? ['*'] : (target.permissions ?? ['basic_operations']),
                 isOwner: !!target.owner,
                 parentId: target.parentId ?? null,
                 parentInScope: target.parentInScope ?? false,
@@ -435,17 +472,6 @@ describe('StaffFormDialogComponent —— 編輯', () => {
     el.querySelector<HTMLInputElement>(`#role_${role}`)!;
   const note = (el: HTMLElement) => el.querySelector('[data-testid="role-note"]')?.textContent;
 
-  it('改自己（沒有 *）：兩個角色都停用並寫原因', async () => {
-    const { fixture } = setup({ id: 'user-boss', perms: ['manage_roles'] });
-    await fixture.whenStable();
-    fixture.detectChanges();
-    const el = fixture.nativeElement as HTMLElement;
-
-    expect(roleBox(el, 'admin').disabled).toBe(true);
-    expect(roleBox(el, 'teacher').disabled).toBe(true);
-    expect(note(el)).toContain('不能加上或拿掉自己的管理員角色');
-  });
-
   it('機構擁有者改自己：管理員角色停用並寫原因，老師角色可以加（計畫席 12-05）', async () => {
     const { fixture } = setup({ id: 'user-boss', perms: ['*'] }, { owner: true });
     await fixture.whenStable();
@@ -454,33 +480,63 @@ describe('StaffFormDialogComponent —— 編輯', () => {
 
     expect(roleBox(el, 'admin').disabled).toBe(true);
     expect(roleBox(el, 'teacher').disabled).toBe(false);
-    expect(note(el)).toBe('機構擁有者的管理員角色不能拿掉');
+    expect(note(el)).toBe('機構擁有者一定是管理員，不能拿掉');
   });
 
-  it('別人改機構擁有者：兩個角色都停用、寫原因；存檔不帶 roles／permissions', async () => {
-    const { fixture, c } = setup({ perms: ['manage_roles', 'manage_staff'] }, { owner: true });
-    await fixture.whenStable();
-    fixture.detectChanges();
-    const el = fixture.nativeElement as HTMLElement;
-
-    expect(roleBox(el, 'admin').disabled).toBe(true);
-    expect(roleBox(el, 'teacher').disabled).toBe(true);
-    expect(note(el)).toContain('機構擁有者的角色只有他本人能調整');
-
+  it('擁有者改自己：沒有普通／高級可選，存檔不帶 permissions', () => {
+    const { fixture, c } = setup({ id: 'user-boss' }, { owner: true });
+    expect((fixture.nativeElement as HTMLElement).querySelector('[data-part="level"]')).toBeNull();
     c.save();
-    const sent = update.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(update.mock.calls[0]?.[1]).not.toHaveProperty('permissions');
+  });
+
+  it('不是擁有者改老師：角色、權限、分校範圍三格都不出現，存檔不帶', () => {
+    const { fixture, c } = setup(
+      { perms: ['manage_staff'] },
+      { roles: ['teacher'], permissions: [] },
+    );
+    const el = fixture.nativeElement as HTMLElement;
+    expect(roleBox(el, 'admin')).toBeNull();
+    expect(el.querySelector('[data-part="level"]')).toBeNull();
+    expect(el.querySelector('[data-part="scope"]')).toBeNull();
+    (c as unknown as { updateForm: (f: string, v: unknown) => void }).updateForm('subjectIds', [
+      'subject-1',
+    ]);
+    c.save();
+    const sent = update.mock.calls[0]?.[1];
     expect(sent).not.toHaveProperty('roles');
     expect(sent).not.toHaveProperty('permissions');
   });
 
-  it('沒有 manage_roles：別人的角色只能看', async () => {
-    const { fixture } = setup({ perms: ['manage_staff'] });
-    await fixture.whenStable();
-    fixture.detectChanges();
+  it('編輯照現在的級別勾；改成高級只多送權限，原本看全部分校的照留', () => {
+    const { fixture, c } = setup({}, { permissions: ['basic_operations', 'all_campuses'] });
     const el = fixture.nativeElement as HTMLElement;
+    const radios = [...el.querySelectorAll<HTMLInputElement>('input[name="staff-level"]')];
+    expect(radios.map((r) => r.checked)).toEqual([true, false]);
+    radios[1].click();
+    c.save();
+    const sent = update.mock.calls[0]?.[1] as { permissions: string[] };
+    expect(sent.permissions).toEqual([...LEVEL_PERMISSIONS.advanced, 'all_campuses']);
+    expect(sent).not.toHaveProperty('roles');
+  });
 
-    expect(roleBox(el, 'admin').disabled).toBe(true);
-    expect(note(el)).toContain('你沒有「角色管理」權限');
+  it('從指定分校改成看全部、把分校清掉：空的照送', () => {
+    const { c } = setup();
+    const form = c as unknown as { updateForm: (f: string, v: unknown) => void };
+    form.updateForm('allCampuses', true);
+    form.updateForm('campusIds', []);
+    c.save();
+    expect(update.mock.calls[0]?.[1]).toEqual(
+      expect.objectContaining({ campusIds: [], permissions: ['basic_operations', 'all_campuses'] }),
+    );
+  });
+
+  it('對不上普通或高級的（舊的混搭）：兩格都沒勾，要選了才能存', () => {
+    const { fixture, c } = setup({}, { permissions: ['manage_courses'] });
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelectorAll('input[name="staff-level"]:checked').length).toBe(0);
+    c.save();
+    expect(update).not.toHaveBeenCalled();
   });
 
   it('Email 是表單裡的唯讀欄位、欄下寫為什麼不能改；編輯沒有副標（R5：使用者 11-05）', () => {
@@ -494,10 +550,5 @@ describe('StaffFormDialogComponent —— 編輯', () => {
       '產生登入連結的查人鍵，不能改',
     );
     expect(el.querySelector('.dialog-header-inline__sub')).toBeNull();
-  });
-
-  it('沒有權限勾選區塊（搬到權限設定）', () => {
-    const { fixture } = setup();
-    expect((fixture.nativeElement as HTMLElement).querySelector('[id^="perm_"]')).toBeNull();
   });
 });

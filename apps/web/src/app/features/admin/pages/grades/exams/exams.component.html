@@ -508,7 +508,7 @@
     @if (!$first) {
       <span>、</span>
     }
-    @if (c.link) {
+    @if (c.link && canOpen(c.link.join('/'))) {
       <a
         [routerLink]="c.link"
         class="inline-flex min-h-11 items-center text-inherit underline decoration-zinc-300 underline-offset-3 hover:decoration-zinc-900 wide:inline wide:min-h-0"
