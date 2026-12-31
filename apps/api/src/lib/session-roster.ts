@@ -286,7 +286,7 @@ export const isOnAttendeeList = (
 /**
  * 這筆報名在不在**這一堂**的名單上（#3471）；SQL 版是 `ENROLLED_ON_SESSION_SQL`。
  * 補課要在名單上，**而且**那堂在籍、沒停（`isEnrolledOn`，狀態由呼叫端先濾）。
- * 問「某一天」（考試）的用 `isEnrolledOn`；只看「那天」但要認補課的用 `isOnDayRoster`。
+ * 考試用 `isOnExamRoster`；只看「那天」但要認補課的用 `isOnDayRoster`。
  */
 export const isOnSessionRoster = (
   range: EnrollmentSpan,
@@ -371,7 +371,7 @@ export function coversSession(
   return range.effectiveTo === null || range.effectiveTo >= date;
 }
 
-/** 某班某天沒停課的課，鍵是 `班 id|日期`；只裝有人在那天停權的（`loadDaySlots`、`toDaySlots`） */
+/** 某班某天沒停課的課，鍵是 `班 id|日期`（`loadDaySlots`、`toDaySlots`） */
 export type DaySlots = ReadonlyMap<
   string,
   ReadonlyArray<SessionSlot & { readonly attendeeIds?: readonly string[] | null }>
@@ -402,7 +402,7 @@ export function isListedOn(
 /**
  * 聯絡簿的 `isListedOn`：再認補課名單（#3471）。那天只有補課、他又不在名單上就不算；
  * 停權那天也只看他自己的課。`attendeeLists`＝這班那天沒停課的每一堂的名單，一堂都沒有的照報名日期。
- * 考試不看名單，直接用 `isListedOn`。
+ * 考試在班期內不看名單，走 `academy-exam-roster` 的 `isOnExamRoster`。
  */
 export function isListedWithMakeups(
   range: EnrollmentSpan,
@@ -467,21 +467,32 @@ export function toDaySlots(
 }
 
 /**
- * 這些報名要看的課。走 pg：班的清單放進 PostgREST 網址，班一多會 414。
- * 連線傳函式：沒有人停權就不取
+ * 考試名單要看的課：有人在那天停權的（`isListedOn`），與有人跟著班結束、考試在那之後的（看補課名單，#3473）。
+ * 走 pg：班的清單放進 PostgREST 網址，班一多會 414。連線傳函式：用不到就不取。
+ * `examDates` 必填：漏帶會讓班結束後補課那天的考試沒有人
  */
 export async function loadDaySlots(
   getDb: () => Queryable | null | undefined,
   orgId: string,
-  rows: Parameters<typeof daySlotsNeeded>[0],
+  rows: ReadonlyArray<Parameters<typeof daySlotsNeeded>[0][number] & EndedWithClassRow>,
+  examDates: readonly string[],
 ): Promise<DaySlots> {
-  const need = daySlotsNeeded(rows);
-  if (!need) return new Map();
+  const paused = daySlotsNeeded(rows);
+  const ended = [...new Set(examDates)].flatMap((date) =>
+    rows.flatMap((row) =>
+      endedWithClassBefore(row, date) ? [{ classId: row.class_id, date }] : [],
+    ),
+  );
+  if (!paused && ended.length === 0) return new Map();
+  const need = {
+    classIds: [...new Set([...(paused?.classIds ?? []), ...ended.map((e) => e.classId)])],
+    dates: [...new Set([...(paused?.dates ?? []), ...ended.map((e) => e.date)])],
+  };
   const db = getDb();
-  if (!db) throw new Error('讀不到停權當天的課（沒有資料庫連線）');
+  if (!db) throw new Error('讀不到考試那天的課（沒有資料庫連線）');
   const { rows: lessons } = await db.query(
     `select class_id, session_date::text as session_date,
-            start_time::text as start_time, end_time::text as end_time
+            start_time::text as start_time, end_time::text as end_time, attendee_ids
        from public.sessions
       where org_id = $1::uuid and class_id = any($2::uuid[]) and session_date = any($3::date[])
         and status <> 'cancelled'`,
@@ -567,4 +578,36 @@ export function statusBeforeClassEnd<S extends string>(row: {
   // enrollment_id 是 unique，PostgREST 回一個物件；收班前就辦了退班的，快照記的是退班
   const before = row.enrollment_end_snapshots?.status;
   return row.status === 'withdrawal' && before && before !== 'withdrawal' ? before : null;
+}
+
+/** 收班快照，判「那天還算不算他」要的欄位（REST）；`endedWithClassBefore` 用。
+ *  supabase-js 會把一對一的嵌入推成陣列，實際回的是物件：用 `select<string, 列的型別>` */
+export const CLASS_END_EMBED =
+  'enrollment_end_snapshots(status, effective_to, class_end_runs(class_end_date_before))';
+
+/** 帶 `CLASS_END_EMBED` 的報名列。快照必填（沒有就是 null）：漏撈會把跟著班結束的人當成自己退班的 */
+export interface EndedWithClassRow {
+  readonly status: string;
+  readonly effective_to: string | null;
+  readonly enrollment_end_snapshots: {
+    readonly status: string;
+    /** 收班前他自己的結束日 */
+    readonly effective_to: string | null;
+    readonly class_end_runs: { readonly class_end_date_before: string | null } | null;
+  } | null;
+}
+
+/**
+ * 他是跟著班結束的，而且 `date` 在他結束日之後 —— 這種人那天只認補課名單（#3473，#3471 第 3 張也用這支）。
+ * 看他自己的結束日，不看班的：班重開、他沒勾回來的，名單上有他就還算。
+ *
+ * 本來就排定提早離開的不算：收班前他的結束日早於班原本的結束日，也早於 `date`。
+ * 改到期日不會把他從補課名單拿掉，收班記的又是在籍，不擋會把他算進離開之後的課。
+ */
+export function endedWithClassBefore(row: EndedWithClassRow, date: string): boolean {
+  if (statusBeforeClassEnd(row) !== 'active') return false;
+  if (row.effective_to === null || row.effective_to >= date) return false;
+  const own = row.enrollment_end_snapshots?.effective_to ?? null;
+  const classEnd = row.enrollment_end_snapshots?.class_end_runs?.class_end_date_before ?? null;
+  return own === null || own >= date || (classEnd !== null && own >= classEnd);
 }
