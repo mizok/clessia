@@ -68,13 +68,13 @@ export class SessionDeleteDialogComponent {
     { value: 'cancel', label: '取消這份餐' },
     { value: 'keep', label: '保留' },
   ] as const;
-  /** 學生檔案開新分頁：視窗裡填到一半的不會不見（擁有者 12-31） */
   /** 〔看帳單〕：收費頁帶 `?invoice=` 直接開那張（同全站搜尋） */
   protected readonly invoiceUrl = (id: string) =>
     `${RoutesCatalog.ADMIN_PAYMENTS.absolutePath}?invoice=${encodeURIComponent(id)}`;
   /** 少收那句的「3 月」「這一期」：照那張帳單（月繳就是那堂所在的月，擁有者 12-31「月份照實際帶」） */
   protected readonly termLabel = (r: SessionFixRow) =>
     r.term ? '這一期' : ` ${Number(this.check()!.sessionDate.slice(5, 7))} 月`;
+  /** 學生檔案開新分頁：視窗裡填到一半的不會不見（擁有者 12-31） */
   protected readonly studentUrl = (id: string) =>
     RoutesCatalog.ADMIN_STUDENT_DETAIL.absolutePath.replace(':id', id);
   protected readonly when = computed(() => {
