@@ -329,7 +329,7 @@ export async function announceClassReopen(
     // 還沒開課的只是改日期：寫「繼續」家長會以為已經在上
     const title =
       preview.stage === 'upcoming'
-        ? `${preview.className}${until ? `上到 ${md(until)}` : '不設結束日'}（原本 ${md(before!)}）`
+        ? `${preview.className}${until ? `上到 ${md(until)}` : '不設結束日'}${until === before ? '' : `（原本 ${md(before!)}）`}`
         : `${preview.className}${until ? `繼續上到 ${md(until)}` : '繼續上課'}`;
     reopened.set(studentId, { title, sentence: `${title}${back}` });
   }

@@ -61,8 +61,8 @@ describe('ClassReopenDialogComponent', () => {
     const close = vi.fn();
     const add = vi.fn();
     const reopen = vi.fn((): Observable<unknown> => of({ data: p }));
-    const reopenPreview = vi.fn((_id: string, _end: string | null): Observable<unknown> =>
-      of({ data: p }),
+    const reopenPreview = vi.fn((_id: string, endDate: string | null): Observable<unknown> =>
+      of({ data: { ...p, endDate } }),
     );
     TestBed.configureTestingModule({
       imports: [ClassReopenDialogComponent],
@@ -316,6 +316,26 @@ describe('ClassReopenDialogComponent', () => {
       expect(d.part('reopen-error')).toBe('日期不行');
     });
 
+    it('換日期讀不到就按送出：不拿上一個日期的名單去送，重讀到了、再按一次才送', () => {
+      const d = setup(cancelled, {}, '2027-02-01');
+      d.setDate('2027-02-28');
+      d.reopenPreview.mockReturnValueOnce(throwError(() => ({})));
+      d.setDate('2027-03-31');
+      d.submit();
+      expect(d.reopen).not.toHaveBeenCalled();
+      expect(d.reopenPreview.mock.calls.map((c) => c[1])).toEqual([
+        '2027-02-28',
+        '2027-03-31',
+        '2027-03-31',
+      ]);
+      expect(d.part('reopen-error')).toContain('請確認後再按一次');
+      d.submit();
+      expect(d.reopen).toHaveBeenCalledWith(
+        'k1',
+        expect.objectContaining({ endDate: '2027-03-31' }),
+      );
+    });
+
     it('先填好最早那天；還在上的班不能選到現在的結束日以前', () => {
       const d = setup(preview(), { minDate: '2027-02-03' });
       const input = d.el.querySelector('#reopen-end') as HTMLInputElement;
@@ -381,7 +401,9 @@ describe('ClassReopenDialogComponent', () => {
     });
 
     it('刷過卡沒補到出席：寫出來', () => {
-      const d = setup(preview({ fromDate: '2027-01-15' }), { endDate: '2027-01-31' });
+      const d = setup(preview({ fromDate: '2027-01-15', endDate: '2027-01-31' }), {
+        endDate: '2027-01-31',
+      });
       d.reopen.mockReturnValue(of({ data: { ...preview(), attendanceBackfillFailed: 2 } }));
       d.submit();
       expect(d.part('reopen-done')).toBe('2 位出席回補失敗，請重刷或補點。');

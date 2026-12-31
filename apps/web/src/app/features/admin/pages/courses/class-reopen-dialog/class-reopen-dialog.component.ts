@@ -280,6 +280,11 @@ export class ClassReopenDialogComponent {
       this.error.set('請先選新的結束日，或勾「不設結束日」');
       return;
     }
+    // 換日期那次沒讀到：手上還是上一個日期的名單與課，送出去中間那段取消的課沒有人問過
+    if (this.preview().endDate !== endDate) {
+      this.reload('剛才沒有讀到這一天的名單，現在重新讀了，請確認後再按一次。');
+      return;
+    }
     const enrollmentIds = this.pickedIds();
     const sessionIds = this.backIds();
     this.saving.set(true);

@@ -1534,6 +1534,18 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       expect(await datesOf(id)).toEqual([{ class_end: to, slot_end: to }]);
     });
 
+    it('還沒開課、他的日期沒變、只有課排回：不寫「原本」', async () => {
+      const id = await upcoming('排回沒變');
+      await session(id, '2026-04-13');
+      const kid = await enroll(id, { to: '2026-04-15', name: '小華' });
+      await end(id, '2026-01-20', '2026-04-10');
+      await mustReopen(id, '2026-04-30', [kid.id], { notifyParents: false });
+      await parentOf(kid.student);
+      const back = (await backable(id, '2026-05-31')).map((s) => s.sessionId);
+      await mustReopen(id, '2026-05-31', [kid.id], { sessionIds: back });
+      expect(await notes()).toEqual(['排回沒變上到 4/15 小華 排回沒變上到 4/15，4/13 恢復上課']);
+    });
+
     it('預覽的狀態：停用、過了結束日是 ended；還在上（含最後一天）是 running', async () => {
       const id = await klass('狀態', '2026-01-30');
       const stage = async () =>
