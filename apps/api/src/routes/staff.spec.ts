@@ -816,6 +816,29 @@ describe('#1829 PUT /api/staff/:id —— 機構擁有者與改自己', () => {
     expect(status).toBe(403);
   });
 
+  // #3705：對象是本人時前面的「管理員帳號」檢查不擋，只剩這一道；只帶其中一欄也要擋
+  it.each([
+    [
+      '只送權限，替自己多加一項',
+      { permissions: ['manage_staff', 'manage_roles', 'manage_finance'] },
+    ],
+    ['只送角色，把自己改成老師', { roles: ['teacher'] }],
+  ])('管理員改自己：%s → 403，什麼都沒動', async (_, body) => {
+    const own = ['manage_staff', 'manage_roles'];
+    const { status, db } = await put(
+      {
+        targetUser: ME,
+        requesterPermissions: own,
+        priorRows: [{ role: 'admin', permissions: own }],
+      },
+      body,
+    );
+
+    expect(status).toBe(403);
+    expect(db.deletes).toEqual([]);
+    expect(db.updated).toEqual([]);
+  });
+
   it('擁有者替自己改名（表單照樣帶 roles）→ 200，角色權限不變', async () => {
     const { status, db } = await put(superMe, { displayName: '新名字', roles: ['admin'] });
 
