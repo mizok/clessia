@@ -21,6 +21,7 @@ const enrollment = (over: Partial<DaysEnrollment> = {}): DaysEnrollment => ({
   effectiveFrom: '2026-01-01',
   effectiveTo: null,
   pauses: [],
+  classEnd: null,
   ...over,
 });
 

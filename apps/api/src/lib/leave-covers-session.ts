@@ -87,6 +87,22 @@ export function leaveCoversSession(leave: LeaveWindow, session: SessionWindow): 
 }
 
 /**
+ * 這天被假蓋到的學生（ME1）。按日：`leaveCoversSession` 拿整天（`sessionId: null`）去比，同日到班
+ * （`today-attendance.ts`）—— 綁定型的假當天有任一綁定堂就算、單日半天假也算
+ */
+export function studentsOnLeave(
+  leaveRows: ReadonlyArray<Record<string, unknown>>,
+  date: string,
+): Set<string> {
+  const day = { sessionId: null, date, startTime: null, endTime: null };
+  return new Set(
+    leaveRows
+      .filter((row) => leaveCoversSession(toLeaveWindow(row), day))
+      .map((row) => row['student_id'] as string),
+  );
+}
+
+/**
  * 兩張假算不算重疊（#1114 裁定 4）—— 「請假不得重疊」那條不變量的判準。
  *
  * - 都綁定：**共用同一堂**才算（同一天不同堂可以各一張）

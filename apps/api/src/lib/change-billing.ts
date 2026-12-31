@@ -379,6 +379,7 @@ async function planLater(
       orgId: input.orgId,
       classId: enrollment.class_id,
       studentId: enrollment.student_id,
+      enrollmentId: input.enrollmentId,
       since: enrollment.billing_from,
     }),
     enrollment.leave_deducts_session,

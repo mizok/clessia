@@ -6,15 +6,11 @@ import type { AppEnv } from '../index';
 import { DbUuidSchema, QueryBooleanSchema } from '../lib/validation';
 import {
   classifyAcademyExamTodo,
+  isOnExamRoster,
   loadAcademyExamCounts,
   type ExamEnrollmentRow,
 } from '../lib/academy-exam-roster';
-import {
-  isListedOn,
-  loadDaySlots,
-  ENROLLMENT_RANGE_COLUMNS,
-  toEnrollmentRange,
-} from '../lib/session-roster';
+import { loadDaySlots, ENROLLMENT_RANGE_COLUMNS } from '../lib/session-roster';
 import {
   canReadOn,
   loadTeachingScope,
@@ -1807,13 +1803,13 @@ app.openapi(listScoresRoute, async (c) => {
   // **考試日在籍，不是「現在在籍」**（issue #424 使用者裁定）。
   // 原本這裡是 `.eq('status', 'active')`，於是考完才轉入的學生會出現在名單上、
   // 永遠顯示「未登錄」而且補不了，而考試日前退班的人則會回溯消失。
-  // 判斷跟應登人數、聯絡簿共用 `isListedOn`，不在這裡再寫一次日期比較。
+  // 判斷跟應登人數共用 `isOnExamRoster`，不在這裡再寫一次日期比較。
   const candidates = (enrollmentRows ?? []) as unknown as Array<
     ExamEnrollmentRow & { students: unknown }
   >;
-  const daySlots = await loadDaySlots(() => getAuth(c).pool, orgId, candidates);
+  const daySlots = await loadDaySlots(() => getAuth(c).pool, orgId, candidates, [exam.exam_date]);
   const enrolledStudents = candidates.filter((row) =>
-    isListedOn(toEnrollmentRange(row), row.class_id, exam.exam_date, daySlots),
+    isOnExamRoster(row, row.class_id, exam.exam_date, daySlots),
   );
 
   const { data: scoredRows, error: scoredRowsError } = await supabase

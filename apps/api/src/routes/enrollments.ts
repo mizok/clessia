@@ -28,7 +28,8 @@ import {
   type ZeroAmount,
 } from '../lib/enrollment-first-invoice';
 import { hasPermission } from '../lib/permissions';
-import { afterActivated } from '../lib/after-activated';
+import { afterActivated, arrivalsToMark } from '../lib/after-activated';
+import { ArrivalsSchema } from '../lib/unpaid-arrivals';
 import {
   changeBilling,
   type BillingChangeError,
@@ -1322,7 +1323,12 @@ app.openapi(
       200: {
         content: {
           'application/json': {
-            schema: z.object({ data: EnrollmentSchema, plan: BillingChangePlanSchema }),
+            schema: z.object({
+              data: EnrollmentSchema,
+              plan: BillingChangePlanSchema,
+              /** 報名因此轉正式、繳費前有刷卡，要行政自己補「有來」的堂（#3490）；null＝讀不到 */
+              arrivalsToMark: z.array(ArrivalsSchema).nullable(),
+            }),
           },
         },
         description: 'OK',
@@ -1392,7 +1398,14 @@ app.openapi(
       );
       await afterActivated(c, reopened.id, reopened, { via: 'zero_invoice' });
     }
-    return c.json({ data: toEnrollmentResponse(after), plan }, 200);
+    return c.json(
+      {
+        data: toEnrollmentResponse(after),
+        plan,
+        arrivalsToMark: await arrivalsToMark(c, reopened?.activated ?? []),
+      },
+      200,
+    );
   },
 );
 
@@ -1676,6 +1689,8 @@ app.openapi(
                 /** 還要收、可以退：處理完之後的合計 */
                 due: z.number(),
                 refund: z.number(),
+                /** 同一張帳單付清讓別班轉正式、繳費前有刷卡，要行政自己補「有來」的堂（#3490）；null＝讀不到 */
+                arrivalsToMark: z.array(ArrivalsSchema).nullable(),
               }),
             }),
           },
@@ -1756,7 +1771,17 @@ app.openapi(
       waitUntilFrom(c),
     );
     return c.json(
-      { data: { lastDay: result.lastDay, due: result.due, refund: result.refund } },
+      {
+        data: {
+          lastDay: result.lastDay,
+          due: result.due,
+          refund: result.refund,
+          arrivalsToMark: await arrivalsToMark(
+            c,
+            result.paidOff.flatMap((p) => p.activated),
+          ),
+        },
+      },
       200,
     );
   },

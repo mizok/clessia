@@ -178,6 +178,7 @@ export async function memberSummary(
     orgId: input.orgId,
     classId: e.class_id,
     studentId: e.student_id,
+    enrollmentId: input.enrollmentId,
     since: dates[0]!,
     // 算到現在（這期還沒結束）或這期最後一堂那天為止
     until:

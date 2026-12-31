@@ -9,10 +9,7 @@
 // scope-contract: PATCH /api/classes/:id/toggle-active
 // scope-contract: PATCH /api/classes/batch-set-active
 // scope-contract: PATCH /api/classes/:id/sessions/batch-assign-teacher
-// scope-contract: PATCH /api/classes/:id/sessions/batch-cancel
-// scope-contract: PATCH /api/classes/:id/sessions/batch-uncancel
 // scope-contract: PATCH /api/classes/:id/sessions/batch-update-time
-// scope-contract: POST /api/classes/:id/cancel-future-sessions
 // scope-contract: POST /api/classes/:id/notify-ending-parents
 // scope-contract: POST /api/classes/:id/schedules
 // scope-contract: POST /api/classes/:id/schedules/:sid/split
@@ -189,10 +186,7 @@ run('#2493 班級舊端點看分校範圍', () => {
     ['DELETE', ''],
     ['PATCH', '/toggle-active'],
     ['PATCH', '/sessions/batch-assign-teacher'],
-    ['PATCH', '/sessions/batch-cancel'],
-    ['PATCH', '/sessions/batch-uncancel'],
     ['PATCH', '/sessions/batch-update-time'],
-    ['POST', '/cancel-future-sessions'],
     ['POST', '/schedules'],
     ['POST', '/schedules/:sid/split'],
     ['POST', '/sessions/generate'],

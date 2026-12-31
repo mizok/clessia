@@ -82,7 +82,7 @@ export class ArrivalRosterSheetComponent {
   protected readonly summary = computed(() => {
     const list = this.students();
     return {
-      // 讀出勤紀錄，不拿卡推（#3227）：跟課表卡的「已掃碼到班」同一個數
+      // 讀出勤紀錄，不拿卡推（#3227）：跟課表卡的「已到班」同一個數
       arrived: list.filter((s) => s.status === 'present').length,
       // 停權、繳費前的不算應到；行政補登有來的才算（#3402）
       total: list.filter((s) => !s.pause || s.status === 'present').length,
@@ -121,12 +121,12 @@ export class ArrivalRosterSheetComponent {
 
   /**
    * 到班時間後面的小字（#1100 #52，specs/teacher/schedule.md）：來源由伺服器記下 ——
-   * 掃碼＝「掃碼到」、人工標記＝「到班（人工標記）」（行政在儀表板標的也是這種）；
+   * 掃碼＝「刷卡到班」、人工標記＝「到班（人工標記）」（行政在儀表板標的也是這種）；
    * 這次是我在名單上按的＝「到班（老師標記）」；來源不明（欄位出現之前的舊紀錄）＝只寫時間，不猜
    */
   protected arrivalLabel(s: RosterStudent): string {
     if (this.markedByMe().has(s.studentId)) return ' 到班（老師標記）';
-    if (s.checkInSource === 'scan') return ' 掃碼到';
+    if (s.checkInSource === 'scan') return ' 刷卡到班';
     if (s.checkInSource === 'manual') return ' 到班（人工標記）';
     return '';
   }

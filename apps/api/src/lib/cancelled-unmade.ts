@@ -1,4 +1,12 @@
 import type { PoolClient } from 'pg';
+import {
+  CLASS_END_COLUMNS_SQL,
+  classEndOf,
+  OTHER_ENROLLMENTS_SQL,
+  otherEnrollmentsOf,
+  type ClassEndRow,
+  type EnrollmentRangeRow,
+} from './session-roster';
 
 import type { Queryable } from './identity-sql';
 import {
@@ -67,7 +75,8 @@ interface Candidate {
   run_at: string | null;
 }
 
-interface EnrollmentRow {
+interface EnrollmentRow extends ClassEndRow {
+  others: EnrollmentRangeRow[];
   id: string;
   class_id: string;
   student_id: string;
@@ -182,7 +191,9 @@ async function scanSessions(
        from public.sessions s
        join public.classes c on c.id = s.class_id and c.org_id = s.org_id
        left join public.class_end_runs r on r.id = (${CLASS_END_RUN_ID_SQL})
-      where s.org_id = $1::uuid and s.status = 'cancelled' and s.makeup_for_session_id is null
+      where s.org_id = $1::uuid and s.makeup_for_session_id is null
+        -- 調走、恢復上課、有名單的：沒勾到的人對他也是停課沒補（#3471）
+        and (s.status = 'cancelled' or s.attendee_ids is not null)
         and ($2::uuid[] is null or s.class_id = any($2::uuid[]))
         and ($3::uuid[] is null or c.campus_id = any($3::uuid[]))
         and ($4::uuid[] is null or s.id = any($4::uuid[]))
@@ -205,7 +216,8 @@ async function scanSessions(
     `select e.id, e.class_id, e.student_id, e.status::text as status, e.billing_mode::text as billing_mode,
             e.effective_from::text as effective_from, e.effective_to::text as effective_to,
             to_char(e.last_day_until, 'HH24:MI') as last_day_until, e.created_at::text as created_at,
-            c.end_date::text as class_end, ft.calendar_id
+            c.end_date::text as class_end, ft.calendar_id, ${CLASS_END_COLUMNS_SQL},
+            ${OTHER_ENROLLMENTS_SQL} as others
        from public.enrollments e
        join public.classes c on c.id = e.class_id
        left join public.fee_templates ft on ft.id = e.fee_template_id
@@ -282,7 +294,7 @@ async function scanSessions(
   }>;
 
   const days = await classDays(db, { orgId, classIds });
-  const leaves = await makeupLeaves(db, { orgId, cancelledSessionIds: sessions.map((s) => s.id) });
+  const leaves = await makeupLeaves(db, { orgId, sessionIds: sessions.map((s) => s.id) });
 
   const cache = new Map<string, Promise<Map<string, PeriodSession[]>>>();
   const rowsOf = (classId: string, period: DateRange) => {
@@ -343,6 +355,8 @@ async function scanSessions(
           lastDayUntil: e.last_day_until,
           createdAt: new Date(e.created_at).toISOString(),
           classEndDate: e.class_end,
+          classEnd: classEndOf(e),
+          others: otherEnrollmentsOf(e.others),
           billedAt: invoice?.invoice_at,
         },
         period,
@@ -475,6 +489,11 @@ export async function saveDecisionsInTx(
   );
 
   const sessionIds = [...new Set(input.rows.flatMap((r) => r.sessionIds))];
+  // 那堂正在恢復上課：等它做完再判斷，才不會在有上的課留下決定（#3469）
+  await db.query(
+    'select 1 from public.sessions where org_id = $1 and id = any($2::uuid[]) order by id for share',
+    [orgId, sessionIds],
+  );
   const pending = await undecidedSessions(db, { orgId, sessionIds, campusIds: input.campusIds });
   const find = (enrollmentId: string, sessionId: string) =>
     pending.find((p) => p.enrollmentId === enrollmentId && p.sessionId === sessionId);
@@ -647,7 +666,7 @@ export interface KeepUndoAudit {
 
 /**
  * 拿掉「不退（照收）」的決定，這幾堂回到還沒決定。改選（`DELETE /keeps`）、排了補課（#3471）、
- * 補課請假後重新決定共用；回真的拿掉的那幾列。
+ * 補課請假後重新決定、那堂恢復上課（#3469）共用；回真的拿掉的那幾列。
  *
  * 稽核在**同一筆交易**、一堂一筆（#3624）：原本那句不退原因、誰哪天選的只有被刪的這列有，
  * 寫失敗就整筆不刪（照 period-moves，不走寫失敗只印警告的 logAudit）。
@@ -658,7 +677,8 @@ export async function clearKeepsInTx(
   input: {
     readonly orgId: string;
     readonly sessionIds: readonly string[];
-    readonly enrollmentIds: readonly string[];
+    /** 沒給＝這幾堂的所有人 */
+    readonly enrollmentIds?: readonly string[];
     readonly campusIds?: readonly string[] | null;
     readonly audit: KeepUndoAudit;
   },
@@ -666,7 +686,8 @@ export async function clearKeepsInTx(
   const { rows } = await db.query(
     `delete from public.session_waivers w
       using public.enrollments e, public.classes cl
-      where w.org_id = $1 and w.enrollment_id = any($2::uuid[]) and w.session_id = any($3::uuid[])
+      where w.org_id = $1 and w.session_id = any($3::uuid[])
+        and ($2::uuid[] is null or w.enrollment_id = any($2::uuid[]))
         and w.source = 'class_cancel' and w.keep_reason is not null
         and e.id = w.enrollment_id and cl.id = e.class_id
         and ($4::uuid[] is null or cl.campus_id = any($4::uuid[]))
@@ -674,7 +695,7 @@ export async function clearKeepsInTx(
                 -- 沒有 decided_*＝沿用建立的人與時間（20261227062524）
                 coalesce(w.decided_by, w.created_by) as decided_by,
                 coalesce(w.decided_at, w.created_at)::text as decided_at`,
-    [input.orgId, input.enrollmentIds, input.sessionIds, input.campusIds ?? null],
+    [input.orgId, input.enrollmentIds ?? null, input.sessionIds, input.campusIds ?? null],
   );
   const removed = rows as Array<{
     enrollment_id: string;

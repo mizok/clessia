@@ -89,13 +89,21 @@ export interface ClassSettled {
   readonly owedAgain: ReadonlyArray<{ readonly invoiceId: string; readonly actionId: string }>;
 }
 
-/** 鎖帳單、報名、快照，再照現在的資料重算一次 */
+/** 鎖帳單、報名、快照、這班停掉的課，再照現在的資料重算一次 */
 async function lockForm(db: PoolClient, input: Target) {
   await lockForWithdrawal(db, { ...input, cancelMeals: [] });
   if (!(await visible(db, input))) throw new Abort('not-listed');
   await db.query(
     `select 1 from public.enrollment_end_snapshots
       where org_id = $1::uuid and enrollment_id = $2::uuid for update`,
+    [input.orgId, input.enrollmentId],
+  );
+  // 有課正在恢復上課：等它做完再算，才不會替有上的課記一筆照收（#3469）
+  await db.query(
+    `select 1 from public.sessions
+      where org_id = $1::uuid and status = 'cancelled'
+        and class_id = (select class_id from public.enrollments where id = $2::uuid)
+      order by id for share`,
     [input.orgId, input.enrollmentId],
   );
   const form = await classSettleForm(db, input);

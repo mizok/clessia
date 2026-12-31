@@ -281,12 +281,6 @@ run('假期裡後來才有的課，補發請假通知（#3307）', () => {
       {},
       (id) => send('PATCH', '/sessions/batch-uncancel', batch([id])),
     ],
-    [
-      '復課（班級頁）',
-      () => session(D2, '18:00', 'cancelled'),
-      {},
-      (id) => send('PATCH', `/classes/${fx.klass}/sessions/batch-uncancel`, batch([id])),
-    ],
   ])('先請假、後%s：老師收到 1 則；同一堂重跑 0 則', async (_n, before, window, act) => {
     const id = await before();
     await leave(D2, D2, window);
