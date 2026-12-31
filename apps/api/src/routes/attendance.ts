@@ -23,7 +23,6 @@ import { buildStudentDay } from '../lib/student-day';
 import { requireRoles } from '../middleware/auth';
 import { isCancelledSession, toSessionRows } from '../lib/cancelled-session';
 import {
-  isOnAttendeeList,
   ENROLLED_STATUSES,
   ENROLLED_STATUS_OR,
   ENDED_WITH_CLASS_OR,

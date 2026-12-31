@@ -900,6 +900,7 @@ export async function packConsumption(
     orgId: input.orgId,
     classId: enrollment.class_id,
     studentId: enrollment.student_id,
+    enrollmentId: input.enrollmentId,
     since: await packSince(db, {
       orgId: input.orgId,
       enrollmentId: input.enrollmentId,

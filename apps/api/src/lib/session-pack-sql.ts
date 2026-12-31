@@ -9,7 +9,7 @@ import {
   studentLeaves,
 } from './makeup-leave';
 import { remainingSessions, type AttendanceStatus } from './session-pack';
-import { ENROLLED_ON_SESSION_SQL, studentPausedSql } from './session-roster';
+import { COVERS_SESSION_SQL, ENROLLED_ON_SESSION_SQL, studentPausedSql } from './session-roster';
 
 /**
  * `s` 這堂不是這個學生（`$3`，機構 `$1`）的試聽（R35，#3231）：以試聽身分上的堂（`trial_sessions`，
@@ -29,6 +29,8 @@ interface PackScope {
   readonly orgId: string;
   readonly classId: string;
   readonly studentId: string;
+  /** 替哪一筆報名數：同一班退掉又重報的有兩筆，一堂只扣一筆（#3471） */
+  readonly enrollmentId: string;
   /** 改成堂數制的起算日（#3373）：之前照月繳或期繳上的課不扣堂。null＝從頭算 */
   readonly since: string | null;
   /** 只算到這天；`before` 有給時，那天只算這時刻之前開始的課（退班，#3300） */
@@ -59,10 +61,23 @@ export async function packSince(
   return (rows[0] as { since: string | null } | undefined)?.since ?? null;
 }
 
+/**
+ * `s` 這堂是別筆報名的（`$7`＝這筆）：別筆蓋到那天而這筆沒有；兩筆都蓋到的歸先報名的那筆。
+ * 兩筆都沒蓋到的（例：停權中補登有來）照舊算
+ */
+const OTHER_ENROLLMENT_SQL = `exists (
+  select 1 from public.enrollments e join public.enrollments own on own.id = $7::uuid
+   where e.class_id = s.class_id and e.student_id = $3::uuid and e.id <> own.id
+     and e.status in ('active', 'suspended', 'withdrawal') and ${COVERS_SESSION_SQL}
+     and ((e.effective_from, e.created_at, e.id) < (own.effective_from, own.created_at, own.id)
+       or not exists (
+         select 1 from public.enrollments e where e.id = $7::uuid and ${COVERS_SESSION_SQL})))`;
+
 /** `s` 這堂在要算的範圍裡。有紀錄、沒紀錄的兩支都要帶 */
 const IN_SCOPE_SQL = `($6::date is null or s.session_date >= $6::date)
   and ($4::date is null or s.session_date < $4::date
-  or (s.session_date = $4::date and ($5::time is null or s.start_time < $5::time)))`;
+  or (s.session_date = $4::date and ($5::time is null or s.start_time < $5::time)))
+  and not ${OTHER_ENROLLMENT_SQL}`;
 const scopeParams = (p: PackScope) => [
   p.orgId,
   p.classId,
@@ -70,6 +85,7 @@ const scopeParams = (p: PackScope) => [
   p.until?.date ?? null,
   p.until?.before ?? null,
   p.since,
+  p.enrollmentId,
 ];
 
 /**
@@ -225,6 +241,7 @@ export async function packsLeft(
       orgId: p.orgId,
       classId: r.class_id,
       studentId: r.student_id,
+      enrollmentId: r.id,
       since: await packSince(db, { orgId: p.orgId, enrollmentId: r.id, asOf: p.today }),
     });
     out.set(

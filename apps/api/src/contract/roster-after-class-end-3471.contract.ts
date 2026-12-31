@@ -437,6 +437,35 @@ run('#3471 班結束之後的課認名單', () => {
     expect(rows.map((r) => r.id)).toEqual([again.id]);
   });
 
+  it('同一班又重新報名、兩筆都買堂數：1 月三堂扣舊的、2/3 扣新的，一堂不扣兩次', async () => {
+    const { klass, ids, last } = await january();
+    const old = await enroll(klass, { to: END });
+    await move(last, '2026-01-27', MADE, [old.student]);
+    await autoEnd();
+    await extend(klass);
+    const again = await enroll(klass, { student: old.student, from: '2026-02-01' });
+    for (const [kid, bought] of [
+      [old, '2026-01-01'],
+      [again, '2026-02-01'],
+    ] as const)
+      await q(
+        `insert into session_packs (org_id, enrollment_id, purchased_count, purchased_at)
+         values ($1, $2, 10, $3)`,
+        [ctx.orgId, kid.id, bought],
+      );
+    await q(
+      `insert into attendance_records (org_id, event_id, student_id, status, recorded_by_role)
+       select $1, event_id, $2, 'present', 'admin' from sessions where id = any($3::uuid[])`,
+      [ctx.orgId, old.student, ids],
+    );
+    const left = await packsLeft(pool!, {
+      orgId: ctx.orgId,
+      enrollmentIds: [old.id, again.id],
+      today: '2026-02-05',
+    });
+    expect([left.get(old.id), left.get(again.id)]).toEqual([7, 9]);
+  });
+
   it('刷卡：今天的補課有勾他就收、寫成出席；沒勾的、補課停掉的照擋', async () => {
     const today = getCurrentTaipeiDateString();
     const end = addDaysToDateString(today, -3);
@@ -444,6 +473,13 @@ run('#3471 班結束之後的課認名單', () => {
     const picked = await enroll(klass, { to: end });
     const other = await enroll(klass, { to: end });
     const makeup = await session(klass, today, [picked.student]);
+    // 上完才刷不算來過那堂：排成整天的，幾點跑都一樣
+    await q("update sessions set start_time = '00:00', end_time = '23:59' where id = $1", [makeup]);
+    await q(
+      `update events set start_time = '00:00', end_time = '23:59'
+        where id = (select event_id from sessions where id = $1)`,
+      [makeup],
+    );
     await endFinishedClasses(pool!, today, [ctx.orgId]);
     const swipe = async (kid: Kid) => {
       const cardCode = `CK1-${crypto.randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase()}`;

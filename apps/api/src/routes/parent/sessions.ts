@@ -14,7 +14,6 @@ import { countExamsBySession, sessionExamKey } from '../../lib/session-exams';
 import {
   coversRosterSession,
   ENROLLMENT_RANGE_COLUMNS,
-  isOnAttendeeList,
   isVisibleToParent,
   pauseOn,
   toEnrollmentRange,
