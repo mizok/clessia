@@ -110,8 +110,6 @@ describe('ParentFormDialogComponent', () => {
     expect(closeMock).toHaveBeenCalled();
   });
 
-  // #1008：驗證其實是「姓名必填、Email／手機二擇一」—— 星號只能標姓名。
-  // dialog-frame.md form 規則（#2375 二讀）：送出鈕在殼的底部列、指回 form，只走 form 的 submit 一條路
   /** 沒搜成寫成「找不到」，使用者會再建一位重複的學生（#3726） */
   describe('搜尋學生：找不到跟沒搜成要分開寫', () => {
     const INPUT = '#parent-kids';
@@ -155,6 +153,8 @@ describe('ParentFormDialogComponent', () => {
     });
   });
 
+  // #1008：驗證其實是「姓名必填、Email／手機二擇一」—— 星號只能標姓名。
+  // dialog-frame.md form 規則（#2375 二讀）：送出鈕在殼的底部列、指回 form，只走 form 的 submit 一條路
   describe('送出只走 form submit', () => {
     const fill = () => {
       const c = component as unknown as { formData: { set: (v: unknown) => void; (): object } };
