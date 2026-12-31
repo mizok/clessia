@@ -3507,6 +3507,8 @@ const ClassReopenPreviewSchema = z
     cancelledRequests: z.number(),
     /** 收班時取消、還沒到的餐，要重新訂 */
     cancelledMeals: z.array(z.object({ name: z.string(), dates: z.array(z.string()) })),
+    /** 只有執行會回：排回的課有人刷過卡卻沒補到出席，幾位（同單堂恢復上課，#3229）；null＝有失敗、不知道幾位 */
+    attendanceBackfillFailed: z.number().int().nullable().optional(),
   })
   .openapi('ClassReopenPreview');
 
@@ -3654,9 +3656,11 @@ app.openapi(
 
     // 班已經恢復：下面每一步自己接住，不拖累後面
     const backIds = done.sessions.map((s) => s.sessionId);
+    let attendanceBackfillFailed: number | null | undefined;
     if (backIds.length > 0) {
-      await completeTakenSessions(supabase, orgId, backIds);
-      await fillUncancelledAttendance(
+      const taken = await completeTakenSessions(supabase, orgId, backIds);
+      if (taken.error) console.error('[classes/reopen] 課堂狀態收斂失敗：', taken.error.message);
+      attendanceBackfillFailed = await fillUncancelledAttendance(
         supabase,
         orgId,
         done.sessions.map((s) => ({ id: s.sessionId, class_id: id, session_date: s.date })),
@@ -3682,7 +3686,15 @@ app.openapi(
       },
       waitUntilFrom(c),
     );
-    return c.json({ data: classReopenPublic(done.preview, c.get('permissions') ?? []) }, 200);
+    return c.json(
+      {
+        data: {
+          ...classReopenPublic(done.preview, c.get('permissions') ?? []),
+          attendanceBackfillFailed,
+        },
+      },
+      200,
+    );
   },
 );
 

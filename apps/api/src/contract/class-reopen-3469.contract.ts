@@ -33,7 +33,32 @@ const ctx = {
   userId: '',
   permissions: [...PERMISSIONS] as string[],
   campusScope: null as string[] | null,
+  /** 讀課堂時欄位含這段字的那次回資料庫錯誤 */
+  failSelect: null as string | null,
 };
+
+/** 只弄壞 `ctx.failSelect` 指的那次讀課堂，其餘照打真的 DB */
+function withFault<T extends object>(client: T): T {
+  const failed: unknown = new Proxy(() => undefined, {
+    get: (_t, key) =>
+      key === 'then'
+        ? (ok: (v: unknown) => unknown) =>
+            Promise.resolve({ data: null, error: { message: '模擬失敗' } }).then(ok)
+        : () => failed,
+  });
+  const from = (client as { from: (table: string) => Record<string, unknown> }).from.bind(client);
+  return Object.assign(client, {
+    from: (table: string) => {
+      const query = from(table);
+      if (table !== 'sessions' || !ctx.failSelect) return query;
+      const part = ctx.failSelect;
+      const real = (query['select'] as (...args: unknown[]) => unknown).bind(query);
+      query['select'] = (...args: unknown[]) =>
+        String(args[0]).includes(part) ? failed : real(...args);
+      return query;
+    },
+  });
+}
 
 vi.mock('../middleware/auth', async (importOriginal) => {
   const original = await importOriginal<typeof import('../middleware/auth')>();
@@ -41,10 +66,12 @@ vi.mock('../middleware/auth', async (importOriginal) => {
   return {
     ...original,
     authMiddleware: createMiddleware(async (c, next) => {
-      const supabase = createServiceClientFromEnv({
-        SUPABASE_URL: URL!,
-        SUPABASE_SECRET_KEY: KEY!,
-      } as never);
+      const supabase = withFault(
+        createServiceClientFromEnv({
+          SUPABASE_URL: URL!,
+          SUPABASE_SECRET_KEY: KEY!,
+        } as never),
+      );
       const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
       set('supabase', supabase);
       set('orgId', ctx.orgId);
@@ -316,6 +343,7 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
   afterEach(async () => {
     ctx.permissions = [...PERMISSIONS];
     ctx.campusScope = null;
+    ctx.failSelect = null;
     // 家長是借 seed 的帳號：每則自己的通知自己清，不影響下一則數幾則
     await q('delete from notifications where org_id = $1', [ctx.orgId]);
     await q('update students set user_id = null where org_id = $1', [ctx.orgId]);
@@ -628,6 +656,30 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
         FEB.filter((d) => d !== '2026-02-18'),
       );
     });
+
+    it.each([
+      ['補出勤', 'events!event_id(id, campus_id)', null, '[uncancel-attendance]'],
+      ['已點名的狀態', 'attendance_taken_at', undefined, '[classes/reopen]'],
+      ['都沒有', null, undefined, null],
+    ])(
+      '今天稍晚的課排回後，%s失敗：班照樣恢復，回沒補到幾位、記 log',
+      async (name, part, failed, log) => {
+        const { id, kid } = await closed(`排回後${name}失敗`);
+        on('2026-02-02');
+        const [today] = await backable(id, '2026-02-28');
+        expect(today!.date).toBe('2026-02-02');
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        ctx.failSelect = part;
+        const res = await reopen(id, '2026-02-28', [kid.id], { sessionIds: [today!.sessionId] });
+        const lines = logged.mock.calls.map((args) => String(args[0]));
+        logged.mockRestore();
+        expect(res.status).toBe(200);
+        expect(res.body['data'].attendanceBackfillFailed).toBe(failed);
+        if (log) expect(lines.some((l) => l.startsWith(log))).toBe(true);
+        else expect(lines).toEqual([]);
+        expect(await live(id)).toContain('2026-02-02');
+      },
+    );
 
     it('今天已經開始的、同班已另有課的、已有補課的：列出原因、不能排回，硬送 409', async () => {
       const { id, kid } = await closed('排不回');

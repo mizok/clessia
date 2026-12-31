@@ -5586,7 +5586,10 @@ app.openapi(batchUncancelRoute, async (c) => {
     mealDetails = mealAudit(batchId, written.value, body.meals);
 
     // #2546：復課的堂若已點名過，回到 completed（不是 scheduled）
-    await completeTakenSessions(supabase, orgId, processableIds);
+    const taken = await completeTakenSessions(supabase, orgId, processableIds);
+    if (taken.error) {
+      console.error('[sessions/batch-uncancel] 課堂狀態收斂失敗：', taken.error.message);
+    }
 
     // #3229：停課期間刷過卡的在籍者補出勤
     attendanceBackfillFailed = await fillUncancelledAttendance(
