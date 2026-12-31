@@ -103,7 +103,8 @@ const fold = (rows: readonly Row[]): Pick<Group, 'rows' | 'shown' | 'folded'> =>
             }
             @if ($first && reorder() && lost()) {
               <p class="m-0 text-sm text-zinc-700" data-testid="session-meals-reorder">
-                {{ reorder() }}
+                {{ reorderLine().text }}<strong>{{ reorderLine().feature }}</strong
+                >{{ reorderLine().end }}
               </p>
             }
             @if (g.rows.length > 1) {
@@ -146,7 +147,8 @@ const fold = (rows: readonly Row[]): Pick<Group, 'rows' | 'shown' | 'folded'> =>
         }
         @if (reorder() && !lost() && billed().length > 0) {
           <p class="m-0 text-sm text-zinc-700" data-testid="session-meals-reorder">
-            {{ reorder() }}
+            {{ reorderLine().text }}<strong>{{ reorderLine().feature }}</strong
+            >{{ reorderLine().end }}
           </p>
         }
       }
@@ -193,6 +195,14 @@ export class SessionMealPicksComponent {
   /** 沒讀到，按了「再試一次」 */
   readonly retry = output<void>();
 
+  /** 餐費頁（`/api/meals`）收 manage_finance；能調課、停課的人不一定有 */
+  private readonly canOrderMeals = computed(() => this.auth.hasPermission('manage_finance'));
+  protected readonly reorderLine = computed(() =>
+    this.canOrderMeals()
+      ? line(`${this.reorder()}，到「`, '餐費管理', '」訂')
+      : line(`${this.reorder()}，請有「財務管理」權限的人訂`),
+  );
+
   protected readonly picked = computed(() => this.meals().picked());
   protected readonly lost = computed(() => this.meals().plan().cancellable.length > 0);
 
@@ -212,7 +222,7 @@ export class SessionMealPicksComponent {
             this.elsewhereNote(m),
             m.campusName === m.classCampusName
               ? line('')
-              : line(`便當訂在${m.campusName}，取消後請告訴${m.campusName}`),
+              : line(`便當訂在${m.campusName}，取消後請告訴${m.campusName}這份不用準備了`),
           ),
         ),
       ),
@@ -266,9 +276,8 @@ export class SessionMealPicksComponent {
     if (elsewhere.length === 0) return line('');
     // 寫日期：調課視窗上面剛寫完新日期，「那天」會看成那一天
     const text = `便當訂在${campusName}。${md(date)} ${elsewhere.join('、')}還有課，要吃的話，取消後`;
-    const mine = this.auth.hasPermission('manage_finance')
-      ? this.refData.campuses().map((c) => c.name)
-      : [];
+    // 清單由課表頁載入；還沒到時先寫請那校訂，到了會換
+    const mine = this.canOrderMeals() ? this.refData.campuses().map((c) => c.name) : [];
     const canOrder = elsewhere.filter((name) => mine.includes(name));
     return canOrder.length > 0
       ? line(`${text}到「`, '餐費管理', `」選${canOrder.join('或')}重訂`)

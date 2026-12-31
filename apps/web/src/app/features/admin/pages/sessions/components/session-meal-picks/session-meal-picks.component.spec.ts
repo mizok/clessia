@@ -1,3 +1,4 @@
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { NEVER, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
@@ -39,6 +40,8 @@ function render(
   who: Partial<typeof as> = {},
 ) {
   const { finance, campuses } = { ...as, ...who };
+  const toCampuses = (names: string[]) => names.map((name) => ({ id: name, name }));
+  const loaded = signal(toCampuses(campuses));
   TestBed.resetTestingModule();
   TestBed.configureTestingModule({
     providers: [
@@ -48,7 +51,7 @@ function render(
       },
       {
         provide: ReferenceDataService,
-        useValue: { campuses: () => campuses.map((name) => ({ id: name, name })) },
+        useValue: { campuses: loaded },
       },
     ],
   });
@@ -65,6 +68,10 @@ function render(
     fixture,
     host,
     meals,
+    loadCampuses: (names: string[]) => {
+      loaded.set(toCampuses(names));
+      fixture.detectChanges();
+    },
     text: () => host.textContent!.replace(/\s+/g, ' '),
     rowText: (label: string) => row(label).textContent!.replace(/\s+/g, ' ').trim(),
     box: (label: string) => row(label).querySelector('input')!,
@@ -112,7 +119,7 @@ describe('SessionMealPicksComponent（#3479）', () => {
     const ui = render({
       cancellable: [lost('a', '小文', { campusName: 'B 校' }), lost('b', '小明')],
     });
-    expect(ui.rowText('小文')).toBe('小文 便當訂在B 校，取消後請告訴B 校會取消');
+    expect(ui.rowText('小文')).toBe('小文 便當訂在B 校，取消後請告訴B 校這份不用準備了會取消');
     expect(ui.rowText('小明')).toBe('小明 會取消');
   });
 
@@ -229,7 +236,7 @@ describe('SessionMealPicksComponent（#3479）', () => {
     const outside = [...ui.host.querySelectorAll('label')].filter((l) => !details.contains(l));
     expect(outside.map((l) => l.textContent!.replace(/\s+/g, ' ').trim())).toEqual([
       '全部取消',
-      '小文 便當訂在B 校，取消後請告訴B 校會取消',
+      '小文 便當訂在B 校，取消後請告訴B 校這份不用準備了會取消',
       '小美 便當訂在A 校。1/27 B 校還有課，要吃的話，取消後到「餐費管理」選B 校重訂會取消',
     ]);
     expect(ui.meals.choice()!.cancel).toHaveLength(12);
@@ -251,7 +258,30 @@ describe('SessionMealPicksComponent（#3479）', () => {
       '其他人：會取消 9 位，看名單',
     );
     expect(second!.querySelector('details')!.textContent).not.toContain('小文');
-    expect(second!.textContent).toContain('取消後請告訴B 校');
+    expect(second!.textContent).toContain('取消後請告訴B 校這份不用準備了');
+  });
+
+  it('分校清單晚到：先寫請那校重訂，載到後換成去餐費管理', () => {
+    const ui = render({ cancellable: [lost('a', '小美', {}, ['B 校'])] }, {}, { campuses: [] });
+    expect(ui.rowText('小美')).toContain('取消後請B 校重訂');
+    ui.loadCampuses(['A 校', 'B 校']);
+    expect(ui.rowText('小美')).toContain('取消後到「餐費管理」選B 校重訂');
+    expect(ui.rowText('小美')).not.toContain('請B 校');
+  });
+
+  it.each([
+    ['有要取消的', { cancellable: [lost('a', '小明')] }],
+    ['只有開進帳單的', { billed: [meal('a', '小安')] }],
+  ])('另外訂那句寫去哪裡訂；沒有財務管理權限的寫請誰（%s）', (_, plan) => {
+    const reorder = { reorder: '2/3 的餐要另外訂' };
+    const lineOf = (who: Partial<typeof as>) =>
+      render(plan, reorder, who).host.querySelector('[data-testid="session-meals-reorder"]')!;
+    const mine = lineOf({});
+    expect(mine.textContent!.trim()).toBe('2/3 的餐要另外訂，到「餐費管理」訂');
+    expect(mine.querySelector('strong')!.textContent).toBe('餐費管理');
+    expect(lineOf({ finance: false }).textContent!.trim()).toBe(
+      '2/3 的餐要另外訂，請有「財務管理」權限的人訂',
+    );
   });
 
   it('調課：有人那天的餐受影響才寫新日期要另外訂', () => {
