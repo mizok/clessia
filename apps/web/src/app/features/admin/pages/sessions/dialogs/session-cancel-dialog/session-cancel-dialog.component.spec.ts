@@ -3,6 +3,8 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { NEVER, of, throwError, type Observable } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
+import { AuthService } from '@core/auth.service';
+import { ReferenceDataService } from '@core/reference-data.service';
 import { SessionsService, type Session, type SessionMealPlan } from '@core/sessions.service';
 import { SessionCancelDialogComponent } from './session-cancel-dialog.component';
 
@@ -47,6 +49,8 @@ describe('SessionCancelDialogComponent', () => {
         { provide: DynamicDialogRef, useValue: { close } },
         { provide: DynamicDialogConfig, useValue: { data: { session: data } } },
         { provide: SessionsService, useValue: { cancel, previewCancel } },
+        { provide: AuthService, useValue: { hasPermission: () => true } },
+        { provide: ReferenceDataService, useValue: { campuses: () => [] } },
       ],
     });
     const fixture = TestBed.createComponent(SessionCancelDialogComponent);

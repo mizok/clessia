@@ -3,6 +3,8 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { NEVER, of, throwError, type Observable } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
+import { AuthService } from '@core/auth.service';
+import { ReferenceDataService } from '@core/reference-data.service';
 import type { Session, SessionMealPlan } from '@core/sessions.service';
 import { SessionsActionsService } from '../../services/sessions-actions.service';
 import { SessionUncancelDialogComponent } from './session-uncancel-dialog.component';
@@ -42,6 +44,8 @@ describe('SessionUncancelDialogComponent', () => {
       imports: [SessionUncancelDialogComponent],
       providers: [
         { provide: DynamicDialogRef, useValue: { close } },
+        { provide: AuthService, useValue: { hasPermission: () => true } },
+        { provide: ReferenceDataService, useValue: { campuses: () => [] } },
         { provide: DynamicDialogConfig, useValue: { data: { session } } },
         {
           provide: SessionsActionsService,

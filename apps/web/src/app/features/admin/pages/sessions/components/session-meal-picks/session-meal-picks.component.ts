@@ -1,16 +1,25 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 
+import { AuthService } from '@core/auth.service';
+import { ReferenceDataService } from '@core/reference-data.service';
 import type { SessionMeal } from '@core/sessions.service';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import type { SessionMealsState } from './session-meals-state';
 
-/** 超過這個人數，名單先收起來 */
+/** 沒有提醒的超過這個人數，先收起來；有提醒的一律列在外面 */
 const FOLD_OVER = 8;
 
+/** 一行字；`feature` 是裡面提到的功能名稱，用粗體（擁有者 12-31） */
+interface Line {
+  readonly text: string;
+  readonly feature: string;
+  readonly end: string;
+}
 interface Row {
   readonly id: string;
   readonly name: string;
-  readonly notes: readonly string[];
+  readonly notes: readonly Line[];
 }
 interface Group {
   readonly key: string;
@@ -23,6 +32,9 @@ interface Group {
   readonly on: string;
   readonly off: string;
   readonly rows: readonly Row[];
+  /** 直接列出來的；其餘在 `folded` */
+  readonly shown: readonly Row[];
+  readonly folded: readonly Row[];
 }
 
 const md = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
@@ -33,16 +45,26 @@ function groupBy<T>(list: readonly T[], key: (m: T) => string): [T, readonly T[]
   return [...map.values()].map((meals) => [meals[0]!, meals]);
 }
 
-const toRow = (m: SessionMeal, ...notes: string[]): Row => ({
+const line = (text: string, feature = '', end = ''): Line => ({ text, feature, end });
+
+const toRow = (m: SessionMeal, ...notes: Line[]): Row => ({
   id: m.mealId,
   name: m.studentName,
-  notes: [...notes, m.trialOnly ? '試聽，請自己通知家長' : ''].filter(Boolean),
+  notes: [...notes, line(m.trialOnly ? '試聽，請自己通知家長' : '')].filter((n) => n.text),
 });
+
+/** 要有人去做事的（告訴別校、去哪重訂）收起來等於沒寫，所以只收沒有提醒的 */
+const fold = (rows: readonly Row[]): Pick<Group, 'rows' | 'shown' | 'folded'> => {
+  const plain = rows.filter((r) => r.notes.length === 0);
+  return plain.length > FOLD_OVER
+    ? { rows, shown: rows.filter((r) => r.notes.length > 0), folded: plain }
+    : { rows, shown: rows, folded: [] };
+};
 
 /** 停課、調課、恢復上課的視窗共用：那天訂的餐要不要取消、之前取消的要不要訂回（#3479） */
 @Component({
   selector: 'app-session-meal-picks',
-  imports: [InlineNoticeComponent],
+  imports: [InlineNoticeComponent, NgTemplateOutlet],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'contents' },
   template: `
@@ -79,6 +101,11 @@ const toRow = (m: SessionMeal, ...notes: string[]): Row => ({
             @if (g.hint) {
               <p class="m-0 text-sm text-zinc-700">{{ g.hint }}</p>
             }
+            @if ($first && reorder() && lost()) {
+              <p class="m-0 text-sm text-zinc-700" data-testid="session-meals-reorder">
+                {{ reorder() }}
+              </p>
+            }
             @if (g.rows.length > 1) {
               <label
                 class="flex min-h-11 cursor-pointer items-center gap-2 text-base font-semibold text-zinc-900"
@@ -93,37 +120,21 @@ const toRow = (m: SessionMeal, ...notes: string[]): Row => ({
                 <span>{{ g.all }}</span>
               </label>
             }
-            <details [open]="g.rows.length <= foldOver">
-              <summary
-                class="min-h-11 cursor-pointer content-center text-sm text-zinc-700"
-                [class.hidden]="g.rows.length <= foldOver"
-              >
-                {{ summary(g) }}
-              </summary>
-              @for (r of g.rows; track r.id) {
-                <label
-                  class="flex min-h-11 cursor-pointer items-center gap-2 border-b border-zinc-200 py-1 text-base text-zinc-900"
-                >
-                  <input
-                    type="checkbox"
-                    class="m-0 size-4 shrink-0 accent-zinc-900"
-                    [checked]="picked().has(r.id)"
-                    (change)="toggle(r.id)"
-                  />
-                  <span class="min-w-0 flex-1 wrap-anywhere">
-                    {{ r.name }}
-                    @for (note of r.notes; track note) {
-                      <span class="block text-sm text-zinc-600">{{ note }}</span>
-                    }
-                  </span>
-                  <span
-                    class="shrink-0 text-sm"
-                    [class]="picked().has(r.id) ? 'font-semibold text-zinc-900' : 'text-zinc-600'"
-                    >{{ picked().has(r.id) ? g.on : g.off }}</span
-                  >
-                </label>
-              }
-            </details>
+            <ng-container
+              [ngTemplateOutlet]="list"
+              [ngTemplateOutletContext]="{ g, rows: g.shown }"
+            />
+            @if (g.folded.length > 0) {
+              <details>
+                <summary class="min-h-11 cursor-pointer content-center text-sm text-zinc-700">
+                  {{ summary(g) }}
+                </summary>
+                <ng-container
+                  [ngTemplateOutlet]="list"
+                  [ngTemplateOutletContext]="{ g, rows: g.folded }"
+                />
+              </details>
+            }
             <p class="m-0 text-sm text-zinc-600">{{ g.result }}</p>
           </fieldset>
         }
@@ -133,16 +144,47 @@ const toRow = (m: SessionMeal, ...notes: string[]): Row => ({
             >{{ line.end }}
           </p>
         }
-        @if (reorder() && lostAny()) {
+        @if (reorder() && !lost() && billed().length > 0) {
           <p class="m-0 text-sm text-zinc-700" data-testid="session-meals-reorder">
             {{ reorder() }}
           </p>
         }
       }
     }
+
+    <ng-template #list let-g="g" let-rows="rows">
+      @for (r of $any(rows); track r.id) {
+        <label
+          class="flex min-h-11 cursor-pointer items-center gap-2 border-b border-zinc-200 py-1 text-base text-zinc-900"
+        >
+          <input
+            type="checkbox"
+            class="m-0 size-4 shrink-0 accent-zinc-900"
+            [checked]="picked().has(r.id)"
+            (change)="toggle(r.id)"
+          />
+          <span class="min-w-0 flex-1 wrap-anywhere">
+            {{ r.name }}
+            @for (note of r.notes; track note.text) {
+              <span class="block text-sm text-zinc-600"
+                >{{ note.text }}<strong>{{ note.feature }}</strong
+                >{{ note.end }}</span
+              >
+            }
+          </span>
+          <span
+            class="shrink-0 text-sm"
+            [class]="picked().has(r.id) ? 'font-semibold text-zinc-900' : 'text-zinc-600'"
+            >{{ picked().has(r.id) ? g.on : g.off }}</span
+          >
+        </label>
+      }
+    </ng-template>
   `,
 })
 export class SessionMealPicksComponent {
+  private readonly auth = inject(AuthService);
+  private readonly refData = inject(ReferenceDataService);
   readonly meals = input.required<SessionMealsState>();
   /** 停課還是調課，標題用 */
   readonly action = input<'停課' | '調課'>('停課');
@@ -150,13 +192,9 @@ export class SessionMealPicksComponent {
   readonly reorder = input('');
   /** 沒讀到，按了「再試一次」 */
   readonly retry = output<void>();
-  protected readonly foldOver = FOLD_OVER;
 
   protected readonly picked = computed(() => this.meals().picked());
-  protected readonly lostAny = computed(() => {
-    const { cancellable, billed } = this.meals().plan();
-    return cancellable.length + billed.length > 0;
-  });
+  protected readonly lost = computed(() => this.meals().plan().cancellable.length > 0);
 
   protected readonly groups = computed<readonly Group[]>(() => [
     ...groupBy(this.meals().plan().cancellable, (m) => m.date).map(([first, list]) => ({
@@ -167,16 +205,15 @@ export class SessionMealPicksComponent {
       all: '全部取消',
       on: '會取消',
       off: '照訂、照收費',
-      rows: list.map((m) =>
-        toRow(
-          m,
-          // 便當在這校、人在別校：留著也吃不到（#3479 討論席 12-31）
-          m.elsewhere.length > 0
-            ? `便當訂在${m.campusName}。那天${m.elsewhere.join('、')}還有課，要吃請在${m.elsewhere.join('或')}重訂`
-            : '',
-          m.campusName === m.classCampusName
-            ? ''
-            : `便當訂在${m.campusName}，取消後請告訴${m.campusName}`,
+      ...fold(
+        list.map((m) =>
+          toRow(
+            m,
+            this.elsewhereNote(m.campusName, m.elsewhere),
+            m.campusName === m.classCampusName
+              ? line('')
+              : line(`便當訂在${m.campusName}，取消後請告訴${m.campusName}`),
+          ),
         ),
       ),
     })),
@@ -188,13 +225,15 @@ export class SessionMealPicksComponent {
       all: '全部訂回',
       on: '會訂回',
       off: '不訂',
-      rows: list.map((m) =>
-        toRow(
-          m,
-          m.campusName === m.restoreCampusName
-            ? ''
-            : `原本訂在${m.campusName}，會改訂在${m.restoreCampusName}`,
-          m.onLeave ? '那天請假' : '',
+      ...fold(
+        list.map((m) =>
+          toRow(
+            m,
+            m.campusName === m.restoreCampusName
+              ? line('')
+              : line(`原本訂在${m.campusName}，會改訂在${m.restoreCampusName}`),
+            line(m.onLeave ? '那天請假' : ''),
+          ),
         ),
       ),
     })),
@@ -207,29 +246,42 @@ export class SessionMealPicksComponent {
     ).map(([first, list]) => {
       const names = list.map((m) => m.studentName).join('、');
       const other = first.campusName === first.classCampusName ? '' : first.campusName;
-      const plain = (text: string) => ({ text, feature: '', end: '' });
-      if (first.today) return plain(`${names}今天的餐已經開進${other}帳單，照收。`);
+      if (first.today) return line(`${names}今天的餐已經開進${other}帳單，照收。`);
       const text = `${names} ${md(first.date)} 的餐已經開進帳單，`;
-      // 功能名稱用粗體（擁有者 12-31）
       return other
-        ? plain(`${text}請${other}處理。`)
-        : { text: `${text}要退，到帳單按「`, feature: '退費', end: '」。' };
+        ? line(`${text}請${other}處理。`)
+        : line(`${text}要退，到帳單按「`, '退費', '」。');
     }),
   );
+
+  /**
+   * 便當在這校、人那天在別校：留著也吃不到。重訂要先取消（別校看得到但改不了），
+   * 而且要管餐費（`/api/meals` 收 manage_finance）、管得到那一校；做不到的人就寫請那校訂
+   */
+  private elsewhereNote(campus: string, elsewhere: readonly string[]): Line {
+    if (elsewhere.length === 0) return line('');
+    const text = `便當訂在${campus}。那天${elsewhere.join('、')}還有課，要吃，取消後`;
+    const mine = this.auth.hasPermission('manage_finance')
+      ? this.refData.campuses().map((c) => c.name)
+      : [];
+    const canOrder = elsewhere.filter((name) => mine.includes(name));
+    return canOrder.length > 0
+      ? line(`${text}到「`, '餐費管理', `」選${canOrder.join('或')}重訂`)
+      : line(`${text}請${elsewhere.join('或')}重訂`);
+  }
 
   protected count(g: Group): number {
     return g.rows.filter((r) => this.picked().has(r.id)).length;
   }
 
-  /** 收起來也看得到會怎樣、有幾位要打開看 */
+  /** 收起來也看得到裡面那幾位會怎樣 */
   protected summary(g: Group): string {
-    const on = this.count(g);
-    const off = g.rows.length - on;
-    const noted = g.rows.filter((r) => r.notes.length > 0).length;
+    const on = g.folded.filter((r) => this.picked().has(r.id)).length;
+    const off = g.folded.length - on;
     const counts = [on > 0 ? `${g.on} ${on} 位` : '', off > 0 ? `${g.off} ${off} 位` : '']
       .filter(Boolean)
       .join('，');
-    return `${counts}，看名單${noted > 0 ? `（${noted} 位有提醒）` : ''}`;
+    return `${g.shown.length > 0 ? '其他人：' : ''}${counts}，看名單`;
   }
 
   protected toggle(id: string): void {

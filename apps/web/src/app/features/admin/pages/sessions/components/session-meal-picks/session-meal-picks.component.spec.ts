@@ -2,6 +2,8 @@ import { TestBed } from '@angular/core/testing';
 import { NEVER, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
+import { AuthService } from '@core/auth.service';
+import { ReferenceDataService } from '@core/reference-data.service';
 import type { SessionMealPlan } from '@core/sessions.service';
 import { SessionMealPicksComponent } from './session-meal-picks.component';
 import { SessionMealsState } from './session-meals-state';
@@ -28,7 +30,28 @@ const back = (mealId: string, name: string, p: Partial<Meal> = {}, onLeave = fal
 });
 const EMPTY: SessionMealPlan = { cancellable: [], billed: [], restorable: [] };
 
-function render(plan: Partial<SessionMealPlan>, inputs: Record<string, unknown> = {}) {
+/** 操作的人：管不管餐費、管得到哪幾校 */
+const as = { finance: true, campuses: ['A 校', 'B 校', 'C 校'] };
+
+function render(
+  plan: Partial<SessionMealPlan>,
+  inputs: Record<string, unknown> = {},
+  who: Partial<typeof as> = {},
+) {
+  const { finance, campuses } = { ...as, ...who };
+  TestBed.resetTestingModule();
+  TestBed.configureTestingModule({
+    providers: [
+      {
+        provide: AuthService,
+        useValue: { hasPermission: (p: string) => finance && p === 'manage_finance' },
+      },
+      {
+        provide: ReferenceDataService,
+        useValue: { campuses: () => campuses.map((name) => ({ id: name, name })) },
+      },
+    ],
+  });
   const meals = new SessionMealsState();
   meals.show({ ...EMPTY, ...plan });
   const fixture = TestBed.createComponent(SessionMealPicksComponent);
@@ -59,10 +82,12 @@ describe('SessionMealPicksComponent（#3479）', () => {
     expect(ui.text()).toContain('勾著的會取消，不收費。沒勾的照訂、照收費。');
     expect(ui.text()).not.toContain('今天的餐');
     expect(ui.rowText('小明')).toBe('小明 會取消');
-    expect(ui.rowText('小美')).toBe('小美 便當訂在A 校。那天B 校還有課，要吃請在B 校重訂會取消');
+    expect(ui.rowText('小美')).toBe(
+      '小美 便當訂在A 校。那天B 校還有課，要吃，取消後到「餐費管理」選B 校重訂會取消',
+    );
     ui.click('小美');
     expect(ui.rowText('小美')).toBe(
-      '小美 便當訂在A 校。那天B 校還有課，要吃請在B 校重訂照訂、照收費',
+      '小美 便當訂在A 校。那天B 校還有課，要吃，取消後到「餐費管理」選B 校重訂照訂、照收費',
     );
     expect(ui.meals.choice()).toEqual({ cancel: ['a'], keep: ['b'], restore: [], drop: [] });
   });
@@ -158,29 +183,73 @@ describe('SessionMealPicksComponent（#3479）', () => {
   });
 
   it.each([
-    [8, true],
-    [9, false],
-  ])('%i 位時名單展開＝%s；收起來也寫會取消幾位、照收幾位', (n, open) => {
+    [{ finance: false }, ['B 校'], '請B 校重訂'],
+    [{ campuses: ['A 校'] }, ['B 校'], '請B 校重訂'],
+    [{ campuses: ['A 校', 'C 校'] }, ['B 校', 'C 校'], '到「餐費管理」選C 校重訂'],
+    [{}, ['B 校', 'C 校'], '到「餐費管理」選B 校或C 校重訂'],
+  ])('人在別校、操作的人 %o：寫他做得到的那一步', (who, elsewhere, step) => {
+    const ui = render({ cancellable: [lost('a', '小美', {}, elsewhere)] }, {}, who);
+    expect(ui.rowText('小美')).toContain(`那天${elsewhere.join('、')}還有課，要吃，取消後${step}`);
+  });
+
+  it.each([
+    [8, false],
+    [9, true],
+  ])('沒有提醒的 %i 位時收起來＝%s；收起來寫裡面會取消、照訂各幾位', (n, folded) => {
     const ui = render({
       cancellable: Array.from({ length: n }, (_, i) => lost(`m${i}`, `學生${i}`)),
     });
-    const summary = () => ui.host.querySelector('summary')!.textContent!.trim();
-    expect(ui.host.querySelector('details')!.open).toBe(open);
-    expect(summary()).toBe(`會取消 ${n} 位，看名單`);
+    const details = () => ui.host.querySelector('details');
+    expect(!!details()).toBe(folded);
+    if (!folded) return;
+    expect(details()!.open).toBe(false);
+    expect(details()!.querySelector('summary')!.textContent!.trim()).toBe('會取消 9 位，看名單');
     ui.click('學生0');
-    expect(summary()).toBe(`會取消 ${n - 1} 位，照訂、照收費 1 位，看名單`);
+    expect(details()!.querySelector('summary')!.textContent!.trim()).toBe(
+      '會取消 8 位，照訂、照收費 1 位，看名單',
+    );
   });
 
-  it('收起來時寫有幾位要打開看，不會漏掉要告訴別校的', () => {
+  it('12 位、2 位有提醒：不打開名單就看得到那 2 位與提醒字，其他 10 位收著、照樣送', () => {
     const ui = render({
       cancellable: [
-        ...Array.from({ length: 8 }, (_, i) => lost(`m${i}`, `學生${i}`)),
         lost('x', '小文', { campusName: 'B 校' }),
+        ...Array.from({ length: 10 }, (_, i) => lost(`m${i}`, `學生${i}`)),
+        lost('y', '小美', {}, ['B 校']),
       ],
     });
-    expect(ui.host.querySelector('summary')!.textContent!.trim()).toBe(
-      '會取消 9 位，看名單（1 位有提醒）',
+    const details = ui.host.querySelector('details')!;
+    expect(details.open).toBe(false);
+    expect(details.querySelector('summary')!.textContent!.trim()).toBe(
+      '其他人：會取消 10 位，看名單',
     );
+    expect(details.querySelectorAll('label')).toHaveLength(10);
+    const outside = [...ui.host.querySelectorAll('label')].filter((l) => !details.contains(l));
+    expect(outside.map((l) => l.textContent!.replace(/\s+/g, ' ').trim())).toEqual([
+      '全部取消',
+      '小文 便當訂在B 校，取消後請告訴B 校會取消',
+      '小美 便當訂在A 校。那天B 校還有課，要吃，取消後到「餐費管理」選B 校重訂會取消',
+    ]);
+    expect(ui.meals.choice()!.cancel).toHaveLength(12);
+  });
+
+  it('批次：每天各自收，哪天有提醒那天就列在外面', () => {
+    const many = (date: string) =>
+      Array.from({ length: 9 }, (_, i) => lost(`${date}${i}`, `學生${i}`, { date }));
+    const ui = render({
+      cancellable: [
+        ...many('2027-01-27'),
+        ...many('2027-01-28'),
+        lost('x', '小文', { date: '2027-01-28', campusName: 'B 校' }),
+      ],
+    });
+    const [first, second] = [...ui.host.querySelectorAll('fieldset')];
+    expect(first!.querySelector('summary')!.textContent!.trim()).toBe('會取消 9 位，看名單');
+    expect(second!.querySelector('summary')!.textContent!.trim()).toBe(
+      '其他人：會取消 9 位，看名單',
+    );
+    expect(second!.querySelector('details')!.textContent).not.toContain('小文');
+    expect(second!.textContent).toContain('取消後請告訴B 校');
   });
 
   it('調課：有人那天的餐受影響才寫新日期要另外訂', () => {
@@ -190,6 +259,14 @@ describe('SessionMealPicksComponent（#3479）', () => {
     );
     expect(render({ billed: [meal('a', '小安')] }, reorder).text()).toContain('2/3 的餐要另外訂');
     expect(render({ restorable: [back('a', '小明')] }, reorder).text()).not.toContain('另外訂');
+    // 標題下面、名單上面，不會被底部的鈕切掉；兩天也只寫一次
+    const two = render(
+      { cancellable: [lost('a', '小明'), lost('b', '小明', { date: '2027-01-28' })] },
+      reorder,
+    );
+    const lines = two.host.querySelectorAll('[data-testid="session-meals-reorder"]');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.previousElementSibling!.tagName).toBe('LEGEND');
   });
 
   it('沒有餐：整塊不出現，也不帶選擇', () => {

@@ -3,6 +3,8 @@ import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, Subject, throwError, type Observable } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
+import { AuthService } from '@core/auth.service';
+import { ReferenceDataService } from '@core/reference-data.service';
 import type { Session, SessionMealPlan } from '@core/sessions.service';
 
 import { SessionsActionsService } from '../../services/sessions-actions.service';
@@ -70,6 +72,8 @@ describe('MobileBatchDialogComponent', () => {
           useValue: { data: { sessionIds: ids, sessions, teachers: [], mode } },
         },
         { provide: DynamicDialogRef, useValue: { close } },
+        { provide: AuthService, useValue: { hasPermission: () => true } },
+        { provide: ReferenceDataService, useValue: { campuses: () => [] } },
         { provide: SessionsActionsService, useValue: { previewBatch, applyBatch } },
         { provide: MessageService, useValue: { add: vi.fn() } },
       ],

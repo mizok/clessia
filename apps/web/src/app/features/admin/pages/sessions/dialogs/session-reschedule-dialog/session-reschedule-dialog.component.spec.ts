@@ -4,6 +4,8 @@ import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dy
 import { NEVER, of, Subject, throwError, type Observable } from 'rxjs';
 import { vi } from 'vitest';
 
+import { AuthService } from '@core/auth.service';
+import { ReferenceDataService } from '@core/reference-data.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { SessionsService, type SessionMealPlan } from '@core/sessions.service';
 import { SessionRescheduleDialogComponent } from './session-reschedule-dialog.component';
@@ -92,6 +94,8 @@ describe('SessionRescheduleDialogComponent', () => {
       imports: [SessionRescheduleDialogComponent],
       providers: [
         { provide: SessionsService, useValue: sessionsServiceMock },
+        { provide: AuthService, useValue: { hasPermission: () => true } },
+        { provide: ReferenceDataService, useValue: { campuses: () => [] } },
         { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
         {
           provide: DynamicDialogConfig,
