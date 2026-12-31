@@ -6,7 +6,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
-import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { BORROW_SEED_ADMIN, SEED_ADMIN_USER } from '../test-utils/seed-borrow';
 
 /**
  * **#3398（擁有者 R45）：停用／封存家長前，哪些還在上課的孩子會沒有家長收通知**，對真 DB。
@@ -85,9 +85,11 @@ run('停用家長前查誰會沒人收通知（#3398）', () => {
 
   beforeAll(async () => {
     ctx.userId = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
-    const users = (await q<{ id: string }>('select id from ba_user order by id limit 3')).map(
-      (r) => r.id,
-    );
+    const users = (
+      await q<{ id: string }>(
+        `select distinct user_id as id from user_roles where ${SEED_ADMIN_USER} order by user_id limit 3`,
+      )
+    ).map((r) => r.id);
     ctx.orgId = await one("insert into organizations (name) values ('#3398 契約：停用前提醒')", []);
     fx.otherOrg = await one("insert into organizations (name) values ('#3398 契約：別的機構')", []);
     fx.c1 = await one("insert into campuses (org_id, name) values ($1, 'C1')", [ctx.orgId]);

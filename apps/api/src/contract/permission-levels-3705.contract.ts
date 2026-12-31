@@ -1,6 +1,7 @@
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { createAuth } from '../auth';
 import { createChildDb } from '../lib/child-db';
 import { ADVANCED_PERMISSIONS, BASIC_PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
@@ -77,7 +78,21 @@ run('普通與高級讀到的欄位（#3705）', () => {
     teacher: '',
     admin: '',
     email: '',
+    phone: `0999${String(Date.now()).slice(-6)}`,
   };
+  const auth = createAuth(
+    {
+      DATABASE_URL: DB ?? '',
+      BETTER_AUTH_SECRET: 'contract-secret-at-least-32-characters-long',
+      BETTER_AUTH_URL: 'http://localhost:8787',
+      WEB_URL: 'http://localhost:4200',
+      ALLOWED_ORIGINS: '',
+      LINE_CLIENT_ID: '',
+      LINE_CLIENT_SECRET: '',
+    } as never,
+    () => undefined,
+  );
+  let person = '';
 
   const LEVELS = { basic: BASIC_PERMISSIONS, advanced: ADVANCED_PERMISSIONS };
   const get = async (level: keyof typeof LEVELS, path: string, usePool = true) => {
@@ -88,15 +103,19 @@ run('普通與高級讀到的欄位（#3705）', () => {
   };
 
   beforeAll(async () => {
-    // 老師與家長借 seed 的同一個帳號（只讀 ba_user，c2）：要有 Email 與電話才驗得出「有值卻不給」
-    const [teacher] = await q<{ id: string; email: string; phone: string }>(
-      `select u.id, u.email, u.phone from ba_user u join user_roles r on r.user_id = u.id
-        where r.role = 'teacher' and u.phone is not null and u.id like '40000000-%'
-          and not exists (select 1 from user_roles a where a.user_id = u.id and a.role = 'admin')
-        order by u.id limit 1`,
-    );
-    fx.email = teacher!.email;
     ctx.orgId = await one("insert into organizations (name) values ('#3705 契約：兩級權限')", []);
+    // 老師與家長是同一個自建帳號：要有 Email 與電話才驗得出「給不給」。
+    // 不借 seed 的：seed 沒有電話，跑過 db:demo 才有
+    fx.email = `c3705-${crypto.randomUUID()}@example.test`;
+    const { user } = (await auth.api.createUser({
+      body: {
+        email: fx.email,
+        name: '林老師',
+        data: { orgId: ctx.orgId, phone: fx.phone },
+      } as never,
+    })) as { user: { id: string } };
+    person = user.id;
+    await q("insert into user_roles (user_id, role) values ($1, 'teacher')", [person]);
     fx.campus = await one(
       "insert into campuses (org_id, name, payment_info) values ($1, '本校', '測試專戶 999')",
       [ctx.orgId],
@@ -118,7 +137,7 @@ run('普通與高級讀到的欄位（#3705）', () => {
          values ($1, $2, $3, '1990-01-01', '內部備註')`,
         [ctx.orgId, user, name],
       );
-    fx.teacher = await staff(teacher!.id, '林老師');
+    fx.teacher = await staff(person, '林老師');
     fx.admin = await staff(SEED_ADMIN_ID, '王主任');
     for (const id of [fx.teacher, fx.admin])
       await q('insert into staff_campuses (staff_id, campus_id) values ($1, $2)', [id, fx.campus]);
@@ -133,7 +152,7 @@ run('普通與高級讀到的欄位（#3705）', () => {
     );
     const parent = await one(
       "insert into parents (org_id, user_id, name, notes) values ($1, $2, '明媽', '家長備註')",
-      [ctx.orgId, teacher!.id],
+      [ctx.orgId, person],
     );
     await q(
       `insert into parent_student_relations (parent_id, student_id, relation, is_primary)
@@ -168,6 +187,9 @@ run('普通與高級讀到的欄位（#3705）', () => {
     ])
       await q(`delete from ${table} where org_id = $1`, [ctx.orgId]);
     await q('delete from organizations where id = $1', [ctx.orgId]);
+    if (!person) return;
+    await q('delete from user_roles where user_id = $1', [person]);
+    await (await auth.$context).internalAdapter.deleteUser(person);
   });
 
   // 兩條取數路（SQL／query builder）條件各寫一份，都要驗
@@ -233,7 +255,7 @@ run('普通與高級讀到的欄位（#3705）', () => {
       address: null,
       notes: '花生過敏',
       parentNames: ['明媽'],
-      primaryParentPhone: expect.any(String),
+      primaryParentPhone: fx.phone,
     });
     expect((await get('advanced', '/api/students')).body.data[0]).toEqual({
       ...basic,
@@ -251,7 +273,7 @@ run('普通與高級讀到的欄位（#3705）', () => {
         id: expect.any(String),
         name: '明媽',
         relation: '母',
-        phone: expect.any(String),
+        phone: fx.phone,
         email: null,
         isPrimary: true,
       },
