@@ -500,7 +500,7 @@ describe('StaffPage', () => {
       expect(chapterHeads()).toEqual(['老師 1 位', '已停用 1 位']);
 
       show([person('k', { roles: ['kiosk'] })], { kiosk: 1 });
-      expect(chapterHeads()).toEqual(['掃碼機台 1 位']);
+      expect(chapterHeads()).toEqual(['到班機台 1 位']);
     });
 
     it('開場副行：N 位管理員 · N 位老師（N 位身兼兩者），0 位身兼時不寫括號', () => {
@@ -622,8 +622,8 @@ describe('StaffPage', () => {
     });
   });
 
-  // #1127：分校門口的掃碼機台。建立／編輯走自己的 dialog（不是人員表單），QR 給平板掃
-  describe('掃碼機台', () => {
+  // #1127：分校門口的到班機台。建立／編輯走自己的 dialog（不是人員表單），QR 給平板掃
+  describe('到班機台', () => {
     const kiosk = {
       id: 'k1',
       userId: 'uk',
@@ -674,15 +674,15 @@ describe('StaffPage', () => {
       expect(menuFor(admin).map((i) => i.label)).toContain('封存帳號');
     });
 
-    it('「新增掃碼機台」開機台 dialog；建好後用機台措辭開 QR', () => {
+    it('「新增到班機台」開機台 dialog；建好後用機台措辭開 QR', () => {
       dialogServiceMock.open.mockReturnValueOnce({
         onClose: of({ data: kiosk, loginUrl: 'https://x/link' }),
       } as never);
-      // A6 沒畫「新增掃碼機台」：收進頁面的「⋯」選單
+      // A6 沒畫「新增到班機台」：收進頁面的「⋯」選單
       (
         component as unknown as { pageMenuItems: { label: string; command: () => void }[] }
       ).pageMenuItems
-        .find((i) => i.label === '新增掃碼機台')!
+        .find((i) => i.label === '新增到班機台')!
         .command();
 
       expect((dialogServiceMock.open.mock.calls as unknown as unknown[][])[0]?.[0]).toBe(
@@ -709,8 +709,8 @@ describe('StaffPage', () => {
       expect(lastDialog()[0]).toBe(StaffFormDialogComponent);
     });
 
-    it('角色標籤寫「掃碼機台」', () => {
-      expect(component.getRoleLabel('kiosk')).toBe('掃碼機台');
+    it('角色標籤寫「到班機台」', () => {
+      expect(component.getRoleLabel('kiosk')).toBe('到班機台');
     });
   });
 
@@ -1135,7 +1135,7 @@ describe('StaffPage', () => {
         expect(q('filter-bar-conditions')).toBeNull();
       });
 
-      it('手機「⋯」在搜尋那一行：新增人員（#3155 從底部欄折進來）、新增掃碼機台、操作紀錄；各開各的', () => {
+      it('手機「⋯」在搜尋那一行：新增人員（#3155 從底部欄折進來）、新增到班機台、操作紀錄；各開各的', () => {
         respond([person('t', {})]);
         const mobile = root().querySelector('[data-testid="staff-page-menu-mobile"]')!;
         expect(mobile.closest('.filter-bar__search')).not.toBeNull();
@@ -1143,17 +1143,17 @@ describe('StaffPage', () => {
           label: string;
           command: () => void;
         }[];
-        expect(items.map((i) => i.label)).toEqual(['新增人員', '新增掃碼機台', '操作紀錄']);
+        expect(items.map((i) => i.label)).toEqual(['新增人員', '新增到班機台', '操作紀錄']);
         const create = vi.spyOn(component, 'openCreateDialog').mockImplementation(() => undefined);
         items[0].command();
         expect(create).toHaveBeenCalled();
         const open = vi.spyOn(component, 'openAuditLog').mockImplementation(() => undefined);
         items[2].command();
         expect(open).toHaveBeenCalled();
-        // 桌機 ⋯ 不變：只有新增掃碼機台（新增人員在標頭、操作紀錄是時鐘鈕）
+        // 桌機 ⋯ 不變：只有新增到班機台（新增人員在標頭、操作紀錄是時鐘鈕）
         expect(
           ((component as any).pageMenuItems as { label: string }[]).map((i) => i.label),
-        ).toEqual(['新增掃碼機台']);
+        ).toEqual(['新增到班機台']);
       });
 
       it('教學科目從工具列改值會帶 subjectId，選回「全部」不帶', () => {
