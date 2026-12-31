@@ -2,7 +2,7 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../index';
 import { mintLoginLinkForRequest } from './login-links/mint';
 import { decideLoginLinkTarget } from './login-links/target';
-import { requiredPermissionsForTarget } from './login-links/permission';
+import { checkLoginLinkAdminTarget, requiredPermissionsForTarget } from './login-links/permission';
 import { loadTargetReach, reachWithinScope } from './login-links/scope';
 import { hasPermission } from '../lib/permissions';
 import { getCampusScope } from '../lib/campus-scope';
@@ -95,6 +95,24 @@ app.openapi(createLinkRouteDef, async (c) => {
 
   if (missing.length > 0) {
     return c.json({ error: '權限不足', code: 'FORBIDDEN' }, 403);
+  }
+
+  const adminRow = (roleRows ?? []).find((r: { role: string }) => r.role === 'admin') as
+    { permissions?: unknown } | undefined;
+  const adminTarget = checkLoginLinkAdminTarget({
+    callerUserId: c.get('userId'),
+    callerPermissions,
+    targetUserId: userId,
+    targetRoles,
+    targetAdminPermissions: Array.isArray(adminRow?.permissions)
+      ? (adminRow.permissions as string[])
+      : [],
+  });
+  if (adminTarget === 'owner-self-only') {
+    return c.json({ error: '機構擁有者的登入連結只有本人能產生', code: 'OWNER_SELF_ONLY' }, 403);
+  }
+  if (adminTarget === 'exceeds-own') {
+    return c.json({ error: '這個人的權限比你多，無法替他產生連結', code: 'EXCEEDS_OWN' }, 403);
   }
 
   /**

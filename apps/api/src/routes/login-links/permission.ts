@@ -1,4 +1,4 @@
-import type { Permission } from '../../lib/permissions';
+import { hasPermission, isOwner, type Permission } from '../../lib/permissions';
 
 /**
  * 替某個對象產生登入連結，需要哪些權限（#464）。
@@ -18,12 +18,13 @@ export function requiredPermissionsForTarget(targetRoles: readonly string[]): Pe
     required.add('manage_students');
   }
   // kiosk（#1127）：機台帳號在人員頁建立，重鑄登入 QR 跟建立同一個門檻
-  if (
-    targetRoles.includes('admin') ||
-    targetRoles.includes('teacher') ||
-    targetRoles.includes('kiosk')
-  ) {
+  if (targetRoles.includes('teacher') || targetRoles.includes('kiosk')) {
     required.add('manage_staff');
+  }
+  // 管理員帳號是擁有者在管的事（#3705）：跟開帳號、改權限同一個門檻。
+  // 擁有者只有本人、對象的權限不能比呼叫者多，這兩條要看權限內容，在 handler 判（`checkLoginLinkAdminTarget`）
+  if (targetRoles.includes('admin')) {
+    required.add('manage_roles');
   }
 
   /**
@@ -40,4 +41,29 @@ export function requiredPermissionsForTarget(targetRoles: readonly string[]): Pe
   }
 
   return [...required];
+}
+
+/**
+ * 對象是管理員時另外兩條（#3705）：
+ * - 對象是擁有者 → 只有本人，有 `manage_roles` 也不行。
+ * - 對象的權限不能比呼叫者多 —— 連結就是帳號，產得出來就等於拿到對方的權限
+ *   （跟 `role-assignment.ts` 的「權限只能給自己有的」同一條）。
+ *
+ * `targetAdminPermissions` 是對象 admin 那一列的 permissions。產自己的連結不擋。
+ */
+export function checkLoginLinkAdminTarget(input: {
+  readonly callerUserId: string;
+  readonly callerPermissions: readonly string[];
+  readonly targetUserId: string;
+  readonly targetRoles: readonly string[];
+  readonly targetAdminPermissions: readonly string[];
+}): 'ok' | 'owner-self-only' | 'exceeds-own' {
+  if (!input.targetRoles.includes('admin') || input.targetUserId === input.callerUserId) {
+    return 'ok';
+  }
+  if (isOwner(input.targetRoles, input.targetAdminPermissions)) return 'owner-self-only';
+  const beyond = input.targetAdminPermissions.some(
+    (permission) => !hasPermission(input.callerPermissions, permission),
+  );
+  return beyond ? 'exceeds-own' : 'ok';
 }

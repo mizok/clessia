@@ -1,4 +1,5 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
+import { checkStaffTarget } from '../lib/role-assignment';
 import { chunkByUrlLength, inChunks } from '../lib/in-chunks';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Context } from 'hono';
@@ -1147,6 +1148,38 @@ app.openapi(
     }
 
     const existingRow = existing as Record<string, unknown>;
+
+    // 這位家長同時是管理員（老師兼家長、老闆自己的孩子也在班上）時，Email 與電話就是他管理員帳號的登入方式：
+    // 跟人員頁同一條（#3705）——管理員要 `manage_roles`、擁有者只有本人。表單存檔會原樣帶回，真的改了才擋
+    if (body.email !== undefined || body.phone !== undefined) {
+      const targetUserId = existingRow['user_id'] as string;
+      const [{ data: adminRow }, { data: account }] = await Promise.all([
+        supabase
+          .from('user_roles')
+          .select('permissions')
+          .eq('user_id', targetUserId)
+          .eq('role', 'admin')
+          .maybeSingle(),
+        supabase.from('ba_user').select('email, phone').eq('id', targetUserId).maybeSingle(),
+      ]);
+      const current = (account ?? {}) as { email?: string | null; phone?: string | null };
+      const changesLogin =
+        (body.email != null && body.email !== current.email) ||
+        (body.phone !== undefined && (body.phone ?? null) !== (current.phone ?? null));
+      if (adminRow && changesLogin) {
+        const permissions = (adminRow as { permissions?: unknown }).permissions;
+        const verdict = checkStaffTarget({
+          permissions: c.get('permissions') ?? [],
+          requesterUserId: c.get('userId'),
+          targetUserId,
+          target: {
+            roles: ['admin'],
+            permissions: Array.isArray(permissions) ? (permissions as string[]) : [],
+          },
+        });
+        if (!verdict.ok) return c.json({ error: verdict.message, code: verdict.code }, 403);
+      }
+    }
 
     // studentIds 全量替換（#1843）：一個交易、只動差集。**先做這一步** —— 孩子驗不過（別 org、
     // 範圍外）時整個請求擋下，名字、Email 都還沒改

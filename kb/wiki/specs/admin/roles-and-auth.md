@@ -3,7 +3,7 @@ title: 角色與帳號管理規格
 summary: 三個角色（admin / teacher / parent）存在 user_roles，細部權限存在 user_roles.permissions。密碼登入已於 2026-08 移除，改為 LINE OAuth + 一次性登入連結。
 category: spec
 status: active
-updated: 2026-12-18
+updated: 2026-12-31
 tags: [specs, admin, roles-and-auth]
 ---
 
@@ -106,6 +106,10 @@ tags: [specs, admin, roles-and-auth]
 | `manage_roles` | 可在人員管理頁修改他人的角色與權限 |
 
 沒有 `manage_roles` 的管理者，人員管理頁只能查看，不能修改角色。
+
+管理員帳號（#3705）：對象有管理員角色時，改資料、停用、啟用、封存、刪除、產生登入連結都要 `manage_roles`；
+對象是機構擁有者時只有本人能做（姓名、電話、分校、Email 都一樣）。登入連結另外不能替權限比自己多的管理員產生。
+純老師與機台照舊 `manage_staff`。
 
 ---
 
