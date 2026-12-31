@@ -10,6 +10,7 @@ import { addDaysToDateString } from '../lib/taipei-date';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 import { withTx } from '../lib/pg-tx';
 import { runDueWithdrawals } from '../lib/withdrawal-schedule';
+import { withdrawSettling } from '../lib/overpaid-queue';
 import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
@@ -788,6 +789,55 @@ run('轉班（#3299）', () => {
     expect(await q('select id from attendance_records where event_id = $1', [past.event])).toEqual(
       [],
     );
+  });
+
+  it('合開帳單先轉 A 班（抵不完）、再轉同一張上的 C 班（有折抵）：A 班仍算轉班結算中，不被 C 的折抵當成之後退過錢', async () => {
+    // 一張帳單兩班各 3,000、繳清 6,000
+    const a = await enroll(fx.math);
+    const cClass = await one(
+      "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, 'C 班')",
+      [ctx.orgId, fx.campus, fx.course],
+    );
+    const c = await enroll(cClass);
+    const invoice = await one(
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, $3, $4)`,
+      [ctx.orgId, fx.student, ago(30), ctx.userId],
+    );
+    for (const e of [a, c]) {
+      await q(
+        `insert into invoice_items (invoice_id, type, amount, enrollment_id, billing_period_id)
+         values ($1, 'tuition', 3000, $2, $3)`,
+        [invoice, e, period],
+      );
+    }
+    await q(
+      `insert into payment_records (org_id, invoice_id, kind, amount, paid_at, method, recorded_by)
+       values ($1, $2, 'payment', 6000, $3, 'cash', $4)`,
+      [ctx.orgId, invoice, day, ctx.userId],
+    );
+    // A：少收 1,800、新班只收 100 → 抵 100，剩 1,700 進待退
+    expect(await transfer(a, { first: { amount: 100, amountNote: '只剩幾堂' } })).toMatchObject({
+      status: 200,
+      data: { credits: [{ amount: 100 }], refund: W - 100 },
+    });
+    // C：少收 1,800、新班 2,800 → 這次多出來的 1,800 全抵（C 的折抵退款晚於 A 的退班結算）
+    expect(await transfer(c, { classId: fx.tiny })).toMatchObject({
+      status: 200,
+      data: { credits: [{ fromInvoiceId: invoice, amount: W }] },
+    });
+    expect(await money(invoice)).toEqual({ total: 6000 - 2 * W, net: 6000 - 100 - W });
+    // 家長帳單「已退班，結算中」寫哪幾班就是這份（parent/billing.ts 的 withdrawal.classNames）
+    const settling = await withdrawSettling(pool!, {
+      orgId: ctx.orgId,
+      studentId: fx.student,
+      invoiceIds: [invoice],
+    });
+    expect(settling.get(invoice)).toEqual({
+      classNames: ['A 班', 'C 班'],
+      kept: false,
+      transfer: true,
+    });
   });
 
   it('擋：同一班、日期重疊、額滿、別分校範圍外、沒有財務管理權限', async () => {
