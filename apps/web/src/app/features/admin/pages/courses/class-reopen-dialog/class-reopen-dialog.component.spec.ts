@@ -222,7 +222,7 @@ describe('ClassReopenDialogComponent', () => {
         cancelledMeals: [{ name: '小明', dates: ['2027-02-01'] }],
       }),
     );
-    expect(d.part('reopen-redo')).toContain('小明 2/1');
+    expect(d.part('reopen-redo')).toContain('小明2/1（一）');
     expect(d.part('reopen-redo')).toContain('2 份家長的申請');
   });
 
