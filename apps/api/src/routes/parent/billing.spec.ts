@@ -856,6 +856,36 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
     expect(result[0]).toMatchObject({ paid: 6000 });
   });
 
+  it.each([
+    // 退餐費是直接改小那筆餐費（refunds.ts），堂數的錢沒動
+    ['同一張退的是餐費', [6000, 0], 7000, 1000, { paid: 6000, refunded: false }],
+    ['重複繳、退掉多的', [6000], 12000, 6000, { paid: 6000, refunded: false }],
+    ['退的是堂數', [6000, -2250], 6000, 2250, { paid: 3750, refunded: true }],
+  ] as const)(
+    '「扣掉退給您的錢」只在堂數的錢變少時才成立：%s（#3404）',
+    async (_, [pack, other], paid, refund, expected) => {
+      const items = [item('e-pack', pack, { type: 'session_pack' })];
+      if (other !== undefined) {
+        items.push(item('e-pack', other, { type: other < 0 ? 'adjustment' : 'meal' }));
+      }
+      const result = await lines(
+        {
+          enrollments: [enrollment('e-pack', '國二數學班', 'session_pack')],
+          invoices: [
+            invoice(items, 0, {
+              payment_records: [
+                { kind: 'payment', amount: paid, paid_at: '2026-09-15' },
+                { kind: 'refund', amount: refund, paid_at: '2026-09-20' },
+              ],
+            }),
+          ],
+        },
+        fakePool({ 'e-pack': 8 }, {}),
+      );
+      expect(result[0]).toMatchObject(expected);
+    },
+  );
+
   // #3382 二讀 Q2–Q4：同一孩子兩筆**同一種繳費方式**的報名合開一張單，每一行只拿自己那份。
   // 不同方式合開的單（上一則）靠月份／期別／類型就分得開，抓不到拿掉 `mine(item)` 的突變
   it.each([

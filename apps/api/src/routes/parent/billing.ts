@@ -510,8 +510,11 @@ app.openapi(
     const period = ((termResult.data ?? []) as unknown as Array<Record<string, string>>)[0];
     // 每張淨收照命中的正項明細比例分攤（#2962 第 14 列）：跨期／跨班合開的單只算命中那份，部分繳照比例，
     // 折扣（負項）按比例攤掉，不超過淨收；作廢不算
-    const paidShare = (hit: (item: InvoiceResponse['items'][number]) => boolean) =>
-      allInvoices
+    const paidShare = (
+      hit: (item: InvoiceResponse['items'][number]) => boolean,
+      invoices = allInvoices,
+    ) =>
+      invoices
         .filter((invoice) => invoice.status !== 'void')
         .reduce((sum, invoice) => {
           // 補收是把少收的加回來，不是另外買的東西：算進來會把已繳攤薄（#3404）
@@ -641,6 +644,14 @@ app.openapi(
           paid: paidShare((item) => mine(item) && item.billingPeriodId === period['id']),
         };
       }
+      const ownPack = (item: InvoiceResponse['items'][number]) =>
+        mine(item) && item.type === 'session_pack';
+      const refundedBills = allInvoices.filter(
+        (i) => i.status !== 'void' && i.payments.some((p) => p.kind === 'refund'),
+      );
+      const packCharge = refundedBills
+        .flatMap((i) => i.items.filter(ownPack))
+        .reduce((sum, item) => sum + item.amount, 0);
       const b = balances.rows.get(e.id) ?? {
         purchased: 0,
         released: 0,
@@ -656,12 +667,8 @@ app.openapi(
           b.statuses,
           Boolean(e.classes?.leave_deducts_session),
         ),
-        refunded: allInvoices.some(
-          (i) =>
-            i.status !== 'void' &&
-            i.items.some((x) => mine(x) && x.type === 'session_pack') &&
-            i.payments.some((p) => p.kind === 'refund'),
-        ),
+        // 堂數的錢真的因為退款變少才算：同一張退的是餐費、重複繳的，堂數的已繳沒變
+        refunded: paidShare(ownPack, refundedBills) < packCharge,
         // 決定退的當下剩堂就收回了，所以處理過又還有剩＝保留
         kept:
           base.ended === 'withdrawn' ||
@@ -670,7 +677,7 @@ app.openapi(
           base.ended !== null &&
           current.some((o) => o.id !== e.id && o.class_id === e.class_id && !endedAs(o)),
         makeups: base.ended ? [...b.makeups] : [],
-        paid: paidShare((item) => mine(item) && item.type === 'session_pack'),
+        paid: paidShare(ownPack),
       };
     });
     // 結束後退掉、用完、超上的不列；包已收掉（改了計費方式）的也不列
