@@ -93,8 +93,12 @@ async function main() {
       )
     ).rows;
 
-    const { updates, creates } = planDemoUsers(staff, families);
     const ctx = await auth.$context;
+    const accounts = (await ctx.internalAdapter.listUsers(100_000)) as unknown as {
+      id: string;
+      phone?: string | null;
+    }[];
+    const { updates, creates } = planDemoUsers(staff, families, accounts);
 
     // ba_user 的名字與電話：c2 不准應用程式碼直接寫 ba_*，要經 Better Auth。
     // 不用 auth.api.adminUpdateUser —— 它的 adminMiddleware 要一個 BA 管理員 session

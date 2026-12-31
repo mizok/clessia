@@ -11,6 +11,7 @@ import {
   parseKeepUserIds,
   planDemoUsers,
   applyDemoUserUpdates,
+  demoStaffPhone,
   resolveDemoTarget,
 } from './demo-data.util';
 
@@ -79,6 +80,21 @@ describe('planDemoUsers', () => {
     expect(Object.fromEntries(phones)).toEqual(
       Object.fromEntries(next.map((u) => [u.userId, u.phone])),
     );
+  });
+
+  it('不在名單裡的帳號握著的號碼要跳過；名單裡的人自己的舊號碼不算', () => {
+    const before = planDemoUsers(staff, families).updates;
+    const mine = before.find((u) => u.userId === 't1')!;
+    const accounts = [
+      { id: 'kept', phone: demoStaffPhone(0) },
+      { id: 't1', phone: demoStaffPhone(1) },
+    ];
+    const after = planDemoUsers(staff, families, accounts).updates;
+    expect(after.map((u) => u.phone)).not.toContain(demoStaffPhone(0));
+    expect(planDemoUsers(staff, families, [{ id: 't1', phone: mine.phone }]).updates).toEqual(
+      before,
+    );
+    expect(after.some((u) => u.phone === demoStaffPhone(1))).toBe(true);
   });
 
   it('重跑結果一樣', () => expect(planDemoUsers(staff, families)).toEqual({ updates, creates }));
