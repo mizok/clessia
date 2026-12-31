@@ -15,6 +15,10 @@ const row = (over: Partial<CoveredSessionCandidate>): CoveredSessionCandidate =>
   effective_to: null,
   last_day_until: null,
   enrollment_pauses: [],
+  enrollment_end_snapshots: null,
+  enrollment_status: 'active',
+  student_id: 'st',
+  attendee_ids: null,
   ...over,
 });
 const window = {

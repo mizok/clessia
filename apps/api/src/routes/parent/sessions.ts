@@ -12,7 +12,7 @@ import {
 import { checkinCoversSession } from '../../lib/session-arrivals';
 import { countExamsBySession, sessionExamKey } from '../../lib/session-exams';
 import {
-  coversSession,
+  coversRosterSession,
   ENROLLMENT_RANGE_COLUMNS,
   isOnAttendeeList,
   isVisibleToParent,
@@ -335,8 +335,11 @@ app.openapi(
       return enrollments.filter(
         (e) =>
           e.classId === s['class_id'] &&
-          isOnAttendeeList(s['attendee_ids'] as string[] | null, childId) &&
-          coversSession(e, date, slot) &&
+          coversRosterSession(e, childId, {
+            ...slot,
+            date,
+            attendeeIds: s['attendee_ids'] as string[] | null,
+          }) &&
           pauseOn(e, date, slot) !== 'suspended',
       );
     };
