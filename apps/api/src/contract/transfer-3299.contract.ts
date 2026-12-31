@@ -218,7 +218,7 @@ run('轉班（#3299）', () => {
       cancelMeals: opts.cancelMeals ?? [],
       invoices: (data?.plan.invoices ?? []).map((i: any) => ({
         id: i.id,
-        waive: opts.waive && i.id in opts.waive ? opts.waive[i.id] : i.maxWaive || null,
+        waive: opts.waive && i.id in opts.waive ? opts.waive[i.id] : W,
         total: i.amount + i.othersAmount,
         netPaid: i.netPaid,
       })),
@@ -245,6 +245,11 @@ run('轉班（#3299）', () => {
       )
     )[0]!;
   const maxWaive = async (e: string) => (await preview(e)).data.plan.invoices[0].maxWaive as number;
+  /**
+   * 舊班那張預設少收 1,800（設計的例子）。系統不算建議值：`maxWaive` 是剩下的全部學費 3,000，
+   * 拿它當少收就會蓋過新班 2,800，看不出「抵差額」（二讀 CI 判讀）
+   */
+  const W = 1800;
   const enrollmentsOf = () =>
     q<{ id: string; class_id: string; status: string; from_id: string | null }>(
       `select id, class_id, status::text, transferred_from_enrollment_id as from_id from enrollments
@@ -376,9 +381,8 @@ run('轉班（#3299）', () => {
 
   it('同分校：舊班這次可以退的直接抵新班第一張，新單只欠差額；兩筆折抵不取收據號；舊班退班、新班直接正式', async () => {
     const { e, invoice } = await oldClass();
-    const w = await maxWaive(e);
-    expect(w).toBeGreaterThan(0);
-    expect(w).toBeLessThan(2800);
+    const w = W;
+    expect(await maxWaive(e)).toBeGreaterThanOrEqual(W);
     expect((await preview(e)).data).toMatchObject({ block: null, sameCampus: true });
     const [counter] = await q<{ next_no: number }>(
       'select next_no from receipt_counters where org_id = $1',
@@ -468,7 +472,7 @@ run('轉班（#3299）', () => {
 
   it('抵不完：新班改 100 元（寫原因），抵 100、剩下的進待退清單寫轉班；退完的證明寫「其中 100 元已轉到新班」；撤回退班決定照擋', async () => {
     const { e, invoice } = await oldClass();
-    const w = await maxWaive(e);
+    const w = W;
     const res = await transfer(e, { first: { amount: 100, amountNote: '只剩幾堂' } });
     expect(res).toMatchObject({
       status: 200,
@@ -562,7 +566,7 @@ run('轉班（#3299）', () => {
           }),
         ).toMatchObject({ status: 201 });
       }
-      const w = await maxWaive(e);
+      const w = W;
       const res = await transfer(e);
       expect(res, `kept=${kept}`).toMatchObject({
         status: 200,
@@ -575,7 +579,7 @@ run('轉班（#3299）', () => {
 
   it('新班的已收含折抵；收款、退費送 class_transfer 回 400', async () => {
     const { e } = await oldClass();
-    const w = await maxWaive(e);
+    const w = W;
     const added = (await transfer(e)).data.invoice.id as string;
     const detail = await send(`/api/invoices/${added}`);
     expect(detail.data).toMatchObject({ netPaid: w });
@@ -611,13 +615,13 @@ run('轉班（#3299）', () => {
 
   it('堂數制：新班改成 5 堂 1,750（寫原因），新包買 5 堂、照 1,750 抵', async () => {
     const { e } = await oldClass();
-    const w = await maxWaive(e);
+    const w = W;
     const res = await transfer(e, {
       first: { sessionCount: 5, amount: 1750, amountNote: '只換剩下的' },
     });
     expect(res).toMatchObject({
       status: 200,
-      data: { invoice: { amount: 1750 }, newDue: Math.max(0, 1750 - w) },
+      data: { invoice: { amount: 1750 }, newDue: 0, credits: [{ amount: 1750 }], refund: w - 1750 },
     });
     expect(
       await q('select purchased_count from session_packs where enrollment_id = $1', [
@@ -633,6 +637,8 @@ run('轉班（#3299）', () => {
        values ($1, $2, $3, '月底換班', $4)`,
       [ctx.orgId, e, ago(3), ctx.userId],
     );
+    // 到期跑的條件是報名的結束日也早於今天（定預定時會一起寫，這裡直接造）
+    await q('update enrollments set effective_to = $2 where id = $1', [e, ago(3)]);
     await withTx(pool!, (db) => runDueWithdrawals(db, day, [ctx.orgId]));
     expect((await enrollmentsOf())[0]).toMatchObject({ status: 'withdrawal' });
     const res = await transfer(e, { lastDay: null, startDate: day });
@@ -669,7 +675,7 @@ run('轉班（#3299）', () => {
 
   it('換分校：不抵，舊單可以退的進待退清單、新單照收，新班一樣直接正式', async () => {
     const { e, invoice } = await oldClass();
-    const w = await maxWaive(e);
+    const w = W;
     expect((await preview(e, fx.farClass)).data).toMatchObject({ block: null, sameCampus: false });
     const res = await transfer(e, { classId: fx.farClass });
     expect(res).toMatchObject({ status: 200, data: { credits: [], newDue: 2800, refund: w } });

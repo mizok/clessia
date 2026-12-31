@@ -103,6 +103,9 @@ const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).form
  */
 const REQUIRED: Record<string, string> = {
   '/api/sessions/substituted-away teacherId': '{teacher}',
+  // #3299：轉班試算，要轉去的班與開始日
+  '/api/enrollments/{id}/transfer classId': '{class}',
+  '/api/enrollments/{id}/transfer startDate': '{today}',
   '/api/sessions/substituted-away from': '{monthStart}',
   '/api/sessions/substituted-away to': '{today}',
   '/api/cancelled-unmade/member enrollmentId': '{enrollment}',
