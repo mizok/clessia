@@ -1,4 +1,5 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
+import type { Context } from 'hono';
 import { waitUntilFrom } from '../lib/wait-until';
 import {
   attachParentContacts,
@@ -28,6 +29,7 @@ import { getAuth } from '../lib/get-auth';
 import { isParentWithinScope } from '../lib/parent-campus-scope';
 import { withTx } from '../lib/pg-tx';
 import { cardBlockedReason } from '../lib/checkin-cards';
+import { hasPermission } from '../lib/permissions';
 import { TRIAL_ROSTER_STATUSES } from '../lib/trial-roster';
 import { loadAttendanceModes, parseCardPeriods, periodsUseCards } from '../lib/attendance-mode';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
@@ -139,7 +141,7 @@ const StudentDetailParentSchema = z
 
 const StudentDetailSchema = StudentSchema.extend({
   parents: z.array(StudentDetailParentSchema),
-  /** 學生帳號 v1 ③：沒有帳號 → null。老師一律 null（帳號是管理端的事） */
+  /** 學生帳號 v1 ③：沒有帳號 → null。沒有 manage_students（含老師）一律 null */
   account: StudentAccountSchema.nullable(),
 }).openapi('StudentDetail');
 
@@ -289,6 +291,15 @@ export function deriveEnrollmentState(
   }
   return 'withdrawal';
 }
+
+/**
+ * 沒有 `manage_students`（普通管理員、老師）看學生：學生自己的 Email 與地址不給，學生備註照給（#3705）。
+ * 家長那邊同一條：姓名、關係、電話給，Email 不給（詳情自己處理）；家長備註只有 `/api/parents` 會回
+ */
+const CONTACT_HIDDEN = { email: null, address: null } as const;
+const canManageStudents = (c: Context<AppEnv>) =>
+  (c.get('roles') ?? []).includes('admin') &&
+  hasPermission(c.get('permissions') ?? [], 'manage_students');
 
 // 搬到 lib/student-list-builder.ts（#1595 P2 ②）；spec 從這裡 import，保留轉出口
 export { buildStudentSearchClause } from '../lib/student-list-builder';
@@ -617,6 +628,7 @@ app.openapi(
         .filter((e) => e.class_end_date !== null && e.class_end_date < today)
         .map((e) => [`${e.student_id}:${e.class_id}`, e.class_end_date!] as const),
     );
+    const hidden = canManageStudents(c) ? {} : CONTACT_HIDDEN;
     const students = rows.map((row) => {
       const relations = relationsOf(row);
       const parentNames = relations.map((r) => r.parents!.name);
@@ -678,6 +690,7 @@ app.openapi(
 
       return {
         ...toStudentResponse(row, parentNames, campusNames, hasEnrollments, classNames),
+        ...hidden,
         classes,
         primaryParentPhone,
         /** 有有效到班卡（#2053）。沒有＝要發卡（舊卡、從沒發過、作廢沒補發） */
@@ -900,15 +913,26 @@ app.openapi(
 
     const parentNames = parents.map((p) => p.name);
 
-    // 帳號是管理端的事：老師的學生詳情一律 null
-    const { account, error: accountError } = (c.get('roles') ?? []).includes('admin')
+    // 帳號（有 Email、手機）只給管得到學生資料的管理員：老師與沒有 manage_students 的一律 null
+    const manages = canManageStudents(c);
+    const { account, error: accountError } = manages
       ? await loadStudentAccount(supabase, row, c.env?.PLACEHOLDER_EMAIL_DOMAIN)
       : { account: null, error: null };
     if (accountError) {
       return c.json({ error: '讀取學生帳號失敗', code: 'SERVER_ERROR' }, 500);
     }
 
-    return c.json({ data: { ...toStudentResponse(row, parentNames), parents, account } }, 200);
+    return c.json(
+      {
+        data: {
+          ...toStudentResponse(row, parentNames),
+          ...(manages ? {} : CONTACT_HIDDEN),
+          parents: manages ? parents : parents.map((p) => ({ ...p, email: null })),
+          account,
+        },
+      },
+      200,
+    );
   },
 );
 

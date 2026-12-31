@@ -83,7 +83,7 @@ describe('GET /api/students/:id 的家長清單', () => {
       set('orgId', ORG);
       set('userId', 'admin-a');
       set('roles', ['admin']);
-      set('permissions', []);
+      set('permissions', ['manage_students']);
       set('campusScope', null);
       await next();
     });
@@ -141,7 +141,7 @@ describe('GET /api/students/:id 的家長清單', () => {
       set('orgId', ORG);
       set('userId', 'admin-a');
       set('roles', ['admin']);
-      set('permissions', []);
+      set('permissions', ['manage_students']);
       set('campusScope', null);
       await next();
     });
