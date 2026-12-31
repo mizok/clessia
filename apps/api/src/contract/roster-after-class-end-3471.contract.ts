@@ -1065,6 +1065,38 @@ run('#3471 班結束之後的課認名單', () => {
       expect(await mealsOf(out)).toEqual([MADE]);
     });
 
+    it('班期內調課、名單有他：上課前請假照班級設定扣，點成缺席也扣，不是補課請假', async () => {
+      const { klass, ids } = await january();
+      const [off, absent] = [
+        await enroll(klass, { to: END, mode: 'session_pack' }),
+        await enroll(klass, { to: END, mode: 'session_pack' }),
+      ];
+      await q('update classes set leave_deducts_session = true where id = $1', [klass]);
+      await move(ids[1]!, '2026-01-13', '2026-01-25', [off.student, absent.student]);
+      for (const k of [off, absent]) {
+        await q(
+          `insert into session_packs (org_id, enrollment_id, purchased_count, purchased_at)
+           values ($1, $2, 8, '2026-01-01')`,
+          [ctx.orgId, k.id],
+        );
+        await q(
+          `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by,
+                                       submitted_by_role, created_at)
+           values ($1, $2, '2026-01-25', '2026-01-25', $3, 'admin', '2026-01-20')`,
+          [ctx.orgId, k.student, ctx.admin],
+        );
+      }
+      await mark(ids[1]!, off, 'on_leave');
+      await mark(ids[1]!, absent, 'absent');
+      await autoEnd();
+      const left = await packsLeft(pool!, {
+        orgId: ctx.orgId,
+        enrollmentIds: [off.id, absent.id],
+        today: '2026-02-10',
+      });
+      expect([left.get(off.id), left.get(absent.id)]).toEqual([7, 7]);
+    });
+
     it('開帳時預定 1/20 走、後來取消：那張只算到 1/20 的兩堂，調到 1/25 那堂不算進去', async () => {
       const { klass, ids } = await january();
       const kid = await enroll(klass, { to: END });
