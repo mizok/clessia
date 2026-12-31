@@ -56,7 +56,7 @@ describe('SessionMealPicksComponent（#3479）', () => {
   it('停之後的課：標題問要不要取消，預設都勾，每位後面寫會怎樣；拿掉一位就照收', () => {
     const ui = render({ cancellable: [lost('a', '小明'), lost('b', '小美', {}, ['B 校'])] });
     expect(ui.text()).toContain('1/27 有 2 位訂餐，停課後要取消嗎？');
-    expect(ui.text()).toContain('勾著的會取消，不收費。沒勾的照收。');
+    expect(ui.text()).toContain('勾著的會取消，不收費。沒勾的照訂、照收費。');
     expect(ui.text()).not.toContain('今天的餐');
     expect(ui.rowText('小明')).toBe('小明 會取消');
     expect(ui.rowText('小美')).toBe('小美 B 校還有課會取消');

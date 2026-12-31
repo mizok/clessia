@@ -160,7 +160,7 @@ export class SessionMealPicksComponent {
       key: `cancel-${first.date}`,
       title: `${md(first.date)} 有 ${list.length} 位訂餐，${this.action()}後要取消嗎？`,
       hint: first.today ? '今天的餐可能已經訂出去了' : '',
-      result: '勾著的會取消，不收費。沒勾的照收。',
+      result: '勾著的會取消，不收費。沒勾的照訂、照收費。',
       all: '全部取消',
       on: '會取消',
       off: '照收',
