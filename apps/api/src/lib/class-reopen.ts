@@ -376,13 +376,17 @@ export function reopenClass(
       rows,
     );
 
-    // 時段的結束日跟班一樣的跟著延（收班不動時段，所以也比收班前的結束日）
+    // 時段的結束日跟班一樣的跟著延（收班不動時段，所以也比收班前的結束日）。
+    // 後面還有別段的是排好要換的，不延；新結束日之後才開始的不動
     await db.query(
       `update public.schedules set effective_to = $3::date
         where class_id = $1::uuid
           and (effective_to = $2::date or effective_to in (
             select class_end_date_before from public.class_end_runs
-             where class_id = $1::uuid and reopened_at = $4::timestamptz))`,
+             where class_id = $1::uuid and reopened_at = $4::timestamptz))
+          and ($3::date is null or effective_from <= $3::date)
+          and not exists (select 1 from public.schedules n
+                           where n.class_id = schedules.class_id and n.effective_from > schedules.effective_to)`,
       [classId, cls.end_date, input.endDate, input.at.toISOString()],
     );
     await db.query(

@@ -644,6 +644,59 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
   });
 
   // ── 排回課 ──────────────────────────────────────────────
+  describe('固定時段的結束日', () => {
+    /** 週幾與起訖，照開始日排 */
+    const slots = async (classId: string, rows: [weekday: number, from: string, to: string][]) => {
+      for (const [weekday, from, to] of rows) {
+        await q(
+          `insert into schedules (class_id, weekday, start_time, end_time, effective_from, effective_to)
+           values ($1, $2, '18:00', '20:00', $3, $4)`,
+          [classId, weekday, from, to],
+        );
+      }
+    };
+    const slotsOf = async (classId: string) =>
+      (
+        await q<{ line: string }>(
+          `select concat_ws(' ', weekday, effective_from, effective_to) as line from schedules
+            where class_id = $1 order by effective_from`,
+          [classId],
+        )
+      ).map((r) => r.line);
+
+    it.each([
+      ['週一改週三', 3],
+      ['只換老師，星期與時間沒變', 1],
+    ])('2/1 起%s、收到 1/31 再恢復到 3/31：舊段仍到 1/31', async (name, weekday) => {
+      const id = await klass(`換時段 ${name}`, '2026-03-31');
+      await slots(id, [
+        [1, '2026-01-01', '2026-01-31'],
+        [weekday, '2026-02-01', '2026-03-31'],
+      ]);
+      const kid = await enroll(id);
+      await end(id, '2026-01-20', '2026-01-31');
+      on('2026-02-02');
+      await mustReopen(id, '2026-03-31', [kid.id]);
+      expect(await slotsOf(id)).toEqual([
+        '1 2026-01-01 2026-01-31',
+        `${weekday} 2026-02-01 2026-03-31`,
+      ]);
+    });
+
+    it('3/1 起改時段、收到 1/15 再恢復到 2/28：新段在新結束日之後才開始，原封不動', async () => {
+      const id = await klass('新段還沒開始', '2026-03-31');
+      await slots(id, [
+        [1, '2026-01-01', '2026-02-28'],
+        [3, '2026-03-01', '2026-03-31'],
+      ]);
+      const kid = await enroll(id);
+      await end(id, '2026-01-15', '2026-01-15');
+      on('2026-02-01');
+      await mustReopen(id, '2026-02-28', [kid.id]);
+      expect(await slotsOf(id)).toEqual(['1 2026-01-01 2026-02-28', '3 2026-03-01 2026-03-31']);
+    });
+  });
+
   describe('排回課', () => {
     it('8 堂只排回 7 堂：沒選的仍停課', async () => {
       const { id, kid } = await closed('逐日選');

@@ -407,12 +407,12 @@ interface EndingClass {
   readonly sessions: number;
 }
 
-/**
- * 開帳前的讀取與規劃。讀取失敗丟 `ReadFailed`（呼叫端在寫入前中止）；期不存在回 `'NOT_FOUND'`；月／期還沒到可以開帳的時候回 `'TOO_EARLY'`（月最多到下個月、期開始日 45 天內）。
- */
 /** 沒停掉的課（含調到別天的、停課已補的） */
 const LESSON_STATES: ReadonlySet<string> = new Set(['held', 'moved', 'made_up']);
 
+/**
+ * 開帳前的讀取與規劃。讀取失敗丟 `ReadFailed`（呼叫端在寫入前中止）；期不存在回 `'NOT_FOUND'`；月／期還沒到可以開帳的時候回 `'TOO_EARLY'`（月最多到下個月、期開始日 45 天內）。
+ */
 async function planRun(
   supabase: SupabaseClient,
   db: Queryable,
