@@ -252,7 +252,7 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
     );
   });
 
-  it('有人工填的：寫「除了上面列出的同學」，而且排在那些格子後面', () => {
+  it('有人工填的：也寫「其他同學的學費不用改。」，而且排在那些格子後面', () => {
     const t = setup({
       fix: {
         ...base.fix,
@@ -260,9 +260,7 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
         manual: [{ studentId: 'st9', name: '王大明', invoiceId: 'i9' }],
       },
     });
-    expect(t.text('[data-testid="del-others"] summary')).toBe(
-      '除了上面列出的同學，其他人的學費不用改。為什麼？',
-    );
+    expect(t.text('[data-testid="del-others"] summary')).toBe('其他同學的學費不用改。為什麼？');
     const manual = t.el.querySelector('[data-testid="del-manual"]')!;
     const others = t.el.querySelector('[data-testid="del-others"]')!;
     expect(manual.compareDocumentPosition(others) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -271,6 +269,8 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
   it('沒有人要少收（只有便當、或名單是空的）也寫；沒有人工填的寫「大家的學費都不用改。」', () => {
     const meal = setup({ fix: { ...base.fix, meals: [MEAL] } });
     expect(meal.text('[data-testid="del-others"] summary')).toBe('大家的學費都不用改。為什麼？');
+    // ④ 大家都不用改時，便當那格不再加「學費不用改」
+    expect(meal.el.querySelector('[data-testid="del-meal-only"]')).toBeNull();
     TestBed.resetTestingModule();
     const empty = setup();
     expect(empty.text('[data-testid="del-others"] summary')).toBe('大家的學費都不用改。為什麼？');
@@ -279,7 +279,7 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
       fix: { ...base.fix, manual: [{ studentId: 'st9', name: '王大明', invoiceId: 'i9' }] },
     });
     expect(onlyManual.text('[data-testid="del-others"] summary')).toBe(
-      '除了上面列出的同學，其他人的學費不用改。為什麼？',
+      '其他同學的學費不用改。為什麼？',
     );
   });
 
@@ -288,6 +288,45 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
     expect(t.text('[data-testid="del-why"]')).toBe(
       '從頭到尾都有上的同學，繳的是固定的學費，少這一堂，金額也一樣。',
     );
+  });
+
+  it('①② 只有便當、班上有別人要少收或人工填：第一行寫「學費不用改，只要選便當。」；自己要少收的不寫（討論席 01-01）', () => {
+    const t = setup({
+      fix: {
+        ...base.fix,
+        rows: [ROW],
+        meals: [{ ...MEAL, studentId: 'st1', name: '陳小華' }, MEAL],
+      },
+    });
+    expect(t.text('[data-student="st2"] [data-testid="del-meal-only"]')).toBe(
+      '學費不用改，只要選便當。',
+    );
+    // ② 便當＋自己要少收的那格不寫
+    expect(t.el.querySelector('[data-student="st1"] [data-testid="del-meal-only"]')).toBeNull();
+    // ① 班上沒人要少收、但有別人是人工填的：也寫
+    TestBed.resetTestingModule();
+    const u = setup({
+      fix: {
+        ...base.fix,
+        meals: [MEAL],
+        manual: [{ studentId: 'st9', name: '王大明', invoiceId: 'i9' }],
+      },
+    });
+    expect(u.text('[data-student="st2"] [data-testid="del-meal-only"]')).toBe(
+      '學費不用改，只要選便當。',
+    );
+  });
+
+  it('③ 只有便當、但他的學費是人工填的：不寫「學費不用改」', () => {
+    const t = setup({
+      fix: {
+        ...base.fix,
+        meals: [MEAL],
+        manual: [{ studentId: 'st2', name: '張家豪', invoiceId: 'i2' }],
+      },
+    });
+    expect(t.el.querySelector('[data-student="st2"]')).not.toBeNull();
+    expect(t.el.querySelector('[data-testid="del-meal-only"]')).toBeNull();
   });
 
   it('機構照天數折算：展開寫「照天數算的，不看堂數」，名單那句寫「大家的學費都不用改。」', () => {

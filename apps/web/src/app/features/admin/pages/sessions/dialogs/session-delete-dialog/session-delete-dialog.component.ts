@@ -79,14 +79,16 @@ export class SessionDeleteDialogComponent {
     r.partial
       ? `${r.studentName}${this.termLabel(r)}沒有上滿${r.term ? '整期' : '整個月'}，所以學費是照堂數算的，這堂課也算進去了。`
       : `${r.studentName}${this.termLabel(r)}的學費，已經把這堂課算進去了。`;
-  /** 名單下面一直看得到的那句（擁有者 01-01）：有人工填的要排在那些格子後面、寫「除了上面列出的」 */
+  /** 有人要少收或有人工填的：名單下面寫「其他同學」、只有便當的那格加一句（討論席 01-01） */
+  private readonly someTuition = computed(() => this.rows().length > 0 || this.manual().length > 0);
+  private readonly manualIds = computed(() => new Set(this.manual().map((m) => m.studentId)));
+  /** 名單下面一直看得到的那句（擁有者 01-01）；排在人工填的格子後面 */
   protected readonly othersLine = computed(() =>
-    this.manual().length > 0
-      ? '除了上面列出的同學，其他人的學費不用改。'
-      : this.rows().length > 0
-        ? '其他同學的學費不用改。'
-        : '大家的學費都不用改。',
+    this.someTuition() ? '其他同學的學費不用改。' : '大家的學費都不用改。',
   );
+  /** 只有便當、沒有要少收的那格第一行「學費不用改，只要選便當。」：人工填的不寫（他的學費要看），大家都不用改時也不寫 */
+  protected readonly mealOnlyNote = (s: { studentId: string; row?: SessionFixRow }) =>
+    !s.row && this.someTuition() && !this.manualIds().has(s.studentId);
   /** 〔為什麼？〕點開的那句：照天數折算的機構優先；再看這班月繳、期繳、混著（擁有者 01-01，討論席） */
   protected readonly whyLine = computed(() => {
     const fix = this.check()?.fix;
