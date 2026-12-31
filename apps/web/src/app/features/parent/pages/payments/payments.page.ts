@@ -37,6 +37,7 @@ import { BackdropCloseDirective } from '@shared/directives/backdrop-close.direct
 import { HeightFollowDirective } from '@shared/directives/height-follow.directive';
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import { mealSheet, type MealSheet } from '@shared/utils/meal-sheet.util';
+import { signedAmount } from '@shared/utils/signed-amount.util';
 import { ChildScopeGateComponent } from '../../shared/child-scope-gate/child-scope-gate.component';
 import { ChildSwitcherComponent } from '../../shared/child-switcher/child-switcher.component';
 import { dayLabel, siblingBill } from '../../shared/pay-due.util';
@@ -275,9 +276,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   }
 
   /** 負數寫 U+2212（明細的調整項、付款紀錄的退款） */
-  protected signed(n: number): string {
-    return (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('en-US');
-  }
+  protected readonly signed = signedAmount;
 
   private hiddenAt: number | null = null;
   /** `?invoice=<id>`（課表「待繳費」的「看帳單」，#3375）：讀到那張就開它的明細，只開一次 */
