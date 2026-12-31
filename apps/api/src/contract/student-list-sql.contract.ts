@@ -306,18 +306,18 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
     await card(s.mis, new Date().toISOString(), true); // 今天發、作廢
     await card(s.unk, '2026-01-02T10:00:00+08:00', true); // 以前發、作廢
 
-    // 家長：甲有主要＋次要。乙四位（#3720）：別機構的一位（FK 不擋；標主要、建立最早、最先寫入），
-    // 本機構三位都沒標主要 —— 順序要是乙媽、乙姨（同時建立，照 id）、乙爸（較晚建立），寫入順序刻意相反。
+    // 家長：甲有主要＋次要（次要的較早建立，主要的仍要在前）。乙四位（#3720）：別機構的一位（FK 不擋；標主要、建立最早、最先寫入），
+    // 本機構三位都沒標主要 —— 順序要是乙媽、乙姨（同時建立，照 id）、乙爸（較晚建立、id 最小），寫入順序刻意相反。
     // 電話經 better-auth 建（c2）
-    const [firstId, secondId] = [crypto.randomUUID(), crypto.randomUUID()].sort();
+    const ids = [1, 2, 3].map(() => crypto.randomUUID()).sort();
     studentB = s.b;
     for (const [studentId, name, isPrimary, phone, createdAt, relationId] of [
       [s.b, '跨org家長', true, `${PHONE}99`, '2026-01-01', crypto.randomUUID()],
       [s.a, '甲爸', true, `${PHONE}01`, '2026-02-01', crypto.randomUUID()],
-      [s.a, '甲媽', false, `${PHONE}02`, '2026-02-01', crypto.randomUUID()],
-      [s.b, '乙爸', false, `${PHONE}05`, '2026-03-01', crypto.randomUUID()],
-      [s.b, '乙姨', false, `${PHONE}04`, '2026-02-01', secondId],
-      [s.b, '乙媽', false, `${PHONE}03`, '2026-02-01', firstId],
+      [s.a, '甲媽', false, `${PHONE}02`, '2026-01-15', crypto.randomUUID()],
+      [s.b, '乙爸', false, `${PHONE}05`, '2026-03-01', ids[0]],
+      [s.b, '乙姨', false, `${PHONE}04`, '2026-02-01', ids[2]],
+      [s.b, '乙媽', false, `${PHONE}03`, '2026-02-01', ids[1]],
     ] as const) {
       const { user } = (await auth.api.createUser({
         body: {
