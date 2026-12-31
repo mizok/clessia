@@ -1013,6 +1013,26 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       expect(await billed(kid.id, '2026-04')).toBeUndefined();
     });
 
+    // 這期不是「沒課」，照開；預覽行與補收提醒在提醒那張，#3469
+    it.each([
+      ['按天', 'days', 2323], // 扣 3/3–3/9：3000 × 24 ÷ 31
+      ['按堂', 'sessions', 600], // 5 堂算 1 堂：3000 × 1 ÷ 5
+    ])('3/1 上過一堂、3/2 收、3/10 恢復、其他沒排回，%s：照開', async (name, basis, amount) => {
+      const id = await klass(`上過一堂 ${name}`, '2026-06-30');
+      for (const day of ['2026-03-01', ...MAR]) await session(id, day);
+      const kid = await enroll(id);
+      await end(id, '2026-03-02', '2026-03-02');
+      on('2026-03-10');
+      await mustReopen(id, '2026-06-30', [kid.id]);
+      await q('update organizations set proration_basis = $2 where id = $1', [ctx.orgId, basis]);
+      try {
+        expect(await held(id, { periodMonth: '2026-03' })).toBe(false);
+        expect(await billed(kid.id, '2026-03')).toBe(amount);
+      } finally {
+        await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
+      }
+    });
+
     it('期繳、4/30 延到 6/30，課都還沒排：含 4 月的那期照開，整期在 5/1 之後的先不開', async () => {
       const id = await klass('期繳延長', '2026-04-30');
       const calendar = await one('insert into billing_calendars (org_id, name) values ($1, $2)', [
