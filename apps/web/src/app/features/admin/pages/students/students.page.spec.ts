@@ -431,7 +431,7 @@ describe('StudentsPage', () => {
       const { empty } = emptyFor(['basic_operations']);
       expect(empty.querySelector('button')).toBeNull();
       expect(empty.querySelector('[data-testid="empty-who"]')!.textContent).toContain(
-        '這裡還沒有學生。要加學生，請找有高級權限的人幫忙。',
+        '要加學生，請找有高級權限的人幫忙。',
       );
     });
   });
@@ -913,33 +913,34 @@ describe('StudentsPage', () => {
       expect(checkinCardsMock.print).toHaveBeenCalledWith(['s1']);
     });
 
-    it.each([
-      [['s1'], '這位學生還沒有到班卡', '第一次發卡，請找有高級權限的人來印。'],
-      [
-        ['s1', 's2'],
-        '有 2 位學生還沒有到班卡',
-        '第一次發卡，請找有高級權限的人來印。已經有卡的，您可以重印。',
-      ],
-    ])('%j 要第一次發卡而沒有權限：關掉空視窗，說要誰來印', async (studentIds, summary, detail) => {
-      const win = { document: document.implementation.createHTMLDocument(''), close: vi.fn() };
-      vi.spyOn(window, 'open').mockReturnValue(win as never);
-      const add = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');
-      checkinCardsMock.print.mockReturnValue(
-        throwError(
-          () =>
-            new HttpErrorResponse({
-              status: 403,
-              error: { code: 'NEEDS_MANAGE_STUDENTS', studentIds },
-            }),
-        ),
-      );
+    it.each([[['s1']], [['s1', 's2']]])(
+      '%j 要第一次發卡而沒有權限：關掉空視窗，說幾位、要誰來印',
+      async (studentIds) => {
+        const win = { document: document.implementation.createHTMLDocument(''), close: vi.fn() };
+        vi.spyOn(window, 'open').mockReturnValue(win as never);
+        const add = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');
+        checkinCardsMock.print.mockReturnValue(
+          throwError(
+            () =>
+              new HttpErrorResponse({
+                status: 403,
+                error: { code: 'NEEDS_MANAGE_STUDENTS', studentIds },
+              }),
+          ),
+        );
 
-      (component as any).printCards([student]);
-      await vi.waitFor(() =>
-        expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary, detail })),
-      );
-      expect(win.close).toHaveBeenCalled();
-    });
+        (component as any).printCards([student]);
+        await vi.waitFor(() =>
+          expect(add).toHaveBeenCalledWith(
+            expect.objectContaining({
+              summary: `有 ${studentIds.length} 位學生還沒有到班卡`,
+              detail: '第一次發卡，請找有高級權限的人來印。已經有卡的，您可以重印。',
+            }),
+          ),
+        );
+        expect(win.close).toHaveBeenCalled();
+      },
+    );
 
     it('印卡回 409 不用到班卡：關掉空視窗，說這位學生不用發卡與原因，不是「印卡失敗」（#3241）', async () => {
       const win = { document: document.implementation.createHTMLDocument(''), close: vi.fn() };

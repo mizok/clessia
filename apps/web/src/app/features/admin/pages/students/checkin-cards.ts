@@ -28,8 +28,8 @@ export function printFailureMessage(err: unknown): { summary: string; detail: st
   if (body?.['code'] === 'NEEDS_MANAGE_STUDENTS') {
     const n = Array.isArray(body['studentIds']) ? body['studentIds'].length : 0;
     return {
-      summary: n === 1 ? '這位學生還沒有到班卡' : `有 ${n} 位學生還沒有到班卡`,
-      detail: '第一次發卡，請找有高級權限的人來印。' + (n === 1 ? '' : '已經有卡的，您可以重印。'),
+      summary: `有 ${n} 位學生還沒有到班卡`,
+      detail: '第一次發卡，請找有高級權限的人來印。已經有卡的，您可以重印。',
     };
   }
   if (body?.['code'] === 'STUDENT_INACTIVE') {
