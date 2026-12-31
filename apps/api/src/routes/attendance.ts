@@ -587,6 +587,7 @@ app.openapi(
         description: '建立的出勤紀錄',
         content: { 'application/json': { schema: AttendanceRecordSchema } },
       },
+      404: { description: '找不到課堂，或這個學生不在這堂課的名單上' },
       409: { description: '這堂課已停課' },
       500: { description: '伺服器錯誤' },
     },
@@ -599,14 +600,14 @@ app.openapi(
 
     const roles = c.get('roles') ?? [];
 
-    const { data: ev } = (await supabase
+    const { data: ev, error: evError } = (await supabase
       .from('events')
       .select(
         'event_date, start_time, end_time, campus_id, sessions(id, class_id, status, attendee_ids)',
       )
       .eq('id', body.eventId)
       .eq('org_id', orgId)
-      .single()) as PostgrestSingleResponse<{
+      .maybeSingle()) as PostgrestSingleResponse<{
       event_date: string;
       start_time: string | null;
       end_time: string | null;
@@ -620,9 +621,10 @@ app.openapi(
             attendee_ids: string[] | null;
           }>
         | null;
-    }>;
+    } | null>;
 
-    if (!ev) return c.json({ error: '找不到課堂或無權限', message: undefined }, 500);
+    if (evError) return c.json({ error: '讀取課堂失敗', message: evError.message }, 500);
+    if (!ev) return c.json({ error: '找不到課堂', code: 'NOT_FOUND' }, 404);
 
     // 分校範圍（#966）：老師的範圍在下面；受限的管理員在這裡。出勤是扣堂上游
     if (
