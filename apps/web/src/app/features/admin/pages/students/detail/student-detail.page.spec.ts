@@ -1015,6 +1015,20 @@ describe('StudentDetailPage', () => {
       expect(labels).toEqual(['補登到班']);
     });
 
+    it('沒有收款鈕：帳單沒讀，主要行動是登記請假', async () => {
+      const el = await render(['basic_operations']);
+      const c = fixture.componentInstance as unknown as {
+        primaryAction: () => { label: string };
+        secondaryAction: () => unknown;
+      };
+      expect(c.primaryAction().label).toBe('登記請假');
+      expect(c.secondaryAction()).toBeNull();
+      expect(el.textContent).not.toContain('收款');
+      expect(
+        TestBed.inject(HttpTestingController).match((r) => r.url.includes('/api/invoices')),
+      ).toHaveLength(0);
+    });
+
     it('高級照舊全部都有', async () => {
       const text = (await render(['basic_operations', 'manage_students', 'manage_courses']))
         .textContent!;

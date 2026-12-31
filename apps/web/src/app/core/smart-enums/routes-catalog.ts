@@ -330,9 +330,7 @@ export class RoutesCatalog {
     true,
     NavigationGroup.ADMIN_STUDENT_AFFAIRS,
   );
-  // 沒有 permission：後端的 mount 是 `['admin', 'teacher']`，只有角色沒有 permission
-  // （`apps/api/src/index.ts`）。掛一個後端不檢查的 permissionGuard 只會得到
-  // 「選單藏起來但直接打網址就進得去」。見 kb/wiki/architecture/admin-contact-book-page.md
+  // 普通以上都進得去（#3705）。後端寫入門檻是 basic_operations，讀取只看角色（老師也走同一支）
   public static readonly ADMIN_CONTACT_BOOK = this.registerAdmin(
     'basic_operations',
     'contact-book',

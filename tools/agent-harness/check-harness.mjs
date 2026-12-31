@@ -25,6 +25,7 @@ import {
 } from './lib/scss-contrast.mjs';
 import { countDesktopFirst, desktopFirstFiles } from './lib/mobile-first.mjs';
 import { orphanModuleImports } from './lib/orphan-imports.mjs';
+import { permissionLevelProblem } from './lib/permission-levels.mjs';
 import { destructivePrimaryActions, headerActionButtons } from './lib/page-actions.mjs';
 import { matchWriteRules } from './lib/rules.mjs';
 import { crossFeatureImports, layerImportsIntoFeatures } from './lib/feature-boundaries.mjs';
@@ -519,27 +520,11 @@ if (existsSync(apiIndex) && existsSync(permissionsFile)) {
             '      少一個值＝那個權限不屬於任何一級＝沒有人給得出來',
         );
       }
-      // 普通／高級的分級同一份（#3705）：分得不一樣，畫面給出去的那組就跟 API 認的對不上
-      const levels = (source) => {
-        const at = source.indexOf('export const PERMISSION_LEVEL');
-        return at === -1
-          ? ''
-          : [
-              ...source
-                .slice(at, source.indexOf('};', at))
-                .matchAll(/^  ([a-z_]+): '(basic|advanced|owner)'/gm),
-            ]
-              .map(([, permission, level]) => `${permission}=${level}`)
-              .join(', ');
-      };
-      const apiLevels = levels(readFileSync(join(ROOT, 'apps/api/src/lib/permissions.ts'), 'utf8'));
-      if (apiLevels !== levels(webSource)) {
-        fail(
-          '前端與 API 的權限分級（PERMISSION_LEVEL）不一致（#3705）：\n' +
-            `      API：${apiLevels || '（沒有）'}\n` +
-            `      web：${levels(webSource) || '（沒有）'}`,
-        );
-      }
+      const levelProblem = permissionLevelProblem(
+        readFileSync(join(ROOT, 'apps/api/src/lib/permissions.ts'), 'utf8'),
+        webSource,
+      );
+      if (levelProblem) fail(levelProblem);
     }
   }
 
