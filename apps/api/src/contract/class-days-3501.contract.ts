@@ -370,6 +370,13 @@ run('按天折算看班的起訖日（#3501）', () => {
       d('02-28'),
     ]);
     try {
+      // 重開過、這期還沒排課：先不開（#3469）；排了才收，金額照天數
+      expect(await batch()).toBe(0);
+      await q(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, $3, '18:00', '20:00', 'scheduled', 'unassigned')`,
+        [ctx.orgId, classId, d('02-16')],
+      );
       expect(await batch()).toBe(2036);
     } finally {
       await q('update billing_periods set start_date = $2, end_date = $3 where id = $1', [

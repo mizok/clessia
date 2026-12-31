@@ -31,7 +31,20 @@ import {
 import { planBatchUpdateTime } from '../domain/session-assignment/batch-update-time-planner';
 import { toWeekdayFromString } from '../domain/session-assignment/time-utils';
 import { inChunks } from '../lib/in-chunks';
-import { writeSessionBatch } from '../lib/session-batch-write';
+import {
+  isDeadlock,
+  previewSessionMeals,
+  SESSIONS_BUSY,
+  writeSessionBatch,
+  type SessionUpdate,
+} from '../lib/session-batch-write';
+import {
+  mealAuditDetails,
+  MealsChangedError,
+  type SessionDayChange,
+  type SessionMealChoice,
+  type SessionMealPlan,
+} from '../lib/session-meals';
 import { noticeRefundTwice, noticeWaivedAttended } from '../lib/waived-attended';
 import {
   backfillMovedSessions,
@@ -43,6 +56,7 @@ import {
   toSlot,
 } from '../lib/session-move-attendance';
 import type { Context } from 'hono';
+import type { Pool } from 'pg';
 import {
   createMakeupSessionInTx,
   designateMakeupInTx,
@@ -339,9 +353,53 @@ const SessionChangesResponseSchema = z
   })
   .openapi('SessionChangesResponse');
 
+/** 停課、調課、恢復上課那天的餐（#3479）：預覽列出來的每一份都要選到，少一份多一份都回 409 */
+const MealIdsSchema = z.array(DbUuidSchema).max(10000).default([]);
+const SessionMealChoiceSchema = z
+  .object({
+    cancel: MealIdsSchema,
+    keep: MealIdsSchema,
+    restore: MealIdsSchema,
+    drop: MealIdsSchema,
+  })
+  .openapi('SessionMealChoice');
+
+const SessionMealSchema = z.object({
+  mealId: z.string(),
+  studentId: z.string(),
+  studentName: z.string(),
+  date: DateSchema,
+  today: z.boolean(),
+  classId: z.string(),
+  /** 只來試聽的：不會收到課務通知，要請行政自己通知 */
+  trialOnly: z.boolean(),
+  /** 餐訂在哪一校；別校的也列，已開帳的別校餐要請那校處理 */
+  campusName: z.string(),
+});
+const SessionMealPlanSchema = z
+  .object({
+    /** 那天沒課了、可以取消的；`elsewhere`＝那天還有課的別校 */
+    cancellable: z.array(SessionMealSchema.extend({ elsewhere: z.array(z.string()) })),
+    /** 已經開進帳單，這裡不動 */
+    billed: z.array(SessionMealSchema),
+    /** 之前因為沒課取消、現在又有課的 */
+    restorable: z.array(
+      // `restoreCampusName`＝選訂回的話會訂在哪一校
+      SessionMealSchema.extend({ onLeave: z.boolean(), restoreCampusName: z.string() }),
+    ),
+  })
+  .openapi('SessionMealPlan');
+
+/** 單堂停課、調課：`dryRun` 只列那天的餐，什麼都不寫 */
+const MealFields = {
+  dryRun: z.boolean().optional(),
+  meals: SessionMealChoiceSchema.optional(),
+};
+
 const CancelSessionBodySchema = z
   .object({
     reason: z.string().max(500).optional().openapi({ description: '停課原因' }),
+    ...MealFields,
   })
   .openapi('CancelSessionBody');
 
@@ -358,6 +416,7 @@ const RescheduleSessionBodySchema = z
     newStartTime: TimeSchema,
     newEndTime: TimeSchema,
     reason: z.string().max(500).optional().openapi({ description: '調課原因' }),
+    ...MealFields,
   })
   .openapi('RescheduleSessionBody');
 
@@ -403,10 +462,13 @@ const BatchUpdateTimeBodySchema = BatchSessionTargetSchema.extend({
 }).openapi('SessionBatchUpdateTimeBody');
 
 const BatchCancelBodySchema = BatchSessionTargetSchema.extend({
+  meals: SessionMealChoiceSchema.optional(),
   reason: z.string().max(500).optional(),
 }).openapi('SessionBatchCancelBody');
 
-const BatchUncancelBodySchema = BatchSessionTargetSchema.openapi('SessionBatchUncancelBody');
+const BatchUncancelBodySchema = BatchSessionTargetSchema.extend({
+  meals: SessionMealChoiceSchema.optional(),
+}).openapi('SessionBatchUncancelBody');
 
 const BatchSessionConflictSchema = z
   .object({
@@ -440,8 +502,15 @@ const BatchSessionActionResultSchema = z
     dryRun: z.boolean(),
     /** 只有復課會帶：出勤回補失敗幾位（#3229）。沒帶＝沒有失敗；null＝有失敗但不知道幾位 */
     attendanceBackfillFailed: z.number().int().nullable().optional(),
+    /** 停課、調課、恢復上課的預覽才帶：那天的餐（#3479） */
+    meals: SessionMealPlanSchema.optional(),
   })
   .openapi('SessionBatchActionResult');
+
+/** 單堂停課、調課：預覽時帶那天的餐 */
+const SingleSessionResultSchema = z
+  .object({ success: z.boolean(), meals: SessionMealPlanSchema.optional() })
+  .openapi('SingleSessionResult');
 
 const SuccessResponseSchema = z
   .object({
@@ -933,10 +1002,12 @@ export function buildBatchSessionChangeInserts(input: BatchSessionChangeInsertIn
 
 const app = new OpenAPIHono<AppEnv>();
 
+type WriteOutcome<T> = { readonly failed: Response } | { readonly failed: null; readonly value: T };
+
 /**
- * 課堂批次的寫入（#2232）：改課堂＋流水同一筆交易、id 不進 URL（`lib/session-batch-write.ts`）。
- * 成功回 `null`；失敗回要送出的回應 —— 池不在 500（不退回非交易的舊寫法，pg-pool-writes 規則 6）、
- * `23505` 同班同時段撞堂 409、其他 500。整筆已回滾，不用補償。
+ * 課堂批次的寫入（#2232）：改課堂＋流水（與那天的餐，#3479）同一筆交易、id 不進 URL
+ * （`lib/session-batch-write.ts`）。失敗時 `failed` 是要送出的回應 —— 池不在 500（不退回非交易的舊寫法，
+ * pg-pool-writes 規則 6）、`23505` 同班同時段撞堂 409、餐跟行政看到的不一樣 409、其他 500。整筆已回滾，不用補償。
  */
 async function runSessionBatchWrite(
   c: Context<AppEnv>,
@@ -944,24 +1015,79 @@ async function runSessionBatchWrite(
   write: Parameters<typeof writeSessionBatch>[2],
   label: string,
   failCode = 'WRITE_FAILED',
-): Promise<Response | null> {
-  const pool = c.get('auth')?.pool;
-  if (!pool) return c.json({ error: '資料庫連線不可用', code: 'POOL_UNAVAILABLE' }, 500);
-  try {
-    const reverted = await writeSessionBatch(pool, orgId, write);
+): Promise<WriteOutcome<SessionMealPlan | null>> {
+  return poolOutcome(c, label, failCode, async (pool) => {
+    const { reverted, meals } = await writeSessionBatch(pool, orgId, write);
     await noticeWaivedAttended(c.get('supabase'), orgId, reverted);
-    return null;
+    return meals;
+  });
+}
+
+/** 停課、調課、恢復上課的預覽：那天的餐（#3479）。沒有要改的堂就不用開交易 */
+async function runMealPreview(
+  c: Context<AppEnv>,
+  updates: readonly SessionUpdate[],
+  days: readonly SessionDayChange[],
+): Promise<WriteOutcome<SessionMealPlan>> {
+  if (days.length === 0) {
+    return { failed: null, value: { cancellable: [], billed: [], restorable: [] } };
+  }
+  return poolOutcome(c, 'meal-preview', 'PREVIEW_FAILED', (pool) =>
+    previewSessionMeals(pool, c.get('orgId'), {
+      updates,
+      today: getCurrentTaipeiDateString(),
+      days,
+    }),
+  );
+}
+
+async function poolOutcome<T>(
+  c: Context<AppEnv>,
+  label: string,
+  failCode: string,
+  run: (pool: Pool) => Promise<T>,
+): Promise<WriteOutcome<T>> {
+  const pool = c.get('auth')?.pool;
+  if (!pool) {
+    return { failed: c.json({ error: '資料庫連線不可用', code: 'POOL_UNAVAILABLE' }, 500) };
+  }
+  try {
+    return { failed: null, value: await run(pool) };
   } catch (err) {
+    if (err instanceof MealsChangedError) {
+      return { failed: c.json({ error: err.message, code: 'MEALS_CHANGED' }, 409) };
+    }
     console.error(
       `[sessions/${label}] 寫入失敗（已回滾）:`,
       err instanceof Error ? err.message : err,
     );
     if ((err as { code?: string }).code === '23505') {
-      return c.json({ error: '同班級於此時段已有課堂', code: 'CLASS_CONFLICT' }, 409);
+      return { failed: c.json({ error: '同班級於此時段已有課堂', code: 'CLASS_CONFLICT' }, 409) };
     }
-    return c.json({ error: '寫入失敗，課堂沒有更動', code: failCode }, 500);
+    if (isDeadlock(err)) return { failed: c.json(SESSIONS_BUSY, 409) };
+    return { failed: c.json({ error: '寫入失敗，課堂沒有更動', code: failCode }, 500) };
   }
 }
+
+/** 行政選的餐：沒帶就不動餐（畫面還沒接的入口） */
+const mealWrite = (
+  batchId: string,
+  choice: SessionMealChoice | undefined,
+  days: readonly SessionDayChange[],
+) => (choice ? { batchId, today: getCurrentTaipeiDateString(), days, choice } : undefined);
+
+const mealAudit = (
+  batchId: string,
+  plan: SessionMealPlan | null,
+  choice: SessionMealChoice | undefined,
+) => (plan && choice ? { meals: mealAuditDetails(batchId, plan, choice) } : {});
+
+/** 一堂在哪一天、幾點 */
+const daySlot = (s: { session_date: string; start_time: string; end_time: string }) => ({
+  date: s.session_date,
+  start: s.start_time,
+  end: s.end_time,
+});
 
 /**
  * `endedOnly` 撈候選集合時的上限 —— 跟 `attendance.ts` 的
@@ -2833,7 +2959,7 @@ const cancelSessionRoute = createRoute({
       description: '成功',
       content: {
         'application/json': {
-          schema: SuccessResponseSchema,
+          schema: SingleSessionResultSchema,
         },
       },
     },
@@ -2846,7 +2972,7 @@ const cancelSessionRoute = createRoute({
       },
     },
     409: {
-      description: '課堂狀態不可停課',
+      description: '課堂狀態不可停課；或訂餐剛有變動（MEALS_CHANGED）',
       content: {
         'application/json': {
           schema: ErrorSchema,
@@ -2887,25 +3013,28 @@ app.openapi(cancelSessionRoute, async (c) => {
     );
   }
 
-  const { data: updatedSession, error: updateError } = await supabase
-    .from('sessions')
-    .update({ status: 'cancelled' })
-    .eq('id', id)
-    .eq('org_id', orgId)
-    .select('id')
-    .maybeSingle();
-
-  if (updateError) {
-    return c.json({ error: updateError.message, code: 'DB_ERROR' }, 500);
-  }
-  if (!updatedSession) {
-    return c.json({ error: '課堂不存在', code: 'NOT_FOUND' }, 404);
+  const updates = [{ ids: [id], set: { status: 'cancelled' } }];
+  const days: SessionDayChange[] = [
+    {
+      sessionId: id,
+      from: {
+        date: sessionState.sessionDate,
+        start: sessionState.startTime,
+        end: sessionState.endTime,
+      },
+      to: null,
+    },
+  ];
+  if (body.dryRun) {
+    const preview = await runMealPreview(c, updates, days);
+    if (preview.failed) return preview.failed as never;
+    return c.json({ success: true, meals: preview.value }, 200);
   }
 
   const actorName = await loadDisplayName(supabase, orgId, userId);
-
-  const { error: insertError } = await supabase.from('schedule_changes').insert(
-    buildSingleSessionChangeInsert({
+  const batchId = crypto.randomUUID();
+  const change = {
+    ...buildSingleSessionChangeInsert({
       orgId,
       sessionId: id,
       changeType: 'cancellation',
@@ -2913,14 +3042,20 @@ app.openapi(cancelSessionRoute, async (c) => {
       createdByName: actorName,
       reason: body.reason ?? null,
     }),
+    // 單堂也有批號：取消的餐記同一顆，恢復上課才認得（#3479）
+    batch_id: batchId,
+  };
+  // 停課、流水、餐同一筆交易（#3479）
+  const written = await runSessionBatchWrite(
+    c,
+    orgId,
+    { updates, changes: [change], meals: mealWrite(batchId, body.meals, days) },
+    'cancel',
   );
-
-  if (insertError) {
-    return c.json({ error: insertError.message, code: 'DB_ERROR' }, 500);
-  }
+  if (written.failed) return written.failed as never; // 409／500，見 runSessionBatchWrite
 
   // #1693：通知任課老師（業務與流水都寫成功之後；背景跑、失敗只記 log）
-  await queueScheduleChangeNotice(c, [{ session_id: id, change_type: 'cancellation' }]);
+  await queueScheduleChangeNotice(c, [change]);
 
   logAudit(
     supabase,
@@ -2936,7 +3071,10 @@ app.openapi(cancelSessionRoute, async (c) => {
         startTime: sessionState.startTime,
       }),
       action: 'cancel_session',
-      details: { reason: body.reason ?? null },
+      details: {
+        reason: body.reason ?? null,
+        ...mealAudit(batchId, written.value, body.meals),
+      },
     },
     waitUntilFrom(c),
   );
@@ -3255,7 +3393,7 @@ const rescheduleSessionRoute = createRoute({
       description: '成功',
       content: {
         'application/json': {
-          schema: SuccessResponseSchema,
+          schema: SingleSessionResultSchema,
         },
       },
     },
@@ -3276,7 +3414,7 @@ const rescheduleSessionRoute = createRoute({
       },
     },
     409: {
-      description: '課堂狀態不可調整或發生排程衝突',
+      description: '課堂狀態不可調整、發生排程衝突，或訂餐剛有變動（MEALS_CHANGED）',
       content: {
         'application/json': {
           schema: ErrorSchema,
@@ -3398,45 +3536,64 @@ app.openapi(rescheduleSessionRoute, async (c) => {
     return c.json({ error: '老師於此時段已有其他課堂', code: 'TEACHER_CONFLICT' }, 409);
   }
 
-  const actorName = await loadDisplayName(supabase, orgId, userId);
+  const updates = [
+    {
+      ids: [id],
+      set: { session_date: body.newSessionDate, start_time: newStartTime, end_time: newEndTime },
+    },
+  ];
+  const days: SessionDayChange[] = [
+    {
+      sessionId: id,
+      from: {
+        date: sessionState.sessionDate,
+        start: sessionState.startTime,
+        end: sessionState.endTime,
+      },
+      to: { date: body.newSessionDate, start: newStartTime, end: newEndTime },
+    },
+  ];
+  if (body.dryRun) {
+    const preview = await runMealPreview(c, updates, days);
+    if (preview.failed) return preview.failed as never;
+    return c.json({ success: true, meals: preview.value }, 200);
+  }
 
-  // 改課堂、請假重算、流水同一筆交易（#3238）；改到別天時出勤由觸發器清掉
-  const failed = await runSessionBatchWrite(
+  const actorName = await loadDisplayName(supabase, orgId, userId);
+  const batchId = crypto.randomUUID();
+  const change = {
+    ...buildSingleSessionChangeInsert({
+      orgId,
+      sessionId: id,
+      changeType: 'reschedule',
+      sessionState,
+      createdByName: actorName,
+      reason: body.reason ?? null,
+      newSessionDate: body.newSessionDate,
+      newStartTime,
+      newEndTime,
+    }),
+    // 單堂也有批號：取消的餐記同一顆（#3479）
+    batch_id: batchId,
+  };
+
+  // 改課堂、請假重算、流水、餐同一筆交易（#3238、#3479）；改到別天時出勤由觸發器清掉
+  const written = await runSessionBatchWrite(
     c,
     orgId,
     {
-      updates: [
-        {
-          ids: [id],
-          set: {
-            session_date: body.newSessionDate,
-            start_time: newStartTime,
-            end_time: newEndTime,
-          },
-        },
-      ],
+      updates,
       moved: { recordedBy: userId, before: [before] },
-      changes: [
-        buildSingleSessionChangeInsert({
-          orgId,
-          sessionId: id,
-          changeType: 'reschedule',
-          sessionState,
-          createdByName: actorName,
-          reason: body.reason ?? null,
-          newSessionDate: body.newSessionDate,
-          newStartTime,
-          newEndTime,
-        }),
-      ],
+      changes: [change],
+      meals: mealWrite(batchId, body.meals, days),
     },
     'reschedule',
   );
-  if (failed) return failed as never; // 409／500，見 runSessionBatchWrite
+  if (written.failed) return written.failed as never; // 409／500，見 runSessionBatchWrite
   await backfillMovedSessions(supabase, orgId, [{ id, newDate: body.newSessionDate }]);
 
   // #1693：通知任課老師（業務與流水都寫成功之後；背景跑、失敗只記 log）
-  await queueScheduleChangeNotice(c, [{ session_id: id, change_type: 'reschedule' }]);
+  await queueScheduleChangeNotice(c, [change]);
 
   logAudit(
     supabase,
@@ -3461,6 +3618,7 @@ app.openapi(rescheduleSessionRoute, async (c) => {
           body.newSessionDate === sessionState.sessionDate
             ? []
             : clearedAttendanceDetails([id], attendance.of),
+        ...mealAudit(batchId, written.value, body.meals),
       },
     },
     waitUntilFrom(c),
@@ -3812,7 +3970,7 @@ app.openapi(batchAssignTeacherRoute, async (c) => {
 
   if (!dryRun && updatedIds.length > 0) {
     // 這支不寫流水（#1100 §2）；寫入走池、id 不進 URL（#2232）
-    const failed = await runSessionBatchWrite(
+    const { failed } = await runSessionBatchWrite(
       c,
       orgId,
       {
@@ -4120,7 +4278,7 @@ app.openapi(batchSubstituteRoute, async (c) => {
       operation_source: 'batch' as const,
       batch_id: batchId,
     }));
-    const failed = await runSessionBatchWrite(
+    const { failed } = await runSessionBatchWrite(
       c,
       orgId,
       {
@@ -4398,7 +4556,7 @@ app.openapi(batchUpdateTimeRoute, async (c) => {
     });
 
     // 改時間＋流水同一筆交易（#2232）
-    const failed = await runSessionBatchWrite(
+    const { failed } = await runSessionBatchWrite(
       c,
       orgId,
       {
@@ -4474,6 +4632,7 @@ const BatchRescheduleBodySchema = BatchSessionTargetSchema.extend({
   startTime: TimeSchema.optional(),
   endTime: TimeSchema.optional(),
   reason: z.string().max(500).optional(),
+  meals: SessionMealChoiceSchema.optional(),
 }).openapi('SessionBatchRescheduleBody');
 
 const BatchRescheduleResultSchema = BatchSessionActionResultSchema.extend({
@@ -4726,36 +4885,51 @@ app.openapi(batchRescheduleRoute, async (c) => {
   ).length;
   const skipped = uniqueSessionIds.length - processableIds.length;
 
+  const groupBy = (key: (t: (typeof processable)[number]) => string) => {
+    const groups = new Map<string, string[]>();
+    for (const t of processable) {
+      const k = key(t);
+      groups.set(k, [...(groups.get(k) ?? []), t.id]);
+    }
+    return groups;
+  };
+  const slotKey = (date: string, start: string, end: string) =>
+    `${date}|${normalizeTime(start)}|${normalizeTime(end)}`;
+
+  // 分組搬，同一筆交易裡依序執行（#2232；原本逐組 REST、失敗就逐組搬回）。
+  //
+  // **順序是設計的一部分**（二讀抓到的）：sessions 有 UNIQUE (class_id, session_date, start_time)，
+  // 而 UPDATE 是逐組發的、每一句當下就檢查唯一鍵。整期往後挪一天時，若先搬 A（10/21→10/22）而 B 還在
+  // 10/22，就撞唯一鍵 → 整批回滾 409 —— dryRun 說可以、實寫偶發失敗，取決於 processable 剛好是什麼順序。
+  // 所以照落點排：**往後挪由晚到早、往前挪由早到晚**，鏈上的下一個位置一定先空出來。
+  // 互擋的鏈只會出現在 dayOffset（全批同方向）；targetWeekday 的落點在同一週內，
+  // 同班同時段兩堂落到同一天會被 planner 判 class_conflict，鏈接不起來 —— 照早到晚即可。
+  // ponytail: 兩堂互換位置（A→B 的位置、B→A 的位置）這種環排不出順序，會撞唯一鍵 409、整批回滾
+  const groups = [
+    ...groupBy((t) => {
+      const l = landing.get(t.id)!;
+      return slotKey(l.date, l.start, l.end);
+    }),
+  ].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  if ((body.dayOffset ?? 0) > 0) groups.reverse();
+  const updates = groups.map(([key, ids]) => {
+    const [session_date, start_time, end_time] = key.split('|');
+    return { ids, set: { session_date, start_time, end_time } };
+  });
+  const days: SessionDayChange[] = processable.map((t) => ({
+    sessionId: t.id,
+    from: daySlot(t),
+    to: landing.get(t.id)!,
+  }));
+  let meals: SessionMealPlan | undefined;
+  if (dryRun) {
+    const preview = await runMealPreview(c, updates, days);
+    if (preview.failed) return preview.failed as never;
+    meals = preview.value;
+  }
+
   if (!dryRun && processable.length > 0) {
-    const groupBy = (key: (t: (typeof processable)[number]) => string) => {
-      const groups = new Map<string, string[]>();
-      for (const t of processable) {
-        const k = key(t);
-        groups.set(k, [...(groups.get(k) ?? []), t.id]);
-      }
-      return groups;
-    };
-    const slotKey = (date: string, start: string, end: string) =>
-      `${date}|${normalizeTime(start)}|${normalizeTime(end)}`;
-
-    // ① 分組搬，同一筆交易裡依序執行（#2232；原本逐組 REST、失敗就逐組搬回）。
-    //
-    // **順序是設計的一部分**（二讀抓到的）：sessions 有 UNIQUE (class_id, session_date, start_time)，
-    // 而 UPDATE 是逐組發的、每一句當下就檢查唯一鍵。整期往後挪一天時，若先搬 A（10/21→10/22）而 B 還在
-    // 10/22，就撞唯一鍵 → 整批回滾 409 —— dryRun 說可以、實寫偶發失敗，取決於 processable 剛好是什麼順序。
-    // 所以照落點排：**往後挪由晚到早、往前挪由早到晚**，鏈上的下一個位置一定先空出來。
-    // 互擋的鏈只會出現在 dayOffset（全批同方向）；targetWeekday 的落點在同一週內，
-    // 同班同時段兩堂落到同一天會被 planner 判 class_conflict，鏈接不起來 —— 照早到晚即可。
-    // ponytail: 兩堂互換位置（A→B 的位置、B→A 的位置）這種環排不出順序，會撞唯一鍵 409、整批回滾
-    const groups = [
-      ...groupBy((t) => {
-        const l = landing.get(t.id)!;
-        return slotKey(l.date, l.start, l.end);
-      }),
-    ].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    if ((body.dayOffset ?? 0) > 0) groups.reverse();
-
-    // ② 逐堂寫流水（同一次呼叫共用一顆 batch_id，#1195），跟搬移同一筆交易
+    // 逐堂寫流水（同一次呼叫共用一顆 batch_id，#1195），跟搬移同一筆交易
     const batchId = crypto.randomUUID();
     const actorName = await loadDisplayName(supabase, orgId, userId);
     const changeRows = processable.map((t) => {
@@ -4776,21 +4950,19 @@ app.openapi(batchRescheduleRoute, async (c) => {
         batch_id: batchId,
       };
     });
-    const failed = await runSessionBatchWrite(
+    const written = await runSessionBatchWrite(
       c,
       orgId,
       {
-        updates: groups.map(([key, ids]) => {
-          const [session_date, start_time, end_time] = key.split('|');
-          return { ids, set: { session_date, start_time, end_time } };
-        }),
+        updates,
         changes: changeRows,
         moved: { recordedBy: userId, before: processable.map(toSlot) },
+        meals: mealWrite(batchId, body.meals, days),
       },
       'batch-reschedule',
       'RESCHEDULE_UPDATE_FAILED',
     );
-    if (failed) return failed as never; // 409／500，見 runSessionBatchWrite
+    if (written.failed) return written.failed as never; // 409／500，見 runSessionBatchWrite
 
     await backfillMovedSessions(
       supabase,
@@ -4817,6 +4989,7 @@ app.openapi(batchRescheduleRoute, async (c) => {
           targetWeekday: body.targetWeekday ?? null,
           // 改到別天清掉的原點名紀錄（#3238）
           clearedAttendance: clearedAttendanceDetails(changingDayIds, attendance.of),
+          ...mealAudit(batchId, written.value, body.meals),
         },
       },
       waitUntilFrom(c),
@@ -4832,6 +5005,7 @@ app.openapi(batchRescheduleRoute, async (c) => {
       planned,
       attendanceClearedCount,
       dryRun,
+      meals,
     },
     200,
   );
@@ -4962,37 +5136,52 @@ app.openapi(batchCancelRoute, async (c) => {
   const updated = processableIds.length;
   const skipped = conflicts.length + missingCount;
 
+  const processable = targetSessions.filter((session) => processableIds.includes(session.id));
+  const updates = [{ ids: processableIds, set: { status: 'cancelled' } }];
+  const days: SessionDayChange[] = processable.map((session) => ({
+    sessionId: session.id,
+    from: daySlot(session),
+    to: null,
+  }));
+  let meals: SessionMealPlan | undefined;
+  if (dryRun) {
+    const preview = await runMealPreview(c, updates, days);
+    if (preview.failed) return preview.failed as never;
+    meals = preview.value;
+  }
+
+  let mealDetails: Record<string, unknown> = {};
   if (!dryRun && updated > 0) {
+    const batchId = crypto.randomUUID();
     const actorName = await loadDisplayName(supabase, orgId, userId);
 
     const changeRows = buildBatchSessionChangeInserts({
       orgId,
-      batchId: crypto.randomUUID(),
+      batchId,
       createdByName: actorName,
       changeType: 'cancellation',
-      sessionStates: targetSessions
-        .filter((session) => processableIds.includes(session.id))
-        .map((session) => ({
-          sessionId: session.id,
-          assignmentStatus: session.teacher_id ? 'assigned' : 'unassigned',
-          status: session.status,
-          classId: session.class_id,
-          sessionDate: session.session_date,
-          startTime: session.start_time,
-          endTime: session.end_time,
-          teacherId: session.teacher_id,
-          teacherName: null,
-        })),
+      sessionStates: processable.map((session) => ({
+        sessionId: session.id,
+        assignmentStatus: session.teacher_id ? 'assigned' : 'unassigned',
+        status: session.status,
+        classId: session.class_id,
+        sessionDate: session.session_date,
+        startTime: session.start_time,
+        endTime: session.end_time,
+        teacherId: session.teacher_id,
+        teacherName: null,
+      })),
       reason: body.reason ?? null,
     });
-    // 停課＋流水同一筆交易（#2232）
-    const failed = await runSessionBatchWrite(
+    // 停課＋流水＋餐同一筆交易（#2232、#3479）
+    const written = await runSessionBatchWrite(
       c,
       orgId,
-      { updates: [{ ids: processableIds, set: { status: 'cancelled' } }], changes: changeRows },
+      { updates, changes: changeRows, meals: mealWrite(batchId, body.meals, days) },
       'batch-cancel',
     );
-    if (failed) return failed as never; // 409／500，見 runSessionBatchWrite
+    if (written.failed) return written.failed as never; // 409／500，見 runSessionBatchWrite
+    mealDetails = mealAudit(batchId, written.value, body.meals);
 
     // #1693：通知任課老師（業務與流水都寫成功之後；背景跑、失敗只記 log）
     await queueScheduleChangeNotice(c, changeRows);
@@ -5011,6 +5200,7 @@ app.openapi(batchCancelRoute, async (c) => {
           requested: uniqueSessionIds.length,
           updated,
           skipped,
+          ...mealDetails,
         },
       },
       waitUntilFrom(c),
@@ -5024,6 +5214,7 @@ app.openapi(batchCancelRoute, async (c) => {
       processableIds,
       conflicts,
       dryRun,
+      meals,
     },
     200,
   );
@@ -5338,6 +5529,21 @@ app.openapi(batchUncancelRoute, async (c) => {
   const updated = processableIds.length;
   const skipped = conflicts.length + missingCount;
 
+  const days: SessionDayChange[] = targetSessions
+    .filter((session) => processableIds.includes(session.id))
+    .map((session) => ({ sessionId: session.id, from: null, to: daySlot(session) }));
+  let meals: SessionMealPlan | undefined;
+  if (dryRun) {
+    const preview = await runMealPreview(
+      c,
+      [{ ids: processableIds, set: { status: 'scheduled' } }],
+      days,
+    );
+    if (preview.failed) return preview.failed as never;
+    meals = preview.value;
+  }
+
+  let mealDetails: Record<string, unknown> = {};
   let attendanceBackfillFailed: number | null | undefined;
   if (!dryRun && updated > 0) {
     // 驗證老師狀態：收集 processableIds 對應課堂中有 teacher_id 的老師
@@ -5375,9 +5581,10 @@ app.openapi(batchUncancelRoute, async (c) => {
 
     const actorName = await loadDisplayName(supabase, orgId, userId);
 
+    const batchId = crypto.randomUUID();
     const changeRows = buildBatchSessionChangeInserts({
       orgId,
-      batchId: crypto.randomUUID(),
+      batchId,
       createdByName: actorName,
       changeType: 'uncancel',
       sessionStates: targetSessions
@@ -5394,8 +5601,8 @@ app.openapi(batchUncancelRoute, async (c) => {
           teacherName: null,
         })),
     });
-    // 兩組恢復（老師有效的保留 teacher_id；老師已封存的清空、設 unassigned）＋流水，同一筆交易（#2232）
-    const failed = await runSessionBatchWrite(
+    // 兩組恢復（老師有效的保留 teacher_id；老師已封存的清空、設 unassigned）＋流水＋餐，同一筆交易（#2232、#3479）
+    const written = await runSessionBatchWrite(
       c,
       orgId,
       {
@@ -5408,13 +5615,18 @@ app.openapi(batchUncancelRoute, async (c) => {
         ],
         changes: changeRows,
         uncancelledBy: { userId, userName: actorName },
+        meals: mealWrite(batchId, body.meals, days),
       },
       'batch-uncancel',
     );
-    if (failed) return failed as never; // 409／500，見 runSessionBatchWrite
+    if (written.failed) return written.failed as never; // 409／500，見 runSessionBatchWrite
+    mealDetails = mealAudit(batchId, written.value, body.meals);
 
     // #2546：復課的堂若已點名過，回到 completed（不是 scheduled）
-    await completeTakenSessions(supabase, orgId, processableIds);
+    const taken = await completeTakenSessions(supabase, orgId, processableIds);
+    if (taken.error) {
+      console.error('[sessions/batch-uncancel] 課堂狀態收斂失敗：', taken.error.message);
+    }
 
     // #3229：停課期間刷過卡的在籍者補出勤
     attendanceBackfillFailed = await fillUncancelledAttendance(
@@ -5440,6 +5652,7 @@ app.openapi(batchUncancelRoute, async (c) => {
           requested: uniqueSessionIds.length,
           updated,
           skipped,
+          ...mealDetails,
         },
       },
       waitUntilFrom(c),
@@ -5454,6 +5667,7 @@ app.openapi(batchUncancelRoute, async (c) => {
       conflicts,
       dryRun,
       attendanceBackfillFailed,
+      meals,
     },
     200,
   );

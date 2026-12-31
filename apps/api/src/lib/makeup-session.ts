@@ -543,7 +543,7 @@ async function swapEffects(
   p: { readonly orgId: string; readonly from: string; readonly to: string },
 ): Promise<Pick<MakeupSwap, 'fromDate' | 'refundTwice'>> {
   const back = await undecidedSessions(db, { orgId: p.orgId, sessionIds: [p.from] });
-  const left = await makeupLeaves(db, { orgId: p.orgId, cancelledSessionIds: [p.to] });
+  const left = await makeupLeaves(db, { orgId: p.orgId, sessionIds: [p.to] });
   const { rows } = await db.query(
     `select st.id as "studentId", st.name, ${REFUNDED_SQL} as refunded
        from public.sessions t

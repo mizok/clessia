@@ -51,7 +51,7 @@ export function buildScoresOverview(input: {
   scores: readonly OverviewScore[];
   /** 這些考試綁的班的非作廢報名 */
   enrollments: readonly OverviewEnrollment[];
-  /** 停權當天的課（`loadDaySlots(報名)`） */
+  /** 停權當天與班結束後考試那天的課（`loadDaySlots(報名, 考試日)`） */
   daySlots: DaySlots;
 }) {
   const { exams, scores, enrollments } = input;

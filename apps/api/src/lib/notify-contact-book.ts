@@ -6,6 +6,7 @@ import { fetchAllPages } from './fetch-all-pages';
 import { shortDate } from './notify-schedule';
 import {
   DAY_SLOT_COLUMNS,
+  ENDED_WITH_CLASS_OR,
   ENROLLMENT_RANGE_COLUMNS,
   isListedWithMakeups,
   toDaySlots,
@@ -52,7 +53,7 @@ export async function notifyContactBookPublished(
       .eq('class_id', classId)
       .neq('status', 'void')
       .lte('effective_from', date)
-      .or(`effective_to.is.null,effective_to.gte.${date}`)
+      .or(`effective_to.is.null,effective_to.gte.${date},${ENDED_WITH_CLASS_OR}`)
       .order('id')
       .range(from, to),
   );

@@ -2,7 +2,13 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { waitUntilFrom } from '../lib/wait-until';
 import type { AppEnv } from '../index';
-import { enrolledClassIdsOn, isInSession } from '../lib/enrolled-events';
+import {
+  enrolledClassIdsOn,
+  hasMakeupAfterClassEnd,
+  isInSession,
+  type ScopedEnrollment,
+} from '../lib/enrolled-events';
+import { ENROLLMENT_RANGE_COLUMNS } from '../lib/session-roster';
 import { isCancelledSession } from '../lib/cancelled-session';
 import { removeDailyCheckin, writeDailyCheckin } from '../lib/daily-checkin-write';
 import { queueArrivalCancel, queueArrivalNotice } from '../lib/notify-arrival';
@@ -123,7 +129,7 @@ app.use('*', async (c, next) => {
     isKioskOnly(c.get('roles')) &&
     !(c.req.method === 'POST' && c.req.path.endsWith('/daily-checkins'))
   ) {
-    return c.json({ error: '掃碼機台只能打卡', code: 'FORBIDDEN' }, 403);
+    return c.json({ error: '到班機台只能打卡', code: 'FORBIDDEN' }, 403);
   }
   return next();
 });
@@ -170,7 +176,7 @@ app.openapi(
     const scanned = isKioskOnly(c.get('roles')) || rest.source === 'scan';
 
     if (scanned && rest.sessionIds) {
-      return c.json({ error: '掃碼不能指定堂次', code: 'BAD_REQUEST' }, 400);
+      return c.json({ error: '刷卡不能指定堂次', code: 'BAD_REQUEST' }, 400);
     }
 
     // 舊版卡（QR＝學生 id）停用（#2053：#2055 上線 30 天過渡期已過）。同一句話給兩條路：
@@ -278,7 +284,7 @@ app.openapi(
       const campusIds = body.campusId ? [body.campusId] : getCampusScope(c);
       const { data: enrolled, error: enrolledError } = await supabase
         .from('enrollments')
-        .select('status, effective_from, effective_to, last_day_until, classes!inner(campus_id)')
+        .select(`class_id, ${ENROLLMENT_RANGE_COLUMNS}, classes!inner(campus_id)`)
         .eq('org_id', orgId)
         .eq('student_id', studentId);
       if (enrolledError) {
@@ -310,7 +316,17 @@ app.openapi(
         const hasTrial = trials.data.some(
           (t) => !isCancelledSession(t) && (!campusIds || campusIds.includes(t.campusId ?? '')),
         );
-        if (!hasTrial) {
+        // 班結束後的補課有勾他，也收（#3471）
+        const makeup = hasTrial
+          ? { data: false, error: null }
+          : await hasMakeupAfterClassEnd(supabase, orgId, studentId, body.checkinDate, {
+              enrollments: (enrolled ?? []) as unknown as ScopedEnrollment[],
+              campusIds,
+            });
+        if (makeup.error) {
+          return c.json({ error: '讀取補課失敗', message: makeup.error.message }, 500);
+        }
+        if (!hasTrial && !makeup.data) {
           return c.json({ error: '這張卡目前不能刷，請洽櫃檯', code: 'CARD_BLOCKED' }, 403);
         }
       }

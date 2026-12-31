@@ -1,4 +1,10 @@
-import { orEndedWithClass, WITH_CLASS_EMBED } from '../lib/session-roster';
+import {
+  orEndedWithClass,
+  WITH_CLASS_EMBED,
+  CLASS_END_EMBED,
+  classEndOf,
+  type ClassEndRow,
+} from '../lib/session-roster';
 import { dueBeforeIssueError } from '../lib/date-limits';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { waitUntilFrom } from '../lib/wait-until';
@@ -27,11 +33,12 @@ import { fetchAllPages } from '../lib/fetch-all-pages';
 import { withTx } from '../lib/pg-tx';
 import { billStudent, NothingToBill, PausedForRenewal } from '../lib/billing-run-write';
 import type { Queryable } from '../lib/identity-sql';
-import { classDays } from '../lib/class-days';
+import { classesAwaitingSchedule, classDays } from '../lib/class-days';
 import {
   billableCounts,
   billableSessions,
   countableRows,
+  otherEnrollments,
   payableSessions,
 } from '../lib/period-sessions';
 import { countSuspended, everSuspended, type Uncounted } from '../lib/suspension-misses';
@@ -378,6 +385,12 @@ interface RunPlan {
   readonly dueDays: number;
   /** 班延期、學費還沒改到這段的（#3529）：這次先不開 */
   readonly periodMoves: readonly PeriodMove[];
+  /** 延長或重開過、這期要等排課的班（`classesAwaitingSchedule`）：這次不開學費（#3469） */
+  readonly heldForSchedule: readonly {
+    readonly classId: string;
+    readonly className: string;
+    readonly enrollments: number;
+  }[];
   /** 班級在這期當中結束的報名 → 那班（R26 預覽提醒；照原價開，不折算） */
   readonly endingClassOf: ReadonlyMap<string, EndingClass>;
   /** 停權過、但數不出停幾堂的報名：照開，預覽提醒財務自己看（#3455） */
@@ -400,6 +413,9 @@ interface EndingClass {
   /** 這期開始到結束日（含）沒停課的堂數 */
   readonly sessions: number;
 }
+
+/** 沒停掉的課（含調到別天的、停課已補的） */
+const LESSON_STATES: ReadonlySet<string> = new Set(['held', 'moved', 'made_up']);
 
 /**
  * 開帳前的讀取與規劃。讀取失敗丟 `ReadFailed`（呼叫端在寫入前中止）；期不存在回 `'NOT_FOUND'`；月／期還沒到可以開帳的時候回 `'TOO_EARLY'`（月最多到下個月、期開始日 45 天內）。
@@ -452,11 +468,11 @@ async function planRun(
   // 撈到底：大校的 active 報名會超過 1000 筆（#1934），少撈的那些這個月就沒開到
   // 班一律帶：名字與結束日是 R26 要的；受限者另用 campus_id 篩
   const enrollmentSelect =
-    'id, student_id, class_id, billable_from, effective_to, last_day_until, created_at, agreed_amount, adjustment_note, fee_templates(amount, calendar_id), classes!inner(name, end_date, campus_id)';
+    'id, status, student_id, class_id, billable_from, effective_to, last_day_until, created_at, agreed_amount, adjustment_note, fee_templates(amount, calendar_id), classes!inner(name, end_date, campus_id)';
   const enrollmentRows = await mustReadAll('學費候選報名', (from, to) => {
     let enrollmentQuery = supabase
       .from('enrollments')
-      .select(enrollmentSelect)
+      .select(`${enrollmentSelect}, ${CLASS_END_EMBED}`)
       .eq('org_id', orgId)
       .eq('status', 'active')
       .eq('billing_mode', isMonthRun ? 'monthly' : 'period');
@@ -468,7 +484,9 @@ async function planRun(
   const endedWithClassRows = await mustReadAll('隨班結束的報名', (from, to) => {
     let q = supabase
       .from('enrollments')
-      .select(`${enrollmentSelect}, enrollment_end_snapshots!inner(status)`)
+      .select(
+        `${enrollmentSelect}, ${CLASS_END_EMBED.replace('enrollment_end_snapshots(', 'enrollment_end_snapshots!inner(')}`,
+      )
       .eq('org_id', orgId)
       .eq('status', 'withdrawal')
       .eq('enrollment_end_snapshots.status', 'active')
@@ -504,6 +522,11 @@ async function planRun(
   );
   const daysOf = await sqlRead('班的起訖日', classDays(db, { orgId, classIds }));
 
+  const othersOf = await sqlRead(
+    '同班的其他報名',
+    otherEnrollments(db, { orgId, enrollmentIds: enrollmentRows.map((r) => r['id'] as string) }),
+  );
+
   /** 算這筆報名要付哪幾堂用的 */
   const termsOf = (row: Record<string, unknown>) => ({
     studentId: row['student_id'] as string,
@@ -512,6 +535,8 @@ async function planRun(
     lastDayUntil: (row['last_day_until'] as string | null) ?? null,
     createdAt: row['created_at'] as string,
     classEndDate: (row['classes'] as { end_date?: string | null } | null)?.end_date ?? null,
+    classEnd: classEndOf(row as unknown as ClassEndRow),
+    others: othersOf.get(row['id'] as string) ?? [],
   });
 
   // ── 停權期間沒來的堂不收（#3455）：跟恢復時補開同一支 ──
@@ -594,12 +619,32 @@ async function planRun(
     );
   }
 
-  const plannedTuition = planTuitionItems(
+  const planned = planTuitionItems(
     candidates.filter((x) => !held.has(x.enrollmentId)),
     alreadyBilled,
     range,
     basis,
   );
+
+  // ── 延長或重開過的班（#3469），這期一堂沒停的課都沒有：先不開，排好課再開一次（哪幾期算見 `classesAwaitingSchedule`）──
+  const classOf = new Map(enrollmentRows.map((r) => [r['id'] as string, r['class_id'] as string]));
+  const noLesson = (id: string) =>
+    !(sessionsOf.get(classOf.get(id)!)?.rows ?? []).some(
+      // 沒有 id 的是照固定課表推算、還沒排的（#3501），不算
+      (x) => x.sessionId !== null && LESSON_STATES.has(x.state),
+    );
+  const unscheduledIds = planned.map((t) => t.enrollmentId).filter(noLesson);
+  const reopened = await sqlRead(
+    '延長或重開過、要等排課的班',
+    classesAwaitingSchedule(db, {
+      orgId,
+      classIds: [...new Set(unscheduledIds.map((id) => classOf.get(id)!))],
+      period: range,
+    }),
+  );
+  const waiting = new Set(unscheduledIds.filter((id) => reopened.has(classOf.get(id)!)));
+  const plannedTuition = planned.filter((t) => !waiting.has(t.enrollmentId));
+
   const tuitionBilledStudents = new Set(
     candidates.filter((x) => alreadyBilled.has(x.enrollmentId)).map((x) => x.studentId),
   );
@@ -638,9 +683,7 @@ async function planRun(
         endDate: cls.end_date,
         // 「1 月只上 2 堂」：結束日以前、沒停掉的
         sessions: (sessionsOf.get(classId)?.rows ?? []).filter(
-          (x) =>
-            x.originalDate <= cls.end_date &&
-            (x.state === 'held' || x.state === 'moved' || x.state === 'made_up'),
+          (x) => x.originalDate <= cls.end_date && LESSON_STATES.has(x.state),
         ).length,
       });
     }
@@ -658,6 +701,11 @@ async function planRun(
     tuitionBilledStudents,
     dueDays,
     periodMoves: moves,
+    heldForSchedule: [...reopened].map((classId) => {
+      const ids = [...waiting].filter((id) => classOf.get(id) === classId);
+      const className = (rowById.get(ids[0]!)!['classes'] as { name: string }).name;
+      return { classId, className, enrollments: ids.length };
+    }),
     endingClassOf,
     suspendedUncounted: new Map(
       plannedTuition.flatMap(({ enrollmentId }) => {
@@ -1029,6 +1077,14 @@ app.openapi(
                   leaving: z.number(),
                 }),
               ),
+              /** 延長或重開過、這期還沒排課的班（#3469）：一班一列，這次不開學費，排好課再開一次 */
+              heldForSchedule: z.array(
+                z.object({
+                  classId: DbUuidSchema,
+                  className: z.string(),
+                  enrollments: z.number(),
+                }),
+              ),
               /** 這次會略過的學生（期 run：續課異動處理中） */
               skipped: z.array(
                 z.object({
@@ -1212,6 +1268,7 @@ app.openapi(
             a.className.localeCompare(b.className),
           ),
           periodMoves: movesByClass(plan.periodMoves),
+          heldForSchedule: [...plan.heldForSchedule],
           skipped,
         },
         200,

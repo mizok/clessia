@@ -681,15 +681,15 @@ run('#3471 補課名單：各呼叫端', () => {
     ]);
   });
 
-  it('訂餐候選：同一天原本那堂停了、補課沒排小明，不列小明；整天都停課的照舊兩位都列', async () => {
+  it('訂餐候選：同一天原本那堂停了、補課沒排小明，不列小明；整天都停課的一位都不列（#3479）', async () => {
     const who = async (date: string) => {
       const text = JSON.stringify((await read('admin', `/api/meals?date=${date}`))['data']);
       return [hua, ming].filter((id) => text.includes(id));
     };
-    // 那天唯一的補課也停了：看那堂的名單，沒排到的一樣不列
+    // 那天唯一的補課也停了：那天沒有課
     await q("update sessions set status = 'cancelled' where id = $1", [slot.makeup.id]);
     try {
-      expect(await who(MAKEUP)).toEqual([hua]);
+      expect(await who(MAKEUP)).toEqual([]);
     } finally {
       await q("update sessions set status = 'scheduled' where id = $1", [slot.makeup.id]);
     }
@@ -700,7 +700,7 @@ run('#3471 補課名單：各呼叫端', () => {
     );
     try {
       expect(await who(MAKEUP)).toEqual([hua]);
-      expect(await who(REGULAR)).toEqual([hua, ming]);
+      expect(await who(REGULAR)).toEqual([]);
     } finally {
       await q('delete from sessions where id = $1', [stopped]);
     }
@@ -861,6 +861,8 @@ run('#3471 補課名單：各呼叫端', () => {
               lastDayUntil: null,
               createdAt: `${addDaysToDateString(today, -60)}T00:00:00Z`,
               classEndDate: null,
+              classEnd: null,
+              others: [],
             },
             period,
           )[0]!.payable,
@@ -1421,30 +1423,23 @@ run('#3471 補課名單：各呼叫端', () => {
     ];
     const statusOf = async (id: string) =>
       (await q<{ s: string }>('select status::text as s from sessions where id = $1', [id]))[0]!.s;
-    const paths = [
-      '/api/sessions/batch-uncancel',
-      `/api/classes/${classId}/sessions/batch-uncancel`,
-    ];
-    for (const path of paths) {
-      const uncancel = (sessionIds: string[]) =>
-        call('admin', path, { sessionIds, dryRun: false }, 'PATCH');
-      expect(await uncancel([first, second]), path).toMatchObject({
-        status: 200,
-        body: {
-          updated: 1,
-          conflicts: [{ sessionId: second, reason: 'makeup_target_already_covered' }],
-        },
-      });
-      expect([await statusOf(first), await statusOf(second)]).toEqual(['scheduled', 'cancelled']);
-      expect(await uncancel([second]), path).toMatchObject({
-        status: 200,
-        body: {
-          updated: 0,
-          conflicts: [{ reason: 'makeup_target_already_covered', conflictingSessionId: first }],
-        },
-      });
-      await q("update sessions set status = 'cancelled' where id = $1", [first]);
-    }
+    const uncancel = (sessionIds: string[]) =>
+      call('admin', '/api/sessions/batch-uncancel', { sessionIds, dryRun: false }, 'PATCH');
+    expect(await uncancel([first, second])).toMatchObject({
+      status: 200,
+      body: {
+        updated: 1,
+        conflicts: [{ sessionId: second, reason: 'makeup_target_already_covered' }],
+      },
+    });
+    expect([await statusOf(first), await statusOf(second)]).toEqual(['scheduled', 'cancelled']);
+    expect(await uncancel([second])).toMatchObject({
+      status: 200,
+      body: {
+        updated: 0,
+        conflicts: [{ reason: 'makeup_target_already_covered', conflictingSessionId: first }],
+      },
+    });
   });
 
   it('假單事後改到蓋住已經上過的補課 → 409、假單不變；改日期、改時段、改勾選三條路都擋，另外新增一張可以', async () => {

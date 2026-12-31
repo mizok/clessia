@@ -90,6 +90,14 @@ Tags: `specs`, `admin`, `enrollment`, `trials`
 
 Links to: [[flows/trial|試聽申請流程]]
 
+## [[specs/admin/finance/cancelled-unmade|停課沒補課]]
+
+停了課、沒排補課的堂，月繳與期繳的學生要決定退錢或不退；誰進得來、列哪些人、買堂數的學生為什麼不在這裡。
+
+Tags: `specs`, `admin`, `finance`, `attendance`
+
+---
+
 ## [[specs/admin/finance/fee-templates|費用方案管理]]
 
 價目表是 org 層的定價（三種計費模式、只給定價不給折扣、停用不刪除），與機構自訂的收費期間同頁管理。折扣引擎與班級層級生效期間已於 2026-08-29 訪談否定。

@@ -1301,7 +1301,7 @@ app.openapi(createRouteDef, async (c) => {
     ) {
       return c.json(
         {
-          error: '掃碼機台只能單獨建立、綁一個分校，不能帶權限、科目或 email',
+          error: '到班機台只能單獨建立、綁一個分校，不能帶權限、科目或 email',
           code: 'INVALID_KIOSK',
         },
         400,
@@ -1670,7 +1670,7 @@ app.openapi(updateRoute, async (c) => {
       .maybeSingle();
     if ((kioskRole as { role?: string } | null)?.role === 'kiosk') {
       return c.json(
-        { error: '掃碼機台只能改名稱、狀態與綁定的分校（一個）', code: 'INVALID_KIOSK' },
+        { error: '到班機台只能改名稱、狀態與綁定的分校（一個）', code: 'INVALID_KIOSK' },
         400,
       );
     }
@@ -2037,8 +2037,7 @@ app.openapi(archiveRoute, async (c) => {
 
   // 解除未來課堂指派 —— 台北時間，不是 UTC（見 lib/taipei-date.ts 檔頭）。
   // ⚠️ 這裡把 teacher_id 設回 null，不是軟刪除：算錯一天會連帶抹掉「誰教了
-  // 台北昨天那堂已經發生的課」這個歷史事實，沒有留下任何痕跡（跟
-  // cancel-future-sessions 的軟刪除性質不同，那邊還留著 schedule_change）。
+  // 台北昨天那堂已經發生的課」這個歷史事實，沒有留下任何痕跡。
   const today = getCurrentTaipeiDateString();
   const { data: unassigned, error: unassignError } = await supabase
     .from('sessions')
