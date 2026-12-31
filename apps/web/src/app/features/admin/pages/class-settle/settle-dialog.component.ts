@@ -10,7 +10,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { InputTextModule } from 'primeng/inputtext';
-import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
+import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { TextareaModule } from 'primeng/textarea';
 
 import { ClassSettlementsService, type ClassSettleForm } from '@core/class-settlements.service';
@@ -19,6 +19,7 @@ import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-fra
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { extractErrorMessage } from '@shared/utils/api-error.util';
 
+import { openArrivalsReminder } from '../payments/unpaid-arrivals/arrivals-reminder-dialog.component';
 import {
   afterText,
   blocker,
@@ -49,6 +50,8 @@ import {
 export class ClassSettleDialogComponent {
   protected readonly ref = inject(DynamicDialogRef);
   private readonly api = inject(ClassSettlementsService);
+  /** 頁面的那一個：這個視窗關掉後，提醒還要留著 */
+  private readonly dialogs = inject(DialogService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly enrollmentId =
     inject<DynamicDialogConfig<{ enrollmentId: string }>>(DynamicDialogConfig).data!.enrollmentId;
@@ -147,10 +150,12 @@ export class ClassSettleDialogComponent {
         note: this.askNote() ? this.note().trim() : null,
       })
       .subscribe({
-        next: () =>
+        next: ({ arrivalsToMark }) => {
+          openArrivalsReminder(this.dialogs, arrivalsToMark);
           this.ref.close(
             `${f.studentName}・${f.className}。${afterText(this.rows(), this.unbilled())}`,
-          ),
+          );
+        },
         error: (e: { status?: number }) => {
           this.saving.set(false);
           this.saveError.set(extractErrorMessage(e, '可能是連線問題，請再試一次'));

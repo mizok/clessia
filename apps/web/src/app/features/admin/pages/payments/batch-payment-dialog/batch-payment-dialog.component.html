@@ -24,7 +24,7 @@
             >
               <input
                 type="checkbox"
-                class="size-4"
+                class="size-4 accent-zinc-900"
                 [checked]="checked().has(row.invoice.id)"
                 (change)="toggle(row.invoice.id)"
               />
@@ -101,6 +101,8 @@
           class="h-11"
         />
       </div>
+
+      <app-unpaid-arrivals-picker [request]="arrivalsRequest()" />
     </div>
   }
 
@@ -135,7 +137,7 @@
       <p-button
         label="記錄收款"
         [loading]="saving()"
-        [disabled]="checked().size === 0"
+        [disabled]="checked().size === 0 || !arrivals()?.ready()"
         (onClick)="save()"
       />
     }

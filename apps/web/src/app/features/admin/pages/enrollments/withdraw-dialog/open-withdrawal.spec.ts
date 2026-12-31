@@ -28,6 +28,18 @@ describe('openWithdrawal：存成之後的提示', () => {
     );
   });
 
+  it('退班讓同一張帳單付清、別班轉正式：繳費前有來上課的列出來（#3490）', async () => {
+    const rows = [{ enrollmentId: 'e2', toConfirm: [{ sessionId: 's1' }] }];
+    const open = vi.fn((..._args: unknown[]) => ({
+      onClose: of({ kind: 'withdrawn', due: 0, refund: 0, arrivalsToMark: rows }),
+    }));
+    await firstValueFrom(
+      openWithdrawal({ dialogs: { open } as never, container: null }, { id: 'e1' } as never),
+    );
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(open.mock.calls[1]![1]).toMatchObject({ data: { rows } });
+  });
+
   it('退班寫還要收、可以退；預定寫上到哪天；少開的學費提醒補收（#3405）', async () => {
     expect(await said({ kind: 'withdrawn', due: 1500, refund: 0 })).toBe(
       '已退班：小華・數學。還要收 1,500 元',

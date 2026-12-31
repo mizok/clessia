@@ -1,6 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
+import type { UnpaidArrivals } from './invoices.service';
 import { environment } from '@env/environment';
 
 /** 移除後那天就沒有課的餐（#3494）：今天的由行政決定；之後的一起取消，別校還有課的留著（#3468） */
@@ -452,6 +453,20 @@ export interface WithdrawInput {
   cancelMeals: string[];
 }
 
+/** `arrivalsToMark`：因此轉正式的報名，繳費前有刷卡、要行政自己點「有來」的堂；null＝讀不到（#3490） */
+export interface WithdrawalDone {
+  readonly lastDay: string;
+  readonly due: number;
+  readonly refund: number;
+  readonly arrivalsToMark: UnpaidArrivals[] | null;
+}
+
+export interface BillingChangeDone {
+  readonly data: Enrollment;
+  readonly plan: BillingChangePlan;
+  readonly arrivalsToMark: UnpaidArrivals[] | null;
+}
+
 @Injectable({ providedIn: 'root' })
 export class EnrollmentsService {
   private readonly http = inject(HttpClient);
@@ -508,11 +523,11 @@ export class EnrollmentsService {
     id: string,
     input: BillingChangeInput,
     { reissue, from }: BillingChangePlan,
-  ): Observable<{ data: Enrollment; plan: BillingChangePlan }> {
-    return this.http.put<{ data: Enrollment; plan: BillingChangePlan }>(
-      `${this.base}/${id}/billing`,
-      { ...input, expected: { reissue, from } },
-    );
+  ): Observable<BillingChangeDone> {
+    return this.http.put<BillingChangeDone>(`${this.base}/${id}/billing`, {
+      ...input,
+      expected: { reissue, from },
+    });
   }
 
   suspensionPlan(id: string): Observable<{ data: SuspensionPlan }> {
@@ -543,14 +558,8 @@ export class EnrollmentsService {
   }
 
   /** 退班：最後上課日、未繳帳單、之後的餐一次處理；要財務管理權限（#3300） */
-  withdraw(
-    id: string,
-    input: WithdrawInput,
-  ): Observable<{ data: { lastDay: string; due: number; refund: number } }> {
-    return this.http.post<{ data: { lastDay: string; due: number; refund: number } }>(
-      `${this.base}/${id}/withdrawal`,
-      input,
-    );
+  withdraw(id: string, input: WithdrawInput): Observable<{ data: WithdrawalDone }> {
+    return this.http.post<{ data: WithdrawalDone }>(`${this.base}/${id}/withdrawal`, input);
   }
 
   /** 預定退班、改日期：帳單先不動，那天過了再算（#3405）。`shortBilledTo`：預定期間開過只算到這天的學費，要補收 */

@@ -26,6 +26,7 @@ import { SystemClockService } from '@core/system-clock.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { openWithdrawal } from '../../enrollments/withdraw-dialog/open-withdrawal';
+import { openArrivalsReminder } from '../unpaid-arrivals/arrivals-reminder-dialog.component';
 import { PRINT_BLOCKED_TOAST } from '../print-doc';
 import { RefundProofPrintComponent } from '../refund-proof-print/refund-proof-print.component';
 
@@ -423,7 +424,8 @@ export class RefundDialogComponent {
         expected: { total: o.total, netPaid: o.netPaid },
       })
       .subscribe({
-        next: ({ data, refund, paymentId, receiptNo }) => {
+        next: ({ data, refund, paymentId, receiptNo, arrivalsToMark }) => {
+          openArrivalsReminder(this.dialogs, arrivalsToMark);
           if (paymentId) {
             this.latest = data;
             this.saving.set(false);

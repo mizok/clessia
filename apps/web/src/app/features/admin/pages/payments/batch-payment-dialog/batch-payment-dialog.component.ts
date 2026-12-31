@@ -8,6 +8,7 @@ import {
   computed,
   inject,
   signal,
+  viewChild,
   viewChildren,
   ElementRef,
   Injector,
@@ -27,16 +28,20 @@ import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-fra
 import {
   InvoicesService,
   PAYMENT_METHOD_LABELS,
+  type ArrivalsPreviewInput,
   type Invoice,
   type PaymentMethod,
 } from '@core/invoices.service';
 import {
+  hasPendingEnrollment,
   invoicePeriodLabel,
+  isArrivalsStale,
   outstanding,
   paymentWriteFailedToast,
   paidBeforeIssueMessage,
 } from '../payments.util';
 import { PRINT_BLOCKED_TOAST } from '../print-doc';
+import { UnpaidArrivalsPickerComponent } from '../unpaid-arrivals/unpaid-arrivals-picker.component';
 import { ReceiptPrintComponent } from '../receipt-print/receipt-print.component';
 
 /** 到期日升冪、沒有到期日的最後 —— 跟伺服器沖銷同一個順序（lib/record-payments-batch） */
@@ -66,6 +71,7 @@ const n = (v: number) => v.toLocaleString('zh-TW');
     SelectModule,
     DialogFrameComponent,
     ReceiptPrintComponent,
+    UnpaidArrivalsPickerComponent,
   ],
   templateUrl: './batch-payment-dialog.component.html',
 })
@@ -121,6 +127,20 @@ export class BatchPaymentDialogComponent {
     note: '',
   });
 
+  protected readonly arrivals = viewChild(UnpaidArrivalsPickerComponent);
+  /** 錢可能沖不到後面幾張，那幾班就不會轉正式：金額也要帶 */
+  protected readonly arrivalsRequest = computed<ArrivalsPreviewInput | null>(() => {
+    const picked = this.rows.filter((r) => this.checked().has(r.invoice.id));
+    const amount = Math.round(this.form().amount ?? 0);
+    if (amount <= 0 || !picked.some((r) => hasPendingEnrollment(r.invoice))) return null;
+    return {
+      kind: 'payment',
+      invoiceIds: picked.map((r) => r.invoice.id),
+      amount,
+      paidAt: format(this.form().paidAt, 'yyyy-MM-dd'),
+    };
+  });
+
   protected update<K extends keyof ReturnType<typeof this.form>>(
     field: K,
     value: ReturnType<typeof this.form>[K],
@@ -170,6 +190,7 @@ export class BatchPaymentDialogComponent {
         method: form.method,
         paidAt,
         note: form.note.trim() || undefined,
+        arrivals: this.arrivals()?.value(),
       })
       .subscribe({
         next: (res) => {
@@ -188,7 +209,8 @@ export class BatchPaymentDialogComponent {
           this.saving.set(false);
         },
         error: (err) => {
-          this.messageService.add(paymentWriteFailedToast(err));
+          if (isArrivalsStale(err)) this.arrivals()?.reload(true);
+          else this.messageService.add(paymentWriteFailedToast(err));
           this.saving.set(false);
         },
       });

@@ -136,6 +136,14 @@ export function pendingClassesNote(invoice: Pick<Invoice, 'items'>): string | nu
   return `這張帳單有 ${names.length} 班還在待繳費：${names.join('、')}。收到第一筆（含定金），就都可以開始上課。`;
 }
 
+/** 有還在待繳費的報名：收到錢就轉正式，要先看繳費前有沒有來上課（#3490） */
+export const hasPendingEnrollment = (invoice: Pick<Invoice, 'items'>): boolean =>
+  invoice.items.some((item) => item.enrollmentStatus === 'pending_payment');
+
+/** 繳費前刷卡的清單在視窗開著時變了：不算失敗，重看一次就好 */
+export const isArrivalsStale = (err: { error?: { code?: string } }): boolean =>
+  err.error?.code === 'ARRIVALS_STALE';
+
 /** 能不能印收據：至少有一筆收款（收據號由收款觸發，退費沒有） */
 export function canReceipt(invoice: Invoice): boolean {
   return invoice.status !== 'void' && receiptNoOf(invoice) !== null;

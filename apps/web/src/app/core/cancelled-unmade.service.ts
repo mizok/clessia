@@ -1,6 +1,7 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type { Observable } from 'rxjs';
+import type { UnpaidArrivals } from './invoices.service';
 import { environment } from '@env/environment';
 
 /** 停課沒補課的一列：一堂一人（#3472，`GET /api/cancelled-unmade`） */
@@ -102,6 +103,12 @@ export interface DecidedSession {
   people: DecidedPerson[];
 }
 
+export interface DecisionDone {
+  left: number;
+  /** 少收讓帳單付清、報名轉正式：繳費前有刷卡、要行政自己點「有來」的堂；null＝讀不到（#3490） */
+  arrivalsToMark: UnpaidArrivals[] | null;
+}
+
 @Injectable({ providedIn: 'root' })
 export class CancelledUnmadeService {
   private readonly http = inject(HttpClient);
@@ -131,7 +138,7 @@ export class CancelledUnmadeService {
   }
 
   /** 整批全存或全不存；回這幾堂還剩幾位沒決定 */
-  decide(body: DecisionBody): Observable<{ left: number }> {
-    return this.http.post<{ left: number }>(`${this.endpoint}/decisions`, body);
+  decide(body: DecisionBody): Observable<DecisionDone> {
+    return this.http.post<DecisionDone>(`${this.endpoint}/decisions`, body);
   }
 }

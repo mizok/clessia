@@ -49,7 +49,10 @@ function mount(
   TestBed.configureTestingModule({
     imports: [VoidInvoiceDialogComponent],
     providers: [
-      { provide: InvoicesService, useValue: { voidInvoice, voidPreview } },
+      {
+        provide: InvoicesService,
+        useValue: { voidInvoice, voidPreview, previewArrivals: () => of([]) },
+      },
       { provide: SystemClockService, useValue: { todayTaipei: () => '2027-03-10' } },
       {
         provide: AuthService,
@@ -245,8 +248,8 @@ describe('VoidInvoiceDialog', () => {
       expect(close).toHaveBeenCalledWith(expect.objectContaining({ choice: 'reopen' }));
     });
 
-    it('合計小於 0、或有金額空著：不能送；0 元寫明報名直接變正式', () => {
-      const { btn, setAmount, text, type } = mount(0, ITEMS, undefined, PENDING);
+    it('合計小於 0、或有金額空著：不能送；0 元寫明報名直接變正式', async () => {
+      const { btn, fixture, setAmount, text, type } = mount(0, ITEMS, undefined, PENDING);
       type('x');
       setAmount('i1', 400);
       expect(text('reopen-total')).toBe('合計不能小於 0');
@@ -255,7 +258,11 @@ describe('VoidInvoiceDialog', () => {
       expect(btn('作廢並重開').disabled).toBe(true);
       setAmount('i1', 500);
       expect(text('reopen-total')).toBe('新帳單 0 元，不用收款，報名會直接變正式。');
-      expect(btn('作廢並重開').disabled).toBe(false);
+      // 繳費前有沒有來上課要先問到（#3490，停打 0.25 秒才問）
+      await vi.waitFor(() => {
+        fixture.detectChanges();
+        expect(btn('作廢並重開').disabled).toBe(false);
+      });
     });
 
     it('繳費期限預填原本的；原本過期了就講明，不改照樣能送、不帶期限', async () => {

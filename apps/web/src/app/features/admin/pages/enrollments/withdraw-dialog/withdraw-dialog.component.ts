@@ -10,6 +10,7 @@ import {
   type Enrollment,
   type WithdrawalPlan,
 } from '@core/enrollments.service';
+import type { UnpaidArrivals } from '@core/invoices.service';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
@@ -19,7 +20,13 @@ import { WithdrawalFormComponent } from './withdrawal-form.component';
 export type WithdrawTarget = Pick<Enrollment, 'id' | 'studentName' | 'className'> &
   Partial<Pick<Enrollment, 'classId'>>;
 export type WithdrawResult =
-  | { readonly kind: 'withdrawn'; readonly due: number; readonly refund: number }
+  | {
+      readonly kind: 'withdrawn';
+      readonly due: number;
+      readonly refund: number;
+      /** 同一張付清讓別班轉正式：那班繳費前有刷卡的堂（#3490） */
+      readonly arrivalsToMark?: UnpaidArrivals[] | null;
+    }
   /** `shortBilledTo`：預定期間開過只算到這天的學費，差的要補收 */
   | { readonly kind: 'scheduled'; readonly lastDay: string; readonly shortBilledTo: string | null }
   | { readonly kind: 'cancelled'; readonly shortBilledTo: string | null };
@@ -185,6 +192,7 @@ export class WithdrawDialogComponent {
         kind: 'withdrawn',
         due: data.due,
         refund: data.refund,
+        arrivalsToMark: data.arrivalsToMark,
       }));
     }
   }

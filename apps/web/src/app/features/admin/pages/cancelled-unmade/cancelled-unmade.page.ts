@@ -15,12 +15,14 @@ import {
   type DecidedSession,
   type UnmadeList,
 } from '@core/cancelled-unmade.service';
-import { InvoicesService } from '@core/invoices.service';
+import { InvoicesService, type UnpaidArrivals } from '@core/invoices.service';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { extractErrorMessage } from '@shared/utils/api-error.util';
 
+import { DialogService } from 'primeng/dynamicdialog';
 import { firstValueFrom } from 'rxjs';
 
+import { openArrivalsReminder } from '../payments/unpaid-arrivals/arrivals-reminder-dialog.component';
 import {
   allLockedText,
   dayLabel,
@@ -39,6 +41,8 @@ export interface SavedNote {
   readonly sessionIds: readonly string[];
   /** 退錢（有已繳的）才提醒錢不會自動退 */
   readonly refunded: boolean;
+  /** 帳單因此付清、報名轉正式：繳費前有刷卡的堂要自己點名（#3490） */
+  readonly arrivalsToMark?: UnpaidArrivals[] | null;
 }
 
 type Step = 'list' | 'choose' | 'refund' | 'keep';
@@ -55,12 +59,14 @@ type Step = 'list' | 'choose' | 'refund' | 'keep';
  */
 @Component({
   selector: 'app-cancelled-unmade-page',
+  providers: [DialogService],
   imports: [FormsModule, RouterLink, UnmadeRefundComponent, UnmadeKeepComponent],
   templateUrl: './cancelled-unmade.page.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'block min-h-full bg-zinc-100' },
 })
 export class CancelledUnmadePage {
+  private readonly dialogs = inject(DialogService);
   private readonly api = inject(CancelledUnmadeService);
   private readonly auth = inject(AuthService);
   private readonly invoices = inject(InvoicesService);
@@ -246,6 +252,7 @@ export class CancelledUnmadePage {
     this.saved.set(note);
     this.fresh.set(false);
     this.load();
+    openArrivalsReminder(this.dialogs, note.arrivalsToMark);
   }
 
   /** 繼續處理：把剛才那幾堂還剩人的勾回來，直接到選處理方式 */

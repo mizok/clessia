@@ -84,6 +84,8 @@
         />
       </div>
 
+      <app-unpaid-arrivals-picker [request]="arrivalsRequest()" />
+
       @if (form().method === 'transfer') {
         <p class="m-0 rounded-md border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-600">
           憑證圖上傳尚未開放。目前請把帳號後五碼寫在備註裡，家長回傳的截圖先留在原本的地方。
@@ -120,7 +122,12 @@
       <p-button class="wide:hidden" label="完成" (onClick)="cancel()" />
     } @else {
       <p-button label="取消" [text]="true" severity="secondary" (onClick)="cancel()" />
-      <p-button label="記錄收款" [loading]="saving()" (onClick)="save()" />
+      <p-button
+        label="記錄收款"
+        [loading]="saving()"
+        [disabled]="!arrivals()?.ready()"
+        (onClick)="save()"
+      />
     }
   </ng-container>
 </app-dialog-frame>

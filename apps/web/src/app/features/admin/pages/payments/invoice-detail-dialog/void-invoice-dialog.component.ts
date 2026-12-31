@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
 import { InputNumberModule } from 'primeng/inputnumber';
@@ -11,6 +11,7 @@ import type { TodayMealChoice } from '@core/enrollments.service';
 import {
   invoiceItemLabel,
   InvoicesService,
+  type ArrivalsPreviewInput,
   type Invoice,
   type VoidPendingChoice,
   type VoidPreview,
@@ -22,6 +23,8 @@ import {
   todayMealQuestion,
   withdrawInstead,
 } from '../../courses/class-detail/removal-message.util';
+import { isArrivalsStale } from '../payments.util';
+import { UnpaidArrivalsPickerComponent } from '../unpaid-arrivals/unpaid-arrivals-picker.component';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 
 /** 關窗時帶回詳情：API 結果＋選了哪一個；`withdraw`＝什麼都沒作廢，要接著開這筆的退班視窗（#3488） */
@@ -46,6 +49,7 @@ export type VoidDialogResult =
     InputTextModule,
     TextareaModule,
     FormsModule,
+    UnpaidArrivalsPickerComponent,
   ],
   template: `
     <app-dialog-frame title="作廢這張帳單？" (closed)="cancel()">
@@ -199,6 +203,7 @@ export type VoidDialogResult =
               >
                 {{ dueProblem() ?? dueNote() }}
               </p>
+              <app-unpaid-arrivals-picker [request]="arrivalsRequest()" />
             </div>
           }
         } @else {
@@ -372,6 +377,19 @@ export class VoidInvoiceDialogComponent {
     if (total === 0) return '新帳單 0 元，不用收款，報名會直接變正式。';
     return `新帳單合計 ${total.toLocaleString('en-US')} 元`;
   });
+  private readonly arrivals = viewChild(UnpaidArrivalsPickerComponent);
+  private readonly changedAmounts = computed(() => {
+    const amounts = this.amounts();
+    return this.items
+      .filter((item) => amounts[item.id] !== item.amount)
+      .map((item) => ({ itemId: item.id, amount: amounts[item.id] ?? 0 }));
+  });
+  /** 重開成 0 元才會直接轉正式（#3490） */
+  protected readonly arrivalsRequest = computed<ArrivalsPreviewInput | null>(() =>
+    this.choice() === 'reopen' && this.pending().length > 0 && this.newTotal() === 0
+      ? { kind: 'reopen', invoiceId: this.invoice.id, amounts: this.changedAmounts() }
+      : null,
+  );
   /** 作廢不重開：少收一起取消（#3434）。#3455 在這句後面接停權堂數 */
   protected readonly waivedNote = computed(() => {
     const waived = this.preview()?.waived ?? 0;
@@ -441,7 +459,8 @@ export class VoidInvoiceDialogComponent {
     return (
       this.newTotal() >= 0 &&
       Object.values(this.amounts()).every((amount) => amount !== null) &&
-      this.dueProblem() === null
+      this.dueProblem() === null &&
+      this.arrivals()?.ready() === true
     );
   });
   protected readonly confirmLabel = computed(() => {
@@ -489,7 +508,8 @@ export class VoidInvoiceDialogComponent {
         this.ref.close({ ...res, choice: choice?.kind ?? null } satisfies VoidDialogResult),
       // 409 的訊息是後端寫好的完整句子（淨額、堂數包、已作廢），原樣顯示
       error: (err) => {
-        this.error.set(err.error?.error || '作廢失敗，請稍後再試');
+        if (isArrivalsStale(err)) this.arrivals()?.reload(true);
+        else this.error.set(err.error?.error || '作廢失敗，請稍後再試');
         this.voiding.set(false);
       },
     });
@@ -501,12 +521,11 @@ export class VoidInvoiceDialogComponent {
       const todayMeal = this.mealQuestion() && this.todayMeal();
       return { kind: 'remove', ...(todayMeal ? { todayMeal } : {}) };
     }
-    const amounts = this.amounts();
+    const arrivals = this.arrivals()?.value();
     return {
       kind: 'reopen',
-      amounts: this.items
-        .filter((item) => amounts[item.id] !== item.amount)
-        .map((item) => ({ itemId: item.id, amount: amounts[item.id]! })),
+      amounts: this.changedAmounts(),
+      ...(arrivals ? { arrivals } : {}),
       ...(this.dueDate() !== this.oldDueDate ? { dueDate: this.dueDate() } : {}),
     };
   }
