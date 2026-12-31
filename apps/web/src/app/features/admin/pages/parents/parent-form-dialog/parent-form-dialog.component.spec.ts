@@ -6,7 +6,9 @@ import { By } from '@angular/platform-browser';
 import { AutoComplete } from 'primeng/autocomplete';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
-import { vi } from 'vitest';
+import { afterEach, vi } from 'vitest';
+
+import { typeSearch } from '../../../../../../testing/type-search';
 
 import { ParentsService } from '@core/parents.service';
 import { StudentsService, type Student } from '@core/students.service';
@@ -106,6 +108,50 @@ describe('ParentFormDialogComponent', () => {
       expect.objectContaining({ name: '王小明', phone: '0912345678' }),
     );
     expect(closeMock).toHaveBeenCalled();
+  });
+
+  /** 沒搜成寫成「找不到」，使用者會再建一位重複的學生（#3726） */
+  describe('搜尋學生：找不到跟沒搜成要分開寫', () => {
+    const INPUT = '#parent-kids';
+    const alert = () =>
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-part="student-search-error"]')
+        ?.textContent?.trim();
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => {
+      vi.useRealTimers();
+      fixture.destroy();
+      vi.unstubAllGlobals(); // 清單收起時也會問 matchMedia，要在拆掉畫面之後
+    });
+
+    it.each([
+      ['沒有權限', 403, '你沒有搜尋學生的權限，請找有權限的管理員。'],
+      ['連不上', 0, '連不上伺服器，搜尋學生沒有完成。檢查網路後再試一次。'],
+      ['伺服器出錯', 500, '系統出了點問題，還不知道有沒有這位學生。請稍後再搜尋一次。'],
+    ])('%s（%i）：寫原因，不寫找不到', async (_name, status, text) => {
+      studentsServiceMock.list.mockReturnValueOnce(throwError(() => ({ status })) as never);
+      await typeSearch(fixture, INPUT, '王');
+      expect(alert()).toBe(text);
+      expect(document.body.textContent).not.toContain('找不到這位學生');
+    });
+
+    it('搜尋成功、0 筆：才寫找不到，沒有錯誤', async () => {
+      await typeSearch(fixture, INPUT, '王');
+      expect(document.body.textContent).toContain('找不到這位學生');
+      expect(alert()).toBeUndefined();
+    });
+
+    it('搜到的都已經選了：寫已經在名單上，不寫找不到', async () => {
+      (component as any).selectedStudents.set([{ id: 's1', name: '王小明' }]);
+      studentsServiceMock.list.mockReturnValueOnce(
+        of({ data: [{ id: 's1', name: '王小明' }] }) as never,
+      );
+      await typeSearch(fixture, INPUT, '王');
+      expect(document.body.textContent).toContain(
+        '搜到的學生都已經在名單上了。要找別人，請多打幾個字。',
+      );
+      expect(document.body.textContent).not.toContain('找不到這位學生');
+    });
   });
 
   // #1008：驗證其實是「姓名必填、Email／手機二擇一」—— 星號只能標姓名。

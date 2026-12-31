@@ -7,10 +7,11 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { injectPersonSearch } from '@shared/utils/person-search.util';
 import { AuthService } from '@core/auth.service';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { AutoCompleteModule, type AutoCompleteCompleteEvent } from 'primeng/autocomplete';
+import { AutoCompleteModule } from 'primeng/autocomplete';
 import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
@@ -86,20 +87,13 @@ export class ParentDetailDialogComponent implements OnInit {
   private readonly directEnroll = viewChild.required(DirectEnrollDialogComponent);
   protected readonly gradeLevelLabels = GRADE_LEVEL_LABELS;
 
-  protected readonly studentSuggestions = signal<Student[]>([]);
+  /** 搜尋既有學生：已經在名單上的不再列 */
+  protected readonly studentSearch = injectPersonSearch(
+    '學生',
+    (search) => this.studentsService.list({ search, pageSize: 10 }),
+    (student) => !!this.parent()?.students.some((s) => s.id === student.id),
+  );
   protected readonly binding = signal(false);
-
-  /** 搜尋既有學生 —— 已經綁在這個家長底下的不再列出來 */
-  protected searchStudents(event: AutoCompleteCompleteEvent): void {
-    const alreadyBound = new Set(this.parent()?.students.map((s) => s.id) ?? []);
-    this.studentsService
-      .list({ search: event.query, pageSize: 10 })
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (res) => this.studentSuggestions.set(res.data.filter((s) => !alreadyBound.has(s.id))),
-        error: () => this.studentSuggestions.set([]),
-      });
-  }
 
   /**
    * 綁定一個**既有**的學生。
