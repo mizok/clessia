@@ -254,7 +254,12 @@ async function planRows(
     const atBilling =
       (item.billed_sessions - (item.deducted?.length ?? 0)) / item.billed_total_sessions;
     if (atBilling <= 0) continue;
-    const to = cover.to;
+    // 離開只看他自己的迄日；班被收到哪天（billed_run_end）不是他要離開，比它早才算（reviewer3 01-01）
+    const last = billed.billed_to ?? enrollment.original_to;
+    const to =
+      last !== null && (billed.billed_run_end === null || last < billed.billed_run_end)
+        ? last
+        : null;
     const reason: FixReason | null =
       atBilling >= 1
         ? null

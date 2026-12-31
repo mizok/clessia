@@ -1005,6 +1005,57 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       ]);
     });
 
+    it('班先設 3/20 結束、之後才開 3 月的帳、再恢復到月底：不寫「只上到 3/20」→「其他」；開帳前就排好 3/11 離開的仍寫「只上到 3/11」', async () => {
+      const m = await midway({ from: '2027-01-01', amount: 2000, billed: [6, 9] });
+      const leaver = await enroll(m.id);
+      const invoice = await one(
+        'insert into invoices (org_id, student_id, campus_id, issued_at) values ($1, $2, $3, now())',
+        [ctx.orgId, leaver.studentId, fx.campus],
+      );
+      await q(
+        `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month, billed_sessions, billed_total_sessions)
+         values ($1, 'tuition', $2, 1333, '2027-03-01', 4, 9)`,
+        [invoice, leaver.id],
+      );
+      await q(
+        `insert into enrollment_withdrawal_plans (org_id, enrollment_id, last_day, reason, prior_effective_to, created_at)
+         values ($1, $2, '2027-03-11', '搬家', null, now() - interval '1 day')`,
+        [ctx.orgId, leaver.id],
+      );
+      await q("update enrollments set effective_to = '2027-03-11' where id = $1", [leaver.id]);
+      // 前天報名、昨天收班到 3/20、一小時前開帳、剛剛恢復到月底
+      await q("update enrollments set created_at = now() - interval '2 days' where id = any($1)", [
+        [m.enrollment, leaver.id],
+      ]);
+      await q(
+        "update invoice_items set priced_at = now() - interval '1 hour' where invoice_id = any($1)",
+        [[m.invoice, invoice]],
+      );
+      await q(
+        `insert into class_end_runs (org_id, class_id, class_end_date_before, end_date, created_at, reopened_at, reopened_to)
+         values ($1, $2, '2027-03-31', '2027-03-20', now() - interval '1 day', now(), '2027-03-31')`,
+        [ctx.orgId, m.id],
+      );
+      const rows = (await check(at(m, '2027-03-09'))).fix.rows;
+      expect(rows).toHaveLength(2);
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ studentId: m.studentId, reason: { kind: 'other' } }),
+          expect.objectContaining({
+            studentId: leaver.studentId,
+            reason: { kind: 'leaving', until: '2027-03-11' },
+          }),
+        ]),
+      );
+    });
+
+    it('開帳時上滿（3/16 起、那時班只有 5 堂）、之後才補排前面的課：少收照算，原因是 null（第一句用原本那句，2313）', async () => {
+      const m = await midway({ from: '2027-03-16', amount: 3000, billed: [5, 5] });
+      expect((await check(at(m, '2027-03-23'))).fix.rows).toEqual([
+        expect.objectContaining({ suggested: 167, reason: null }),
+      ]);
+    });
+
     it('這班的計費：全期繳＝period；月繳＋期繳＝mixed；全月繳＋一位免收的期繳仍是 monthly（擁有者 01-01）', async () => {
       const m = await midway();
       await q("update enrollments set billing_mode = 'period' where id = $1", [m.enrollment]);
