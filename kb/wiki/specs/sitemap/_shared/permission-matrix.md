@@ -172,7 +172,7 @@ updated: 2026-12-31
 - `GET /api/reports/revenue`
 - `GET /api/reports/revenue.csv`
 
-### 普通讀得到、但少給欄位的
+### 普通讀得到、但內容有分的
 
 - `GET /api/staff`：只有老師；只給姓名、狀態、分校、科目；搜尋只比姓名
 - `GET /api/students`：學生的 Email、地址是空的
@@ -181,6 +181,7 @@ updated: 2026-12-31
 - `GET /api/campuses`：收款帳戶是空的
 - `GET /api/campuses/:id`：收款帳戶是空的
 - `GET /api/org/settings`：沒有帳單、餐費、收款帳戶那幾欄
+- `GET /api/notifications/inbox`：只有發給自己的。收費類通知（內文可能有金額）發送時只挑有 manage_finance 的人，由收件人條件守（`notify.contract.ts`、`staff-digests.contract.ts`、`payment-report-notify-3352.contract.ts`）
 
 ### 在路由裡才判權限的
 

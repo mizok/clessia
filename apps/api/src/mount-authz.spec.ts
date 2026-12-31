@@ -571,7 +571,7 @@ const BASIC_CANNOT_READ = [
 /** 老師與家長自己的公告收件匣，管理員本來就不走這兩支 */
 const NOT_FOR_ADMIN = ['GET /api/announcements/inbox', 'POST /api/announcements/read-all'];
 
-/** 讀得到、但少給欄位的（同一支路由裡判，契約 `permission-levels-3705.contract.ts` 守；機構設定由 `org-settings.spec.ts` 守） */
+/** 讀得到、但內容有分的（同一支路由裡判，契約 `permission-levels-3705.contract.ts` 守；機構設定由 `org-settings.spec.ts` 守、通知由收件人條件守） */
 const BASIC_READS_LESS: Record<string, string> = {
   'GET /api/staff': '只有老師；只給姓名、狀態、分校、科目；搜尋只比姓名',
   'GET /api/students': '學生的 Email、地址是空的',
@@ -580,6 +580,8 @@ const BASIC_READS_LESS: Record<string, string> = {
   'GET /api/campuses': '收款帳戶是空的',
   'GET /api/campuses/:id': '收款帳戶是空的',
   'GET /api/org/settings': '沒有帳單、餐費、收款帳戶那幾欄',
+  'GET /api/notifications/inbox':
+    '只有發給自己的。收費類通知（內文可能有金額）發送時只挑有 manage_finance 的人，由收件人條件守（`notify.contract.ts`、`staff-digests.contract.ts`、`payment-report-notify-3352.contract.ts`）',
 };
 
 describe('普通與高級各跑一遍每一支管理端路由（#3705）', () => {
@@ -660,7 +662,7 @@ describe('普通與高級各跑一遍每一支管理端路由（#3705）', () =>
       list(BASIC_CAN_READ),
       '### 普通讀不到的',
       list(BASIC_CANNOT_READ),
-      '### 普通讀得到、但少給欄位的',
+      '### 普通讀得到、但內容有分的',
       notes(BASIC_READS_LESS),
       '### 在路由裡才判權限的',
       notes(JUDGED_IN_ROUTE),

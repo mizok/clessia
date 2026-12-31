@@ -140,7 +140,7 @@ const ClassSchema = z
     /** 國小／國中模式的開關（kb/wiki/rules/contact-book-rules.md 規則 2）。
      *  開 = 用個人聯絡簿；關 = 走 class_logs 教務日誌 */
     usesContactBook: z.boolean(),
-    /** 目錄參考價的範本（#1175）。只回 id，金額去 `/api/fee-templates` 讀（12-07 起所有管理員都讀得到） */
+    /** 目錄參考價的範本（#1175）。只回 id，金額去 `/api/fee-templates` 讀（要 manage_finance，#3705） */
     defaultFeeTemplateId: DbUuidSchema.nullable(),
     /** 家長端「推薦加選」的人工標記（#1118） */
     isRecommended: z.boolean(),
