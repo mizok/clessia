@@ -6,8 +6,6 @@
 // scope-contract: DELETE /api/classes/:id
 // scope-contract: DELETE /api/classes/:id/schedules/:sid
 // scope-contract: DELETE /api/classes/batch
-// scope-contract: PATCH /api/classes/:id/toggle-active
-// scope-contract: PATCH /api/classes/batch-set-active
 // scope-contract: PATCH /api/classes/:id/sessions/batch-assign-teacher
 // scope-contract: PATCH /api/classes/:id/sessions/batch-update-time
 // scope-contract: POST /api/classes/:id/notify-ending-parents
@@ -184,7 +182,6 @@ run('#2493 班級舊端點看分校範圍', () => {
     ['GET', `/school-calendar${RANGE}`],
     ['GET', `/sessions/preview${RANGE}`],
     ['DELETE', ''],
-    ['PATCH', '/toggle-active'],
     ['PATCH', '/sessions/batch-assign-teacher'],
     ['PATCH', '/sessions/batch-update-time'],
     ['POST', '/schedules'],
@@ -258,13 +255,8 @@ run('#2493 班級舊端點看分校範圍', () => {
     expect(await names('all')).toEqual(['班 C1', '班 C2']);
   });
 
-  it('PATCH /batch-set-active、DELETE /batch：受限 C1 帶到 C2 的班 → 整批擋、C2 沒動；不受限照常', async () => {
+  it('DELETE /batch：受限 C1 帶到 C2 的班 → 整批擋、C2 沒動；不受限照常', async () => {
     const before = await snapshot();
-    const denied = await call('c1', 'PATCH', '/batch-set-active', {
-      ids: [fx.class1, fx.class2],
-      isActive: true,
-    });
-    expect(denied.status).toBe(403);
     const gone = await call('c1', 'DELETE', '/batch', { ids: [fx.spare2, fx.class2] });
     expect(gone.status).toBe(404);
     expect(await snapshot()).toBe(before);
@@ -273,10 +265,6 @@ run('#2493 班級舊端點看分校範圍', () => {
     ]);
     expect(left!.n).toBe(1);
 
-    expect(
-      (await call('all', 'PATCH', '/batch-set-active', { ids: [fx.class2], isActive: true }))
-        .status,
-    ).toBe(200);
     const ok = await call('all', 'DELETE', '/batch', { ids: [fx.spare2] });
     expect(ok.status).toBe(200);
     expect(await ok.json()).toMatchObject({ deleted: 1 });

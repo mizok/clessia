@@ -23,11 +23,9 @@ import {
 import { ClassEndManyComponent, ClassEndMealPicksComponent } from './class-end-parts.component';
 
 /**
- * 班級提前結束／改回／重開（R29，#3365，擁有者 12-25）。四種情況一個視窗：
+ * 班級提前結束／停用（R29，#3365，擁有者 12-25）；恢復與延長在 `class-reopen-dialog`（#3469）：
  * - `end`：改結束日往前、或停用班級 → 寫出會取消幾堂、幾位報名一起結束、誰已繳結束日之後的學費
  * - `end-many`：一次停用好幾班（#3454）→ 每班一段寫取消幾堂、幾位、誰已繳之後的錢；餐只寫合計
- * - `restore`：結束日還沒到就改回去 → 還在班上的繼續、已退費／轉班／退班的不回來、取消的課要不要排回來
- * - `reopen`：結束日已過才重開 → 原本的學生不自動回來，行政勾選，預設不勾；已退費／轉班的不能勾
  */
 export interface ClassEndStudent {
   readonly enrollmentId: string;
@@ -39,11 +37,6 @@ export interface ClassEndPaidAfter extends ClassEndStudent {
   readonly label: string;
   /** 堂數制剩堂是 null（label 寫「還剩 N 堂」） */
   readonly paid: number | null;
-}
-
-export interface ClassEndLeft extends ClassEndStudent {
-  /** 為什麼不會回來／不能勾：「12/20 退班」「轉到國二數學 B 班」「已退費」 */
-  readonly reason: string;
 }
 
 interface ClassRef {
@@ -92,30 +85,11 @@ export type ClassEndDialogData =
       readonly paidAfter: readonly ClassEndPaidAfter[];
       readonly paidAfterCount: number;
     })
-  | (BatchClassEnd & { readonly mode: 'end-many'; readonly note?: string })
-  | (ClassRef & {
-      readonly mode: 'restore';
-      readonly fromDate: string;
-      readonly toDate: string | null;
-      readonly staying: readonly ClassEndStudent[];
-      readonly left: readonly ClassEndLeft[];
-      /** 提前結束時取消、現在可以排回來的課；0 就不問 */
-      readonly cancelled: { readonly count: number; readonly first: string; readonly last: string };
-    })
-  | (ClassRef & {
-      readonly mode: 'reopen';
-      readonly endedOn: string;
-      readonly toDate: string | null;
-      /** 結束時還在班上、可以勾回來的 */
-      readonly candidates: readonly ClassEndStudent[];
-      /** 已退費／轉班：列出來但不能勾 */
-      readonly locked: readonly ClassEndLeft[];
-    });
+  | (BatchClassEnd & { readonly mode: 'end-many'; readonly note?: string });
 
-export type ClassEndDialogResult =
-  | { readonly mode: 'end' }
-  | { readonly mode: 'restore'; readonly reschedule: boolean }
-  | { readonly mode: 'reopen'; readonly enrollmentIds: readonly string[] };
+export interface ClassEndDialogResult {
+  readonly mode: 'end';
+}
 
 @Component({
   selector: 'app-class-end-dialog',
@@ -145,15 +119,9 @@ export class ClassEndDialogComponent {
   protected readonly saving = signal(false);
   protected readonly error = signal<string | null>(null);
 
-  /** restore：取消的課要不要排回來（預設排回來：改回去通常就是要照原本上） */
-  protected readonly reschedule = signal(true);
-  /** reopen：勾了誰（預設都不勾，擁有者 12-25）；end：勾了要取消哪幾份餐 */
+  /** 勾了要取消哪幾份餐 */
   protected readonly picked = signal<ReadonlySet<string>>(
-    new Set(
-      this.data.mode === 'end' || this.data.mode === 'end-many'
-        ? this.data.elsewhereMeals.map((m) => m.mealId)
-        : [],
-    ),
+    new Set(this.data.elsewhereMeals.map((m) => m.mealId)),
   );
 
   protected readonly title = computed(() => {
@@ -163,9 +131,7 @@ export class ClassEndDialogComponent {
         ? `停用「${d.className}」`
         : `「${d.className}」提前在 ${day(d.toDate)}結束`;
     }
-    if (d.mode === 'end-many') return `停用 ${d.classes.length} 個班`;
-    if (d.mode === 'restore') return `「${d.className}」改回原本的結束日`;
-    return `重開「${d.className}」`;
+    return `停用 ${d.classes.length} 個班`;
   });
 
   private readonly tellsParents =
@@ -173,7 +139,6 @@ export class ClassEndDialogComponent {
 
   protected readonly lead = computed(() => {
     const d = this.data;
-    const until = (to: string | null) => (to ? `上到 ${day(to, true)}` : '不設結束日');
     if (d.mode === 'end') {
       const from = d.fromDate ? `結束日從 ${day(d.fromDate, true)}改成 ${day(d.toDate)}` : '';
       // 有課取消、或還有沒排的課不上了，才發家長通知（計畫席 12-26 裁 C①、#3404）
@@ -189,51 +154,23 @@ export class ClassEndDialogComponent {
       }
       return `${from || `結束日改成 ${day(d.toDate)}`}。${tail}`;
     }
-    if (d.mode === 'end-many') {
-      const n = d.classes.length;
-      // 早就結束的班：結束日不動（只往前不往後）
-      const ended = d.classes.filter((x) => x.endDate < d.endDate).length;
-      const what =
-        ended === n
-          ? `這 ${n} 個班都已經結束，停用後不再開。`
-          : ended > 0
-            ? `停用後還在上的 ${n - ended} 個班今天 ${day(d.endDate)}就結束，另外 ${ended} 個早就結束了。`
-            : `停用後這 ${n} 個班今天 ${day(d.endDate)}就結束。`;
-      return `${d.note ?? ''}${what}確認後一次處理下面幾件事${willTellParents(d)}。`;
-    }
-    if (d.mode === 'restore') {
-      return `原本 ${day(d.fromDate)}結束，還沒到。改回${until(d.toDate)}。`;
-    }
-    return `這班 ${day(d.endedOn, true)}已經結束，重開後${until(d.toDate)}。原本的學生不會自動回來。`;
+    const n = d.classes.length;
+    // 早就結束的班：結束日不動（只往前不往後）
+    const ended = d.classes.filter((x) => x.endDate < d.endDate).length;
+    const what =
+      ended === n
+        ? `這 ${n} 個班都已經結束，停用後不再開。`
+        : ended > 0
+          ? `停用後還在上的 ${n - ended} 個班今天 ${day(d.endDate)}就結束，另外 ${ended} 個早就結束了。`
+          : `停用後這 ${n} 個班今天 ${day(d.endDate)}就結束。`;
+    return `${d.note ?? ''}${what}確認後一次處理下面幾件事${willTellParents(d)}。`;
   });
 
   protected readonly submitLabel = computed(() => {
     const d = this.data;
     if (d.mode === 'end') return d.via === 'deactivate' ? '停用班級' : '提前結束';
-    if (d.mode === 'end-many') return `停用 ${d.classes.length} 個班`;
-    if (d.mode === 'restore') return '改回';
-    const n = this.picked().size;
-    return n > 0 ? `重開，帶回 ${n} 位` : '重開，先不帶人';
+    return `停用 ${d.classes.length} 個班`;
   });
-
-  /** reopen：全部勾選／全部不勾（名單長時用；預設仍是都不勾） */
-  protected readonly allPicked = computed(
-    () => this.data.mode === 'reopen' && this.picked().size === this.data.candidates.length,
-  );
-  protected toggleAll(): void {
-    const d = this.data;
-    if (d.mode !== 'reopen') return;
-    this.picked.set(
-      this.allPicked() ? new Set() : new Set(d.candidates.map((c) => c.enrollmentId)),
-    );
-  }
-
-  protected toggle(id: string): void {
-    const next = new Set(this.picked());
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    this.picked.set(next);
-  }
 
   protected submit(): void {
     const d = this.data;
@@ -243,18 +180,7 @@ export class ClassEndDialogComponent {
         d.className,
         d.via === 'deactivate' ? { deactivate: true } : { endDate: d.toDate },
       );
-    else if (d.mode === 'end-many') this.endMany(d);
-    else if (d.mode === 'restore') {
-      this.ref.close({
-        mode: 'restore',
-        reschedule: this.reschedule(),
-      } satisfies ClassEndDialogResult);
-    } else {
-      this.ref.close({
-        mode: 'reopen',
-        enrollmentIds: [...this.picked()],
-      } satisfies ClassEndDialogResult);
-    }
+    else this.endMany(d);
   }
 
   private end(classId: string, className: string, target: ClassEndTarget): void {

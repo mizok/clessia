@@ -117,13 +117,13 @@
         type="button"
         data-part="batch-toggle"
         class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 max-[640.02px]:hidden"
-        [attr.aria-label]="batchMode() ? '結束批次處理' : '批次處理'"
+        [attr.aria-label]="batchMode() ? '離開批次處理' : '批次處理'"
         (click)="toggleBatchMode()"
       >
         <i class="pi pi-check-square text-sm" aria-hidden="true"></i>
         @if (batchMode()) {
-          <!-- 手機寫「結束批次」：跟「批次處理」同寬，搜尋框不被擠掉（aria-label 全名，label-in-name） -->
-          <span class="max-wide:hidden">結束批次處理</span><span class="wide:hidden">結束批次</span>
+          <!-- 手機寫「離開批次」：跟「批次處理」同寬，搜尋框不被擠掉（aria-label 全名，label-in-name） -->
+          <span class="max-wide:hidden">離開批次處理</span><span class="wide:hidden">離開批次</span>
         } @else {
           批次處理
         }
@@ -552,15 +552,7 @@
           </button>
         </span>
       </div>
-      <div class="grid grid-cols-3 gap-2 wide:flex wide:gap-1.5">
-        <button
-          type="button"
-          class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 bg-zinc-800 px-3 text-md font-semibold whitespace-nowrap text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:text-zinc-500 disabled:hover:bg-zinc-800"
-          [disabled]="selectedInactiveCount() === 0"
-          (click)="batchActivate()"
-        >
-          <i class="pi pi-check-circle text-sm" aria-hidden="true"></i>啟用
-        </button>
+      <div class="grid grid-cols-2 gap-2 wide:flex wide:gap-1.5">
         <button
           type="button"
           class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 bg-zinc-800 px-3 text-md font-semibold whitespace-nowrap text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:text-zinc-500 disabled:hover:bg-zinc-800"
@@ -581,7 +573,7 @@
       <button
         type="button"
         class="hidden size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-400 hover:text-white wide:grid"
-        aria-label="結束批次處理"
+        aria-label="離開批次處理"
         (click)="exitBatchMode()"
       >
         <i class="pi pi-times text-sm" aria-hidden="true"></i>

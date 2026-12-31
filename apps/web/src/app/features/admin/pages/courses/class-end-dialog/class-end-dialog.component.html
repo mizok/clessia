@@ -1,4 +1,4 @@
-<!-- R29（#3365）：提前結束／改回／重開。共用殼 dialog-frame；區塊寫法同退班視窗（#3300） -->
+<!-- R29（#3365）：提前結束／停用。共用殼 dialog-frame；區塊寫法同退班視窗（#3300） -->
 <app-dialog-frame [title]="title()" (closed)="cancel()">
   <form
     id="class-end-form"
@@ -172,110 +172,6 @@
       @case ('end-many') {
         @if (data.mode === 'end-many') {
           <app-class-end-many [data]="data" [(picked)]="picked" />
-        }
-      }
-
-      @case ('restore') {
-        @if (data.mode === 'restore') {
-          <section class="flex flex-col gap-1" data-testid="restore-staying">
-            <h3 class="m-0 text-md font-semibold text-zinc-700">
-              {{ data.staying.length }} 位學生繼續上
-            </h3>
-            <p class="m-0 text-sm text-zinc-600">
-              @for (s of data.staying; track s.enrollmentId; let last = $last) {
-                <span class="whitespace-nowrap">{{ s.name }}{{ last ? '' : '、' }}</span>
-              }
-            </p>
-          </section>
-
-          @if (data.left.length > 0) {
-            <section class="flex flex-col gap-2" data-testid="restore-left">
-              <h3 class="m-0 text-md font-semibold text-zinc-700">
-                {{ data.left.length }} 位不會回來
-              </h3>
-              <ul class="m-0 flex list-none flex-col gap-1 rounded-md bg-zinc-50 p-3">
-                @for (row of data.left; track row.enrollmentId) {
-                  <li class="flex flex-wrap items-baseline justify-between gap-x-3">
-                    <span class="text-base font-semibold text-zinc-900">{{ row.name }}</span>
-                    <span class="text-sm text-zinc-600">{{ row.reason }}</span>
-                  </li>
-                }
-              </ul>
-              <p class="m-0 text-sm text-zinc-600">要回來的話，照一般報名再報一次。</p>
-            </section>
-          }
-
-          @if (data.cancelled.count > 0) {
-            <section class="flex flex-col gap-2" data-testid="restore-reschedule">
-              <h3 class="m-0 text-md font-semibold text-zinc-700" id="restore-reschedule-label">
-                之前取消的 {{ data.cancelled.count }} 堂要排回來嗎？
-              </h3>
-              <p class="m-0 text-sm text-zinc-600">
-                {{ day(data.cancelled.first) }}到 {{ day(data.cancelled.last) }}。
-              </p>
-              <div
-                class="flex flex-wrap gap-2"
-                role="radiogroup"
-                aria-labelledby="restore-reschedule-label"
-              >
-                @for (opt of [true, false]; track opt) {
-                  <label
-                    class="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 font-semibold text-zinc-900 has-checked:border-zinc-900 has-checked:ring-1 has-checked:ring-zinc-900 has-checked:ring-inset wide:h-10"
-                  >
-                    <input
-                      type="radio"
-                      name="restore-reschedule"
-                      class="m-0 accent-zinc-900"
-                      [checked]="reschedule() === opt"
-                      (change)="reschedule.set(opt)"
-                    />{{ opt ? '排回來' : '先不用' }}
-                  </label>
-                }
-              </div>
-            </section>
-          }
-        }
-      }
-
-      @case ('reopen') {
-        @if (data.mode === 'reopen') {
-          <section class="flex flex-col gap-1" data-testid="reopen-pick">
-            <div class="flex flex-wrap items-baseline justify-between gap-x-3">
-              <h3 class="m-0 text-md font-semibold text-zinc-700">勾選要回來的學生</h3>
-              <button
-                type="button"
-                class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 [font-family:inherit]"
-                (click)="toggleAll()"
-              >
-                <span class="underline-offset-3 hover:underline">{{
-                  allPicked() ? '全部不勾' : '全部勾選'
-                }}</span>
-              </button>
-            </div>
-            <p class="m-0 text-sm text-zinc-600">沒勾的之後也可以照一般報名加進來。</p>
-            <div class="flex flex-col">
-              @for (s of data.candidates; track s.enrollmentId) {
-                <label
-                  class="flex min-h-11 cursor-pointer items-center gap-2 text-base text-zinc-900"
-                >
-                  <input
-                    type="checkbox"
-                    class="m-0 size-4 accent-zinc-900"
-                    [checked]="picked().has(s.enrollmentId)"
-                    (change)="toggle(s.enrollmentId)"
-                  />
-                  <span class="flex-1">{{ s.name }}</span>
-                </label>
-              }
-              @for (s of data.locked; track s.enrollmentId) {
-                <label class="flex min-h-11 items-center gap-2 text-base text-zinc-500">
-                  <input type="checkbox" class="m-0 size-4" disabled />
-                  <span class="flex-1">{{ s.name }}</span>
-                  <span class="text-sm">{{ s.reason }}，要回來請重新報名</span>
-                </label>
-              }
-            </div>
-          </section>
         }
       }
     }

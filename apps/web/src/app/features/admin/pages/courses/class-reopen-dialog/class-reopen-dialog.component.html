@@ -1,0 +1,235 @@
+<!-- 恢復開班／延長／改結束日（#3469）。共用殼 dialog-frame；區塊寫法同提前結束視窗 -->
+<app-dialog-frame [title]="done() ? doneTitle : title" (closed)="close()">
+  @if (done(); as d) {
+    <div class="flex flex-col gap-3" role="status" data-testid="reopen-done">
+      @if (d.months.length > 0) {
+        <p class="m-0 text-base text-zinc-700" data-part="dialog-lead">
+          {{ doneLead }}，不過 {{ d.months.join('、') }}的課還沒有排。排好之後，才能開
+          {{ d.months.join('、') }}的學費帳單。
+        </p>
+      }
+      @if (d.missed) {
+        <p class="m-0 text-base text-warning-800">{{ d.missed }}</p>
+      }
+    </div>
+  } @else {
+    <form
+      id="class-reopen-form"
+      class="flex flex-col gap-5"
+      novalidate
+      (submit)="$event.preventDefault(); submit()"
+    >
+      <p class="m-0 text-base text-zinc-700" data-part="dialog-lead">{{ lead() }}</p>
+
+      @if (asks) {
+        <section class="flex flex-col gap-1">
+          <label class="text-md font-semibold text-zinc-700" for="reopen-end">新的結束日</label>
+          <input
+            id="reopen-end"
+            type="date"
+            class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-50 max-wide:h-11 max-wide:text-lg"
+            [min]="minDate"
+            [value]="date()"
+            [disabled]="noEnd() || saving()"
+            (change)="onDate($any($event.target).value)"
+          />
+          <label class="flex min-h-11 cursor-pointer items-center gap-2 text-base text-zinc-900">
+            <input
+              type="checkbox"
+              class="m-0 size-4 accent-zinc-900"
+              [checked]="noEnd()"
+              [disabled]="saving()"
+              (change)="onNoEnd($any($event.target).checked)"
+            />
+            不設結束日
+          </label>
+        </section>
+      }
+
+      <section class="flex flex-col gap-1" data-testid="reopen-students">
+        <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+          <h3 class="m-0 text-md font-semibold text-zinc-700">
+            {{ preview().students.length > 0 ? pickTitle : '這班沒有學生' }}
+          </h3>
+          @if (canPick()) {
+            <button
+              type="button"
+              class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 [font-family:inherit]"
+              (click)="toggleAllStudents()"
+            >
+              <span class="underline-offset-3 hover:underline">{{
+                allPicked() ? '全部不勾' : '全部勾選'
+              }}</span>
+            </button>
+          }
+        </div>
+        @if (canPick()) {
+          <p class="m-0 text-sm text-zinc-600">{{ leftBehind() }}</p>
+        }
+        <div class="flex flex-col">
+          @for (s of preview().students; track s.enrollmentId) {
+            <label
+              class="flex min-h-11 items-start gap-2 py-2.5 text-base"
+              [class]="s.selectable ? 'cursor-pointer text-zinc-900' : 'text-zinc-500'"
+            >
+              <input
+                type="checkbox"
+                class="m-0 mt-1 size-4 shrink-0 accent-zinc-900"
+                [checked]="isPicked(s)"
+                [disabled]="!s.selectable"
+                (change)="toggleStudent(s)"
+              />
+              <span class="flex min-w-0 flex-1 flex-col">
+                <span>{{ s.name }}</span>
+                @if (notesOf(s); as note) {
+                  <span class="text-sm text-zinc-600">{{ note }}</span>
+                }
+              </span>
+            </label>
+          }
+        </div>
+        @if (needsEnroll()) {
+          <p class="m-0 text-sm text-zinc-600">不能勾的學生如果要回來，請幫他重新報名。</p>
+        }
+        @if (pickedIds().length > preview().maxStudents) {
+          <p class="m-0 text-sm text-warning-800" data-testid="reopen-over">
+            這個班的名額是 {{ preview().maxStudents }} 位，照這樣勾會有
+            {{ pickedIds().length }} 位。
+          </p>
+        }
+      </section>
+
+      @if (endDate() !== undefined && preview().sessions.length > 0) {
+        <section class="flex flex-col gap-1" data-testid="reopen-sessions">
+          <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+            <h3 class="m-0 text-md font-semibold text-zinc-700">之前取消的課，要排回哪幾堂</h3>
+            <button
+              type="button"
+              class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 [font-family:inherit]"
+              (click)="toggleAllLessons()"
+            >
+              <span class="underline-offset-3 hover:underline">{{
+                allBack() ? '全部不勾' : '全部勾選'
+              }}</span>
+            </button>
+          </div>
+          <p class="m-0 text-sm text-zinc-600">
+            遇到放假的日子，請不要勾。之後要上，再到課表恢復就好。
+          </p>
+          <div class="flex flex-col">
+            @for (s of preview().sessions; track s.sessionId) {
+              <label
+                class="flex min-h-11 items-start gap-2 py-2.5 text-base"
+                [class]="s.blocked ? 'text-zinc-500' : 'cursor-pointer text-zinc-900'"
+              >
+                <input
+                  type="checkbox"
+                  class="m-0 mt-1 size-4 shrink-0 accent-zinc-900"
+                  [checked]="isBack(s)"
+                  [disabled]="!!s.blocked"
+                  (change)="toggleLesson(s)"
+                />
+                <span class="flex min-w-0 flex-1 flex-col">
+                  <span class="tabular-nums"
+                    >{{ day(s.date) }}{{ s.startTime }}–{{ s.endTime }}</span
+                  >
+                  @if (notesOfLesson(s); as note) {
+                    <span class="text-sm text-zinc-600">{{ note }}</span>
+                  }
+                </span>
+              </label>
+            }
+          </div>
+        </section>
+      }
+
+      @if (preview().cancelledRequests.length > 0 || preview().cancelledMeals.length > 0) {
+        <section class="flex flex-col gap-1" data-testid="reopen-redo">
+          <h3 class="m-0 text-md font-semibold text-zinc-700">這些不會自動恢復</h3>
+          @if (preview().cancelledMeals.length > 0) {
+            <p class="m-0 text-sm text-zinc-600">
+              班結束時，這些便當也取消了。還要吃的話，請重新訂：
+            </p>
+            <ul class="m-0 flex list-none flex-col gap-1 rounded-md bg-zinc-50 p-3">
+              @for (m of preview().cancelledMeals; track $index) {
+                <li class="flex flex-wrap items-baseline justify-between gap-x-3">
+                  <span class="text-base font-semibold text-zinc-900">{{ m.name }}</span>
+                  <span class="text-sm text-zinc-600 tabular-nums">{{ days(m.dates) }}</span>
+                </li>
+              }
+            </ul>
+          }
+          @if (preview().cancelledRequests.length > 0) {
+            <p class="m-0 text-sm text-zinc-600">
+              班結束時，{{
+                preview().cancelledRequests.join('、')
+              }}家長送的申請也取消了。還需要的話，請家長再送一次。
+            </p>
+          }
+        </section>
+      }
+
+      @if (pickedIds().length > 0) {
+        @if (endDate() !== undefined && backIds().length > 0) {
+          <p class="m-0 text-sm text-zinc-700" data-testid="reopen-notify">
+            按下去之後，我們會通知有勾的學生家長，告訴他們上到哪一天、哪一天開始恢復上課。
+          </p>
+        } @else {
+          <label
+            class="flex min-h-11 cursor-pointer items-center gap-2 text-base text-zinc-900"
+            data-testid="reopen-notify"
+          >
+            <input
+              type="checkbox"
+              class="m-0 size-4 accent-zinc-900"
+              [checked]="notify()"
+              (change)="notify.set($any($event.target).checked)"
+            />
+            通知有勾的學生家長，告訴他們新的結束日是哪一天
+          </label>
+        }
+      } @else if (endDate() !== undefined && listedBack()) {
+        <p class="m-0 text-sm text-zinc-700" data-testid="reopen-notify">
+          按下去之後，我們會通知補課名單上的學生家長，告訴他們恢復上課了。
+        </p>
+      }
+      @if (error(); as e) {
+        <p class="m-0 text-sm text-error-700" role="alert" data-testid="reopen-error">{{ e }}</p>
+      }
+    </form>
+  }
+
+  <ng-container dialogFoot>
+    @if (!done() && endDate() === undefined) {
+      <span class="mr-auto text-sm text-zinc-600" id="reopen-need-date">請先選新的結束日</span>
+    }
+    <button
+      type="button"
+      class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
+      (click)="close()"
+    >
+      {{ done() ? '關閉' : '取消' }}
+    </button>
+    @if (!done()) {
+      <button
+        type="submit"
+        form="class-reopen-form"
+        [disabled]="endDate() === undefined"
+        [attr.aria-describedby]="endDate() === undefined ? 'reopen-need-date' : null"
+        [attr.aria-disabled]="saving() || loading() ? 'true' : null"
+        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 enabled:hover:border-accent-vivid-2 enabled:hover:bg-accent-vivid-2 disabled:cursor-not-allowed disabled:opacity-55 wide:h-9"
+        data-testid="reopen-submit"
+      >
+        {{ submitLabel() }}
+      </button>
+    } @else if (data.canGenerate && done()!.months.length > 0) {
+      <button
+        type="button"
+        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 wide:h-9"
+        (click)="close(true)"
+      >
+        去排課
+      </button>
+    }
+  </ng-container>
+</app-dialog-frame>

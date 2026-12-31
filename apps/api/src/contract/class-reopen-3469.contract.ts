@@ -233,6 +233,7 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
         date: string;
         unscheduled: boolean;
         blocked: string | null;
+        listed: boolean;
       }[];
     };
   };
@@ -449,7 +450,7 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       });
       expect(await rowOf(id, '2026-02-28', after.id)).toMatchObject({
         selectable: false,
-        note: '已退費',
+        note: '學費已經退給他了。',
       });
       const was = await everything(id);
       expect((await reopen(id, '2026-02-28', [after.id])).status).toBe(409);
@@ -472,7 +473,7 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       await enroll(id, { student: kid.student });
       expect(await rowOf(id, '2026-02-28', kid.id)).toMatchObject({
         selectable: false,
-        note: '已經在班上',
+        note: '他已經在班上了。',
       });
       expect((await reopen(id, '2026-02-28', [kid.id])).status).toBe(409);
     });
@@ -487,7 +488,7 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       expect(await rowOf(id, '2026-02-28', kid.id)).toMatchObject({
         selectable: true,
         selected: false,
-        note: '已報下一期',
+        note: '他已經報名下一期了。',
       });
       await mustReopen(id, '2026-02-28', [kid.id]);
       expect(await kidOf(kid.id)).toEqual({ status: 'active', to: '2026-02-28' });
@@ -503,7 +504,10 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       on('2026-01-25');
       const { students } = await preview(id, '2026-02-28');
       const of = (k: { id: string }) => students.find((s) => s.enrollmentId === k.id);
-      expect(of(early)).toMatchObject({ selectable: false, note: '原本 1/20 就要離開' });
+      expect(of(early)).toMatchObject({
+        selectable: false,
+        note: '他原本就只到 1/20，那天已經過了。',
+      });
       expect(of(gone)?.selectable).not.toBe(true);
       expect(of(left)?.selectable).not.toBe(true);
     });
@@ -831,7 +835,7 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       await end(id, '2026-01-15', '2026-01-15');
       on('2026-01-16');
       expect(await preview(id, '2026-02-28')).toMatchObject({
-        cancelledRequests: 1,
+        cancelledRequests: ['小華'],
         cancelledMeals: [{ name: '小華', dates: ['2026-01-21'] }],
         students: [{ packLeft: 3 }],
       });
@@ -973,8 +977,8 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       on('2026-01-15');
       const ended = await send('POST', `/api/classes/${id}/end`, { deactivate: true });
       expect(ended.status).toBe(200);
-      const cleared = await send('PUT', `/api/classes/${id}`, { endDate: null });
-      expect(cleared.status).toBe(200);
+      // 路由已經清不掉了（要走恢復），直接改資料庫：開帳那句不能只看班現在的結束日
+      await q('update classes set end_date = null where id = $1', [id]);
       on('2026-03-10');
       await mustReopen(id, null, [kid.id]);
       expect(await held(id, { periodMonth: '2026-03' })).toBe(true);
@@ -1135,7 +1139,7 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
 
   // ── 通知 ────────────────────────────────────────────────
   describe('通知家長', () => {
-    it('排回停掉的課：一則，寫繼續上到 2/28、也寫恢復上課；沒勾回來的沒有', async () => {
+    it('排回停掉的課：送「不通知」也照發一則（R46），寫繼續上到 2/28、也寫恢復上課；沒勾回來的沒有', async () => {
       const id = await klass('通知恢復', '2026-06-30');
       for (const day of [...JAN, ...FEB]) await session(id, day);
       const [come, stay] = [await enroll(id, { name: '小華' }), await enroll(id, { name: '小美' })];
@@ -1144,7 +1148,7 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       await parentOf(stay.student);
       on('2026-02-01');
       const back = (await backable(id, '2026-02-28')).map((s) => s.sessionId);
-      await mustReopen(id, '2026-02-28', [come.id], { sessionIds: back });
+      await mustReopen(id, '2026-02-28', [come.id], { sessionIds: back, notifyParents: false });
       const all = (await notes()).join('\n');
       expect(all).toContain('繼續上到 2/28');
       expect(all).toContain('小華 通知恢復繼續上到 2/28，2/2 起恢復上課，哪幾天請看課表');
@@ -1280,9 +1284,300 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       expect(about.join()).toContain('名單上');
       expect(about.join()).not.toContain('不在名單');
     });
+
+    it('沒有人勾、送「不通知」：排回有名單的補課照樣通知名單上的；沒名單的不發', async () => {
+      const id = await klass('只有名單', '2026-06-30');
+      const listed = await enroll(id, { name: '名單上' });
+      const slot = await session(id, '2026-02-07', { attendees: [listed.student] });
+      const plain = await session(id, '2026-02-09');
+      await end(id, '2026-01-15', '2026-01-15');
+      await parentOf(listed.student);
+      on('2026-02-01');
+      expect((await backable(id, '2026-02-28')).map((s) => [s.sessionId, s.listed])).toEqual([
+        [slot, true],
+        [plain, false],
+      ]);
+      await mustReopen(id, '2026-02-28', [], { sessionIds: [slot, plain], notifyParents: false });
+      const got = await notes();
+      expect(got).toHaveLength(1);
+      expect(got[0]).toContain('2/7');
+    });
+
+    it('沒有人勾、只延日期：送「要通知」也沒有人收到', async () => {
+      const id = await klass('沒人勾', '2026-01-31');
+      await parentOf((await enroll(id)).student);
+      on('2026-01-20');
+      await mustReopen(id, '2026-02-28', [], { notifyParents: true });
+      expect(await notes()).toEqual([]);
+    });
+
+    it('預定 2/10 退班、班從 2/20 延到 2/28：他的日期沒變，不發', async () => {
+      const id = await klass('沒變', '2026-02-20');
+      const kid = await enroll(id, { to: '2026-02-10' });
+      await parentOf(kid.student);
+      on('2026-01-20');
+      await mustReopen(id, '2026-02-28', [kid.id], { notifyParents: true });
+      expect(await notes()).toEqual([]);
+    });
+
+    it.each([
+      ['有課排回：只列 2/10 以前的', ['02', '04', '09', '11', '16'], '，2/2、2/4、2/9 恢復上課'],
+      ['他那天以前沒有課排回：不寫恢復上課', ['23'], ''],
+    ])('預定 2/10 退班、班恢復到 2/28，寫上到 2/10；%s', async (_, days, back) => {
+      const id = await klass(`到十號 ${days.length}`, '2026-06-30');
+      for (const d of days) await session(id, `2026-02-${d}`);
+      const kid = await enroll(id, { name: '小明', to: '2026-02-10' });
+      await end(id, '2026-01-15', '2026-01-15');
+      await parentOf(kid.student);
+      on('2026-01-20');
+      const all = (await backable(id, '2026-02-28')).map((s) => s.sessionId);
+      await mustReopen(id, '2026-02-28', [kid.id], { sessionIds: all });
+      const title = `到十號 ${days.length}繼續上到 2/10`;
+      expect(await notes()).toEqual([`${title} 小明 ${title}${back}`]);
+    });
+
+    it('兄弟同班、日期不同：同一則裡一人一句', async () => {
+      const id = await klass('兄弟', '2026-06-30');
+      for (const day of ['2026-02-09', '2026-02-16']) await session(id, day);
+      const older = await enroll(id, { name: '甲', to: '2026-02-10' });
+      const younger = await enroll(id, { name: '乙' });
+      await end(id, '2026-01-15', '2026-01-15');
+      for (const k of [older, younger]) await parentOf(k.student);
+      on('2026-01-20');
+      const all = (await backable(id, '2026-02-28')).map((s) => s.sessionId);
+      await mustReopen(id, '2026-02-28', [older.id, younger.id], { sessionIds: all });
+      const got = await notes();
+      expect(got).toHaveLength(1);
+      expect(got[0]).toContain('兄弟上課日期有變動 ');
+      expect(got[0]).toContain('甲 兄弟繼續上到 2/10，2/9 恢復上課');
+      expect(got[0]).toContain('乙 兄弟繼續上到 2/28，2/9、2/16 恢復上課');
+    });
   });
 
   // ── 擋下來的 ────────────────────────────────────────────
+  describe('編輯班級改晚、清空結束日（舊路）', () => {
+    const put = (id: string, body: object) => send('PUT', `/api/classes/${id}`, body);
+    /** 還沒開課的班：3/1 開課、上到 4/30，一段週一的時段到 4/30 */
+    const upcoming = async (name: string) => {
+      const id = await klass(name, '2026-04-30');
+      await q("update classes set start_date = '2026-03-01' where id = $1", [id]);
+      await q(
+        `insert into schedules (class_id, weekday, start_time, end_time, effective_from, effective_to)
+         values ($1, 1, '18:00', '20:00', '2026-03-01', '2026-04-30')`,
+        [id],
+      );
+      return id;
+    };
+    const datesOf = (id: string) =>
+      q(
+        `select c.end_date::text as class_end,
+                (select s.effective_to::text from schedules s where s.class_id = c.id) as slot_end
+           from classes c where c.id = $1`,
+        [id],
+      );
+
+    it('課程停用、還沒開課沒人報名：清空結束日擋下、日期沒動；改晚可以', async () => {
+      const id = await upcoming('課程停用的空班');
+      on('2026-01-20');
+      const was = await datesOf(id);
+      await q('update courses set is_active = false where id = $1', [fx.course]);
+      try {
+        expect(await put(id, { endDate: null })).toMatchObject({
+          status: 400,
+          body: { code: 'END_DATE_REQUIRED' },
+        });
+        expect(await datesOf(id)).toEqual(was);
+        expect((await put(id, { endDate: '2026-05-31' })).status).toBe(200);
+        expect(await datesOf(id)).toEqual([{ class_end: '2026-05-31', slot_end: '2026-05-31' }]);
+      } finally {
+        await q('update courses set is_active = true where id = $1', [fx.course]);
+      }
+    });
+
+    it.each([['2026-05-31'], [null]])(
+      '已開課的改到 %s：409，班名、日期、報名都沒動',
+      async (endDate) => {
+        const id = await klass(`開課了 ${endDate}`, '2026-01-30');
+        await enroll(id, { to: '2026-01-30' });
+        on('2026-01-20');
+        const was = await everything(id);
+        expect(await put(id, { name: '改名', endDate })).toMatchObject({
+          status: 409,
+          body: { code: 'CLASS_REOPEN_REQUIRED' },
+        });
+        expect(await everything(id)).toEqual(was);
+      },
+    );
+
+    it.each(['active', 'pending_payment', 'suspended'])(
+      '還沒開課、有人報名（%s）：409，寫有人報名',
+      async (status) => {
+        const id = await upcoming(`有人 ${status}`);
+        await enroll(id, { status, to: '2026-04-30' });
+        on('2026-01-20');
+        const was = await everything(id);
+        expect(await put(id, { name: '改名', endDate: '2026-05-31' })).toMatchObject({
+          status: 409,
+          body: {
+            code: 'CLASS_REOPEN_REQUIRED',
+            error: '這班已經有人報名，改結束日要先確認誰跟著延',
+          },
+        });
+        expect(await everything(id)).toEqual(was);
+      },
+    );
+
+    it.each([['2026-05-31'], [null]])(
+      '還沒開課、沒人報名（含已取消、自己退班的）：直接改到 %s，時段一起延',
+      async (endDate) => {
+        const id = await upcoming(`沒人 ${endDate}`);
+        await enroll(id, { status: 'void' });
+        await enroll(id, { status: 'withdrawal', to: '2026-01-10' });
+        on('2026-01-20');
+        expect((await put(id, { name: `沒人改名 ${endDate}`, endDate })).status).toBe(200);
+        expect(await datesOf(id)).toEqual([{ class_end: endDate, slot_end: endDate }]);
+      },
+    );
+
+    it.each(['2026-05-31', null])(
+      '改到 %s 時別的欄位沒存成（名稱跟別班重複）：結束日已經改了，改好名稱再存一次就過、記得是誰改的',
+      async (endDate) => {
+        const id = await upcoming(`沒存成 ${endDate}`);
+        await upcoming(`撞名 ${endDate}`);
+        on('2026-01-20');
+        const failed = await put(id, { name: `撞名 ${endDate}`, endDate });
+        expect(failed.status).toBeGreaterThanOrEqual(400);
+        expect((await put(id, { name: `改好 ${endDate}`, endDate })).status).toBe(200);
+        expect(await datesOf(id)).toEqual([{ class_end: endDate, slot_end: endDate }]);
+        expect(await q('select name, updated_by from classes where id = $1', [id])).toEqual([
+          { name: `改好 ${endDate}`, updated_by: ctx.userId },
+        ]);
+      },
+    );
+
+    it('還沒開課就收過班的：退班的人留著快照、沒人的有收班紀錄，都 409', async () => {
+      const withKid = await upcoming('收過有人');
+      await enroll(withKid);
+      const empty = await upcoming('收過沒人');
+      for (const id of [withKid, empty]) await end(id, '2026-01-20', '2026-03-31');
+      await q("update enrollments set status = 'withdrawal' where class_id = $1", [withKid]);
+      for (const id of [withKid, empty])
+        expect((await put(id, { endDate: '2026-04-30' })).status).toBe(409);
+      expect((await put(withKid, { endDate: '2026-04-30' })).body['error']).toContain('有人報名');
+      // 只看還沒恢復的收班紀錄：恢復過、還是沒人的，之後直接改
+      await mustReopen(empty, '2026-04-30', []);
+      expect((await put(empty, { endDate: '2026-05-31' })).status).toBe(200);
+    });
+
+    it.each(['2026-05-31', null])(
+      '只恢復到一半的（5/15），再改到 %s：後面還有收班取消的課，409；視窗列得出來',
+      async (to) => {
+        const id = await upcoming(`一半 ${to}`);
+        await q("update classes set end_date = '2026-05-31' where id = $1", [id]);
+        for (const day of ['2026-05-04', '2026-05-18', '2026-05-25']) await session(id, day);
+        await end(id, '2026-01-20', '2026-04-30');
+        const half = (await backable(id, '2026-05-15')).map((s) => s.sessionId);
+        await mustReopen(id, '2026-05-15', [], { sessionIds: half });
+        // 還沒碰到那幾堂的可以直接改
+        expect((await put(id, { endDate: '2026-05-16' })).status).toBe(200);
+        expect(await put(id, { endDate: to })).toMatchObject({
+          status: 409,
+          body: { code: 'CLASS_REOPEN_REQUIRED' },
+        });
+        expect((await backable(id, to)).map((s) => s.date)).toEqual(
+          expect.arrayContaining(['2026-05-18', '2026-05-25']),
+        );
+      },
+    );
+
+    it('停用的班：改晚、送 isActive:true 都 409，還是停用', async () => {
+      const id = await upcoming('停用的');
+      on('2026-01-20');
+      await q('update classes set is_active = false where id = $1', [id]);
+      for (const body of [{ endDate: '2026-05-31' }, { isActive: true }])
+        expect(await put(id, body)).toMatchObject({
+          status: 409,
+          body: { code: 'CLASS_REOPEN_REQUIRED' },
+        });
+      expect(await q('select is_active from classes where id = $1', [id])).toEqual([
+        { is_active: false },
+      ]);
+    });
+
+    it('剛好有人報進來：等他做完，409，日期沒變', async () => {
+      const id = await upcoming('同時報名');
+      on('2026-01-20');
+      const other = await pool!.connect();
+      try {
+        await other.query('begin');
+        await other.query('select 1 from classes where id = $1 for update', [id]);
+        const saving = put(id, { endDate: '2026-05-31' });
+        await new Promise((r) => setTimeout(r, 500));
+        const kid = await one(
+          "insert into students (org_id, name, grade) values ($1, '小明', 'J2')",
+          [ctx.orgId],
+        );
+        await other.query(
+          `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount,
+                                    effective_from, effective_to)
+           values ($1, $2, $3, 'active', 'monthly', 3000, '2026-03-01', '2026-04-30')`,
+          [ctx.orgId, id, kid],
+        );
+        await other.query('commit');
+        expect(await saving).toMatchObject({
+          status: 409,
+          body: { code: 'CLASS_REOPEN_REQUIRED' },
+        });
+      } finally {
+        other.release();
+      }
+      expect(await datesOf(id)).toEqual([{ class_end: '2026-04-30', slot_end: '2026-04-30' }]);
+    });
+
+    it.each([
+      ['2026-05-31', '只改日期上到 5/31（原本 4/30）'],
+      [null, '不設日期不設結束日（原本 4/30）'],
+    ])('還沒開課的走恢復改到 %s：預覽是 upcoming、先勾好；通知不寫「繼續」', async (to, title) => {
+      const id = await upcoming(to ? '只改日期' : '不設日期');
+      const kid = await enroll(id, { to: '2026-04-30', name: '小華' });
+      await parentOf(kid.student);
+      on('2026-01-20');
+      expect(await preview(id, to)).toMatchObject({
+        stage: 'upcoming',
+        students: [{ selected: true }],
+      });
+      await mustReopen(id, to, [kid.id], { notifyParents: true });
+      expect(await notes()).toEqual([`${title} 小華 ${title}`]);
+      expect((await kidOf(kid.id)).to).toBe(to);
+      expect(await datesOf(id)).toEqual([{ class_end: to, slot_end: to }]);
+    });
+
+    it('還沒開課、他的日期沒變、只有課排回：不寫「原本」', async () => {
+      const id = await upcoming('排回沒變');
+      await session(id, '2026-04-13');
+      const kid = await enroll(id, { to: '2026-04-15', name: '小華' });
+      await end(id, '2026-01-20', '2026-04-10');
+      await mustReopen(id, '2026-04-30', [kid.id], { notifyParents: false });
+      await parentOf(kid.student);
+      const back = (await backable(id, '2026-05-31')).map((s) => s.sessionId);
+      await mustReopen(id, '2026-05-31', [kid.id], { sessionIds: back });
+      expect(await notes()).toEqual(['排回沒變上到 4/15 小華 排回沒變上到 4/15，4/13 恢復上課']);
+    });
+
+    it('預覽的狀態：停用、過了結束日是 ended；還在上（含最後一天）是 running', async () => {
+      const id = await klass('狀態', '2026-01-30');
+      const stage = async () =>
+        ((await preview(id, '2026-05-31')) as unknown as { stage: string }).stage;
+      on('2026-01-30');
+      expect(await stage()).toBe('running');
+      on('2026-01-31');
+      expect(await stage()).toBe('ended');
+      on('2026-01-20');
+      await q('update classes set is_active = false where id = $1', [id]);
+      expect(await stage()).toBe('ended');
+    });
+  });
+
   describe('擋下來', () => {
     it('沒有 manage_courses 403；別校的班進不去；別機構的班 404；都沒寫', async () => {
       const { id, kid } = await closed('權限');

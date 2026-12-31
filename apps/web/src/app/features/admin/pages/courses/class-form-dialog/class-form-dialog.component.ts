@@ -32,6 +32,7 @@ import { Staff } from '@core/staff.service';
 import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { openClassEnd } from '../class-end-dialog/open-class-end';
+import { openClassReopen } from '../class-reopen-dialog/open-class-reopen';
 import { ConflictWarningDialogComponent } from './conflict-warning-dialog/conflict-warning-dialog.component';
 import {
   ScheduleSplitDialogComponent,
@@ -254,10 +255,10 @@ export class ClassFormDialogComponent {
   protected readonly endDate = signal<string>(this.cls()?.endDate ?? '');
   private readonly today = inject(SystemClockService).todayTaipei();
   /**
-   * 提前結束視窗已經處理到哪一天（伺服器上的結束日已是它）。再存其餘欄位時不再開；
-   * 存失敗後又把結束日改得更早，就比它早 → 再開一次（R6）
+   * 伺服器上現在的結束日；null＝不設。提前結束、恢復與延長的視窗處理完就改成那天，再存其餘欄位時不再開；
+   * 存失敗後又改了結束日，就跟它不同 → 再問一次（R6）
    */
-  private endedThrough: string | null = null;
+  private savedEnd: string | null = this.cls()?.endDate ?? null;
 
   /** 這班預定退班的人上到哪天（#3405）：改結束日期時才問 */
   private readonly scheduledDays = signal<readonly string[] | null>(null);
@@ -679,7 +680,7 @@ export class ClassFormDialogComponent {
   private doSave(): void {
     // 結束日改早（或原本沒設、現在設了）：先走提前結束視窗，一次取消之後的課、結束報名（R29，#3365）。
     // 視窗取消＝什麼都不存；處理完再存其餘欄位（結束日已經是新值，照送不會再動）
-    const current = this.endedThrough ?? this.cls()?.endDate ?? null;
+    const current = this.savedEnd;
     const next = this.endDate() || null;
     if (this.isEditing() && next && (current === null || next < current)) {
       this.loading.set(true);
@@ -691,7 +692,7 @@ export class ClassFormDialogComponent {
         next: (ended) => {
           this.loading.set(false);
           if (!ended) return;
-          this.endedThrough = next;
+          this.savedEnd = next;
           this.doSave();
         },
         error: (err) => {
@@ -721,11 +722,14 @@ export class ClassFormDialogComponent {
       };
       this.classesService.update(this.cls()!.id, updateInput).subscribe({
         next: () => {
+          this.savedEnd = next;
           this.handleScheduleUpdates(this.cls()!.id);
         },
         error: (err) => {
           this.loading.set(false);
-          this.submitError.set(classSaveErrorText(err));
+          // 結束日改晚或清空，而這班要先問誰繼續上（後端判斷，#3469）：這次什麼都還沒存
+          if (err.error?.code === 'CLASS_REOPEN_REQUIRED') this.reopenThenSave(next);
+          else this.submitError.set(classSaveErrorText(err));
         },
       });
     } else {
@@ -752,6 +756,27 @@ export class ClassFormDialogComponent {
         },
       });
     }
+  }
+
+  /** 視窗取消＝什麼都不存；處理完再存其餘欄位 */
+  private reopenThenSave(endDate: string | null): void {
+    this.loading.set(true);
+    openClassReopen(
+      { dialogService: this.dialogService, classesService: this.classesService },
+      this.cls()!.id,
+      { endDate },
+    ).subscribe({
+      next: (reopened) => {
+        this.loading.set(false);
+        if (!reopened) return;
+        this.savedEnd = endDate;
+        this.doSave();
+      },
+      error: (err) => {
+        this.loading.set(false);
+        this.submitError.set(err.error?.error || '讀不到名單與課，請稍後再試');
+      },
+    });
   }
 
   private handleScheduleUpdates(classId: string): void {
@@ -786,7 +811,10 @@ export class ClassFormDialogComponent {
           startTime: e.startTime,
           endTime: e.endTime,
           teacherId: e.teacherId,
-          effectiveTo: e.effectiveTo || null,
+          // 沒改就不送：剛延過結束日的時段會被開窗時的舊日期蓋回去（#3469）
+          ...((e.effectiveTo || null) !== existingById.get(e.id!)!.effectiveTo
+            ? { effectiveTo: e.effectiveTo || null }
+            : {}),
           classroomId: e.classroomId,
         })
         .toPromise(),

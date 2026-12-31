@@ -37,7 +37,7 @@ export interface ReopenStudent {
   readonly selectable: boolean;
   /** 先勾好 */
   readonly selected: boolean;
-  /** 不能勾的原因，或「已報下一期」 */
+  /** 不能勾的原因，或已經報名下一期 */
   readonly note: string | null;
   /** 勾了會上到哪天；null＝不設結束日 */
   readonly until: string | null;
@@ -58,17 +58,21 @@ export interface ReopenSession {
   readonly blocked: string | null;
   /** 老師已封存：排回來但沒有老師 */
   readonly teacherGone: boolean;
+  /** 有補課名單：排回就會通知名單上的家長，跟勾了誰無關 */
+  readonly listed: boolean;
 }
 
 export interface ClassReopenPreview {
   readonly className: string;
+  /** 已經結束（含停用）、還在上、還沒開課：視窗與通知的字照它寫 */
+  readonly stage: 'ended' | 'running' | 'upcoming';
   readonly fromDate: string | null;
   readonly endDate: string | null;
   readonly maxStudents: number;
   readonly students: readonly ReopenStudent[];
   readonly sessions: readonly ReopenSession[];
-  /** 收班時跟著取消的家長申請，要重新送 */
-  readonly cancelledRequests: number;
+  /** 收班時跟著取消的家長申請，要重新送：哪幾位學生的 */
+  readonly cancelledRequests: string[];
   /** 收班時取消、還沒到的餐：不會自動訂回 */
   readonly cancelledMeals: readonly { readonly name: string; readonly dates: string[] }[];
 }
@@ -110,10 +114,12 @@ interface SessionRow {
   teacher_busy: boolean;
   covered: boolean;
   teacher_gone: boolean;
+  listed: boolean;
 }
 
 interface ClassRow {
   name: string;
+  start_date: string | null;
   end_date: string | null;
   is_active: boolean;
   max_students: number;
@@ -135,10 +141,16 @@ const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 const earlier = (a: string | null, b: string | null) =>
   a === null ? b : b === null || a < b ? a : b;
 
+const stageOf = (cls: ClassRow, today: string): ClassReopenPreview['stage'] =>
+  !cls.is_active || (cls.end_date !== null && cls.end_date < today)
+    ? 'ended'
+    : cls.start_date !== null && cls.start_date > today
+      ? 'upcoming'
+      : 'running';
+
 function refuse(cls: ClassRow, { endDate, today }: ClassReopenInput): ClassReopenError | null {
-  const ended = !cls.is_active || (cls.end_date !== null && cls.end_date < today);
   if (!cls.course_active) {
-    if (ended) return 'course-inactive';
+    if (stageOf(cls, today) === 'ended') return 'course-inactive';
     if (endDate === null) return 'end-date-required';
   }
   if (endDate !== null && endDate < today) return 'not-later';
@@ -151,19 +163,19 @@ function refuse(cls: ClassRow, { endDate, today }: ClassReopenInput): ClassReope
 
 /** 不能勾的原因；null＝可以勾 */
 function whyNot(r: StudentRow, today: string): string | null {
-  if (r.status === 'void') return '已取消報名';
-  if (r.in_class_again) return '已經在班上';
-  if ((r.snapshot_status ?? r.status) === 'withdrawal') return '班級結束前就退班了';
-  if (r.newer_row) return '後來重新報名過，請勾那一筆';
-  if (r.refunded) return '已退費';
-  if (r.own !== null && r.own < today) return `原本 ${md(r.own)} 就要離開`;
+  if (r.status === 'void') return '他的報名已經取消了。';
+  if (r.in_class_again) return '他已經在班上了。';
+  if ((r.snapshot_status ?? r.status) === 'withdrawal') return '班結束前，他就已經退班了。';
+  if (r.newer_row) return '他後來又報名過一次，請勾那一筆。';
+  if (r.refunded) return '學費已經退給他了。';
+  if (r.own !== null && r.own < today) return `他原本就只到 ${md(r.own)}，那天已經過了。`;
   return null;
 }
 
 async function read(db: Queryable, input: ClassReopenInput): Promise<Read | ClassReopenError> {
   const { orgId, classId, endDate, today } = input;
   const { rows: found } = await db.query(
-    `select c.name, c.end_date::text as end_date, c.is_active, c.max_students, co.is_active as course_active
+    `select c.name, c.start_date::text as start_date, c.end_date::text as end_date, c.is_active, c.max_students, co.is_active as course_active
        from public.classes c join public.courses co on co.id = c.course_id
       where c.org_id = $1::uuid and c.id = $2::uuid`,
     [orgId, classId],
@@ -233,7 +245,8 @@ async function read(db: Queryable, input: ClassReopenInput): Promise<Read | Clas
             exists (select 1 from public.sessions m
                      where (m.makeup_for_session_id = s.id or m.makeup_for_session_id = s.makeup_for_session_id)
                        and m.org_id = s.org_id and m.id <> s.id and m.status <> 'cancelled') as covered,
-            s.teacher_id is not null and t.status is distinct from 'active' as teacher_gone
+            s.teacher_id is not null and t.status is distinct from 'active' as teacher_gone,
+            coalesce(cardinality(s.attendee_ids), 0) > 0 as listed
        from public.sessions s
        left join public.staff t on t.id = s.teacher_id
       where s.org_id = $1::uuid and s.class_id = $2::uuid and s.status = 'cancelled'
@@ -245,8 +258,9 @@ async function read(db: Queryable, input: ClassReopenInput): Promise<Read | Clas
   );
 
   const { rows: extra } = await db.query(
-    `select (select count(*)::int from public.enrollment_requests q
+    `select (select coalesce(json_agg(distinct st.name), '[]') from public.enrollment_requests q
                join public.enrollments e on e.id = q.enrollment_id
+               join public.students st on st.id = e.student_id
                join public.enrollment_end_snapshots x on x.enrollment_id = e.id
                join public.class_end_runs r on r.id = x.run_id
               where e.org_id = $1::uuid and e.class_id = $2::uuid
@@ -264,7 +278,7 @@ async function read(db: Queryable, input: ClassReopenInput): Promise<Read | Clas
   );
   const packs = await packsLeft(db, { orgId, enrollmentIds: rows.map((r) => r.id), today });
   const { requests, meals } = extra[0] as {
-    requests: number;
+    requests: string[];
     meals: { name: string; dates: string[] }[];
   };
 
@@ -273,6 +287,7 @@ async function read(db: Queryable, input: ClassReopenInput): Promise<Read | Clas
     rows,
     preview: {
       className: cls.name,
+      stage: stageOf(cls, today),
       fromDate: cls.end_date,
       endDate,
       maxStudents: cls.max_students,
@@ -287,7 +302,7 @@ async function read(db: Queryable, input: ClassReopenInput): Promise<Read | Clas
           status: r.status,
           selectable: reason === null,
           selected: reason === null && !r.in_next_class && (last === null || last >= today),
-          note: reason ?? (r.in_next_class ? '已報下一期' : null),
+          note: reason ?? (r.in_next_class ? '他已經報名下一期了。' : null),
           until: earlier(r.own, endDate),
           waived: r.waived > 0 ? r.waived : null,
           packLeft: packs.get(r.id) ?? null,
@@ -307,6 +322,7 @@ async function read(db: Queryable, input: ClassReopenInput): Promise<Read | Clas
               ? '老師那個時間有別的課'
               : null,
         teacherGone: s.teacher_gone,
+        listed: s.listed,
       })),
       cancelledRequests: requests,
       cancelledMeals: meals,
@@ -325,8 +341,8 @@ export async function previewClassReopen(
 export interface ClassReopened {
   readonly preview: ClassReopenPreview;
   readonly batchId: string;
-  /** 勾回來的 */
-  readonly students: readonly ReopenStudent[];
+  /** 勾回來的；`before`＝恢復前會上到哪天，跟 `until` 一樣就是他的日期沒變 */
+  readonly students: readonly (ReopenStudent & { readonly before: string | null })[];
   /** 排回的課；`attendees`＝補課名單（沒有名單是 null） */
   readonly sessions: readonly (ReopenSession & { readonly attendees: readonly string[] | null })[];
   /** 開帳時沒算到的（#3697），通知由路由 commit 之後發：帳單在停著的時候開的、這次排回來的課 */
@@ -382,19 +398,7 @@ export function reopenClass(
       rows,
     );
 
-    // 時段的結束日跟班一樣的跟著延（收班不動時段，所以也比收班前的結束日）。
-    // 後面還有別段的是排好要換的，不延；新結束日之後才開始的不動
-    await db.query(
-      `update public.schedules set effective_to = $3::date
-        where class_id = $1::uuid
-          and (effective_to = $2::date or effective_to in (
-            select class_end_date_before from public.class_end_runs
-             where class_id = $1::uuid and reopened_at = $4::timestamptz))
-          and ($3::date is null or effective_from <= $3::date)
-          and not exists (select 1 from public.schedules n
-                           where n.class_id = schedules.class_id and n.effective_from > schedules.effective_to)`,
-      [classId, cls.end_date, input.endDate, input.at.toISOString()],
-    );
+    await extendSchedules(db, classId, cls.end_date, input.endDate, input.at.toISOString());
     await db.query(
       `update public.classes set end_date = $3::date, is_active = true, updated_by = $4
         where org_id = $1::uuid and id = $2::uuid`,
@@ -448,13 +452,98 @@ export function reopenClass(
         r.attendee_ids,
       ]),
     );
+    const lastOf = new Map(rows.map((r) => [r.id, earlier(r.effective_to, cls.end_date)]));
     return {
       preview,
       batchId,
-      students,
+      students: students.map((s) => ({ ...s, before: lastOf.get(s.enrollmentId) ?? null })),
       missedBills: { reopened: missedReopened, back: missedBack },
       sessions: lessons.map((s) => ({ ...s, attendees: attendees.get(s.sessionId) ?? null })),
     };
+  });
+}
+
+/**
+ * 時段的結束日跟班一樣的跟著延（收班不動時段，所以也比 `reopenedAt` 這次恢復的、收班前的結束日）。
+ * 後面還有別段的是排好要換的，不延；新結束日之後才開始的不動
+ */
+const extendSchedules = (
+  db: PoolClient,
+  classId: string,
+  oldEnd: string | null,
+  endDate: string | null,
+  reopenedAt: string | null,
+) =>
+  db.query(
+    `update public.schedules set effective_to = $3::date
+      where class_id = $1::uuid
+        and (effective_to = $2::date or effective_to in (
+          select class_end_date_before from public.class_end_runs
+           where class_id = $1::uuid and reopened_at = $4::timestamptz))
+        and ($3::date is null or effective_from <= $3::date)
+        and not exists (select 1 from public.schedules n
+                         where n.class_id = schedules.class_id and n.effective_from > schedules.effective_to)`,
+    [classId, oldEnd, endDate, reopenedAt],
+  );
+
+/**
+ * 編輯班級把結束日改晚或清空：還沒開課、沒人報名、也沒收過班的才直接改（在做開班設定）；其他的要走 `reopenClass`。
+ * 先鎖班再查有沒有人：加人的路也鎖班（`lockClassSeats`），剛好報進來的等他做完就看得到。
+ * 「有人」不看日期；停權的、收班時留了快照的都算，自己退班、已取消的不算
+ */
+export function postponeEmptyClass(
+  pool: Pool,
+  input: {
+    readonly orgId: string;
+    readonly classId: string;
+    readonly endBefore: string;
+    readonly endDate: string | null;
+    readonly today: string;
+  },
+): Promise<'moved' | 'enrolled' | 'reopen' | 'end-date-required' | 'stale'> {
+  const { orgId, classId, endBefore, endDate, today } = input;
+  return withTx(pool, async (db) => {
+    const { rows: courses } = await db.query<{ is_active: boolean }>(
+      `select is_active from public.courses where org_id = $1::uuid
+          and id = (select course_id from public.classes where org_id = $1::uuid and id = $2::uuid) for share`,
+      [orgId, classId],
+    );
+    const { rows: found } = await db.query<{
+      end_date: string | null;
+      is_active: boolean;
+      started: boolean;
+    }>(
+      `select end_date::text as end_date, is_active, coalesce(start_date <= $3::date, true) as started
+         from public.classes where org_id = $1::uuid and id = $2::uuid for update`,
+      [orgId, classId, today],
+    );
+    const cls = found[0];
+    if (!cls || cls.end_date !== endBefore) return 'stale';
+    if (!cls.is_active || cls.started) return 'reopen';
+    const { rows: used } = await db.query<{ people: boolean; ended: boolean }>(
+      `select exists (select 1 from public.enrollments e
+                       where e.org_id = $1::uuid and e.class_id = $2::uuid
+                         and (e.status in ${IN_CLASS} or exists (
+                           select 1 from public.enrollment_end_snapshots x where x.enrollment_id = e.id))) as people,
+              exists (select 1 from public.class_end_runs r
+                       where r.org_id = $1::uuid and r.class_id = $2::uuid and r.reopened_at is null)
+              -- 收過班、只恢復到一半：這次要延到的那段還有收班取消的課，直接改會停在那裡
+              or exists (select 1 from public.sessions s
+                          where s.org_id = $1::uuid and s.class_id = $2::uuid and s.status = 'cancelled'
+                            and s.session_date > $3::date
+                            and ($4::date is null or s.session_date <= $4::date)
+                            and (${CLASS_END_RUN_ID_SQL}) is not null) as ended`,
+      [orgId, classId, endBefore, endDate],
+    );
+    if (used[0]!.people) return 'enrolled';
+    if (used[0]!.ended) return 'reopen';
+    if (endDate === null && !courses[0]?.is_active) return 'end-date-required';
+    await extendSchedules(db, classId, endBefore, endDate, null);
+    await db.query(
+      'update public.classes set end_date = $3::date where org_id = $1::uuid and id = $2::uuid',
+      [orgId, classId, endDate],
+    );
+    return 'moved';
   });
 }
 

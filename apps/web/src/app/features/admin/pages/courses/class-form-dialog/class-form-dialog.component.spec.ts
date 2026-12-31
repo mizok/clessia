@@ -13,6 +13,7 @@ import {
   slotPeriodLabel,
 } from './class-form-dialog.component';
 import { ClassEndDialogComponent } from '../class-end-dialog/class-end-dialog.component';
+import { ClassReopenDialogComponent } from '../class-reopen-dialog/class-reopen-dialog.component';
 import { SystemClockService, taipeiDateString } from '@core/system-clock.service';
 import { ClassesService } from '@core/classes.service';
 import { AuthService } from '@core/auth.service';
@@ -602,23 +603,64 @@ describe('ClassFormDialogComponent', () => {
         expect((classesServiceMock.update as any).mock.calls[0][1]).not.toHaveProperty('endDate');
       });
 
-      it('清空結束日：送 null', () => {
-        (component as any).endDate.set('');
-        (component as any).save();
-        expect(classesServiceMock.update).toHaveBeenCalledWith(
-          'class-1',
-          expect.objectContaining({ endDate: null }),
-        );
-      });
+      describe('改晚或清空（#3469）', () => {
+        const required = () =>
+          throwError(() => ({ status: 409, error: { code: 'CLASS_REOPEN_REQUIRED' } }));
+        const sent = (i: number) => (classesServiceMock.update as any).mock.calls[i][1];
+        beforeEach(() => {
+          (classesServiceMock as any).reopenPreview = vi.fn(() =>
+            of({ data: { className: '班', stage: 'running' } }),
+          );
+        });
 
-      it('結束日往後延：不開視窗，直接存', () => {
-        (component as any).endDate.set('2099-12-31');
-        (component as any).save();
-        expect((classesServiceMock as any).endPreview).not.toHaveBeenCalled();
-        expect(classesServiceMock.update).toHaveBeenCalledWith(
-          'class-1',
-          expect.objectContaining({ endDate: '2099-12-31' }),
+        it('後端說不用問（還沒開課、沒人報名）：直接存，不開視窗', () => {
+          (component as any).endDate.set('2099-12-31');
+          (component as any).save();
+          expect(dialogServiceMock.open).not.toHaveBeenCalled();
+          expect(sent(0)).toMatchObject({ endDate: '2099-12-31' });
+        });
+
+        it.each([
+          ['2099-12-31', '2099-12-31'],
+          ['', null],
+        ])(
+          '要先問誰繼續上（改成「%s」）：開視窗一次，做完再存其餘欄位、不送結束日',
+          (value, end) => {
+            (classesServiceMock.update as any).mockReturnValueOnce(required());
+            (component as any).endDate.set(value);
+            (component as any).save();
+            expect(dialogServiceMock.open).toHaveBeenCalledWith(
+              ClassReopenDialogComponent,
+              expect.objectContaining({ data: expect.objectContaining({ endDate: end }) }),
+            );
+            (conflictClose$ as Subject<unknown>).next({
+              endDate: end,
+              sessionIds: [],
+              generate: false,
+            });
+            expect(dialogServiceMock.open).toHaveBeenCalledTimes(1);
+            expect(classesServiceMock.update).toHaveBeenCalledTimes(2);
+            expect(sent(1)).not.toHaveProperty('endDate');
+          },
         );
+
+        it('視窗取消：不再存、表單留著', () => {
+          (classesServiceMock.update as any).mockReturnValueOnce(required());
+          (component as any).endDate.set('2099-12-31');
+          (component as any).save();
+          conflictClose$.next(undefined);
+          expect(classesServiceMock.update).toHaveBeenCalledTimes(1);
+          expect(dialogRefMock.close).not.toHaveBeenCalled();
+          expect((component as any).loading()).toBe(false);
+        });
+
+        it('同一次存檔又改了時段的時間：不送時段的結束日，延好的不被蓋回', () => {
+          (component as any).updateScheduleEntry(0, 'endTime', '11:30');
+          (component as any).save();
+          const patch = (classesServiceMock as any).updateSchedule.mock.calls.at(-1)[2];
+          expect(patch).toMatchObject({ endTime: '11:30' });
+          expect(patch).not.toHaveProperty('effectiveTo');
+        });
       });
     });
 

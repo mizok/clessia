@@ -792,7 +792,7 @@ export async function endEach(
 }
 
 /**
- * 一次停用好幾班（#3454）：一個交易，一班失敗整批不動。範圍在交易裡比（同 `class-batch-active.ts`）：
+ * 一次停用好幾班（#3454）：一個交易，一班失敗整批不動。範圍在交易裡比：
  * 有一班不在本機構整批 not-found，不在分校範圍整批 forbidden。
  */
 export async function endClasses(
