@@ -121,6 +121,7 @@ describe('ParentFormDialogComponent', () => {
     afterEach(() => {
       vi.useRealTimers();
       fixture.destroy();
+      vi.unstubAllGlobals(); // 清單收起時也會問 matchMedia，要在拆掉畫面之後
     });
 
     it.each([
