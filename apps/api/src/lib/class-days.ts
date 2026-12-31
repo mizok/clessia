@@ -114,3 +114,28 @@ export interface FirstAttended {
   readonly day: string;
   readonly heldOn: string;
 }
+
+/**
+ * 恢復或延長過的班，這期一堂都沒排時要等排課、先不開學費的（#3469）。這期有沒有課由呼叫端看。兩種：
+ * - 整期都在當時結束日之後：4/30 延到 5/31，5 月等、4 月本來就該收、不等。
+ * - 中間真的停過（同上面 `closed` 的判法），而且這期結束前就恢復：3/2 收、3/10 恢復，3 月等；4/10 才恢復的 3 月不等。
+ */
+export async function classesAwaitingSchedule(
+  db: Queryable,
+  input: {
+    readonly orgId: string;
+    readonly classIds: readonly string[];
+    readonly period: { readonly start: string; readonly end: string };
+  },
+): Promise<Set<string>> {
+  if (input.classIds.length === 0) return new Set();
+  const { rows } = await db.query(
+    `select distinct r.class_id
+       from public.class_end_runs r
+      cross join lateral (select (r.reopened_at at time zone 'Asia/Taipei')::date as reopened) d
+      where r.org_id = $1::uuid and r.class_id = any($2::uuid[]) and r.reopened_at is not null
+        and (r.end_date < $3::date or (d.reopened > r.end_date and d.reopened <= $4::date))`,
+    [input.orgId, [...input.classIds], input.period.start, input.period.end],
+  );
+  return new Set((rows as Array<{ class_id: string }>).map((r) => r.class_id));
+}
