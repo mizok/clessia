@@ -470,6 +470,16 @@ Tags: `sitemap`, `admin`
 
 Links to: [[specs/sitemap/admin/sessions]], [[specs/sitemap/_shared/audit-log-dialog]], [[specs/sitemap/admin/sessions]], [[specs/sitemap/admin/sessions]], [[specs/sitemap/admin/sessions]], [[specs/sitemap/admin/sessions]], [[specs/sitemap/admin/sessions]]
 
+## [[specs/sitemap/admin/cancelled-unmade|停課沒補課（/admin/cancelled-unmade）]]
+
+/admin/cancelled-unmade 的 UI 地圖：要決定的停課清單、選處理方式、退錢、不退四步，與改選、名單、批次填金額三種對話框。
+
+Tags: `sitemap`, `admin`
+
+Links to: [[specs/admin/finance/cancelled-unmade]], [[specs/sitemap/_shared/shell-layout]], [[specs/sitemap/README]]
+
+---
+
 ## [[specs/sitemap/admin/changes|課務異動（/admin/changes）]]
 
 /admin/changes 的實際 UI 地圖：調課／代課／停課的唯讀紀錄表，三個篩選器、零寫入動作。
