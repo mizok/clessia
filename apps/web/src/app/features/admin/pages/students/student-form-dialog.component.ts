@@ -12,6 +12,7 @@ import { MessageService } from 'primeng/api';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { DynamicDialogRef, DynamicDialogConfig } from 'primeng/dynamicdialog';
 import { TooltipModule } from 'primeng/tooltip';
+import { operationErrorMessage } from '@shared/utils/api-error.util';
 import { focusFirstError } from '@shared/utils/focus-first-error.util';
 import { SchoolsService, type School } from '@core/schools.service';
 import { ParentsService, type Parent } from '@core/parents.service';
@@ -26,6 +27,7 @@ import {
   type UpdateStudentInput,
 } from '@core/students.service';
 import { parseISO } from 'date-fns';
+import type { Subscription } from 'rxjs';
 
 @Component({
   selector: 'app-student-form-dialog',
@@ -70,6 +72,9 @@ export class StudentFormDialogComponent {
   protected readonly showParentPicker = computed(() => this.isCreateMode() && !this.presetParentId);
   protected readonly selectedParent = signal<Parent | string | null>(null);
   protected readonly parentSuggestions = signal<Parent[]>([]);
+  /** 家長沒搜成的原因。沒搜成不是找不到：寫成找不到，使用者會再建一位重複的家長 */
+  protected readonly parentSearchError = signal<string | null>(null);
+  private parentSearch?: Subscription;
 
   protected readonly formData = signal({
     name: this.student()?.name ?? '',
@@ -247,15 +252,28 @@ export class StudentFormDialogComponent {
 
   protected onParentChange(value: Parent | string | null): void {
     this.selectedParent.set(value);
+    this.parentSearchError.set(null);
   }
 
   protected searchParents(event: AutoCompleteCompleteEvent): void {
-    this.parentsService
+    // 丟掉上一次還沒回來的，不然舊的失敗會蓋掉新的結果
+    this.parentSearch?.unsubscribe();
+    this.parentSearch = this.parentsService
       .list({ search: event.query, pageSize: 10 })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: (res) => this.parentSuggestions.set(res.data),
-        error: () => this.parentSuggestions.set([]),
+        next: (res) => {
+          this.parentSearchError.set(null);
+          this.parentSuggestions.set(res.data);
+        },
+        error: (err: { status?: number } | null) => {
+          this.parentSearchError.set(
+            err?.status === 0 || err?.status === 403
+              ? operationErrorMessage(err, '搜尋家長')
+              : '系統出了點問題，還不知道有沒有這位家長。請稍後再搜尋一次。',
+          );
+          this.parentSuggestions.set([]);
+        },
       });
   }
 

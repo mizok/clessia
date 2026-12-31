@@ -3,7 +3,7 @@ title: 學生資料
 summary: 查詢、新增與編輯學生基本資料。學生資料有兩種來源： - 公開報名：家長透過報名頁填寫，繳費完成後自動建立 - 管理員手動新增：管理員直接在後台建立，適用於內部人員子女入學、現場報名等情境
 category: spec
 status: active
-updated: 2026-12-26
+updated: 2026-12-31
 tags: [specs, admin, student-affairs, students]
 ---
 
@@ -98,6 +98,7 @@ tags: [specs, admin, student-affairs, students]
   （這位學生、固定校曆的這學期：上學期 8/1–1/31、下學期 2/1–7/31，同成績總覽）。「看明細」連到餐費頁「查學生」
   `/admin/meals?mode=student&studentId=…`（#3118；期間在那邊預設這學期）。這學期一筆都沒有、或讀不到就不畫這行
 - 成績統計摘要（待實作）
+- **沒有 `manage_students` 的人**（#3705）：學生的 Email、地址、登入帳號與家長的 Email，API 一律回 null；學生備註、家長姓名、關係、電話照給
 - **學生帳號**摺疊列（學生帳號 v1，只給 `manage_students`；規則見 `rules/student-account-rules.md`）
   - 摘要：「還沒有」／「可以登入」／「已停用」（帳號停用）／「學生已停用，登不進來」（帳號沒停、學生本身停用）
   - 沒有帳號：說明「讓學生用自己的手機看課表、出缺席、成績和聯絡簿。看不到繳費，也不能請假或報名。」＋ Email／手機（欄位先以灰字露出學生資料上的值、一點就帶入，填一個就好，#2924 S1）＋「建立學生帳號」。建好當場開登入 QR（同家長的登入連結對話框，標題「學生帳號已建立」；重發時「學生帳號的登入連結」，#2924 S2）。用過的 Email／手機照實說、叫他換（Better Auth 回「User already exists」也算：API 回 409 `DUPLICATE_EMAIL`／只填手機時 `DUPLICATE_PHONE`，#2924 S3；其他失敗照伺服器那句說，連不上／沒權限各有固定句，走 `operationErrorMessage`）

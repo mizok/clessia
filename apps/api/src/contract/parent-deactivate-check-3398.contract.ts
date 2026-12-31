@@ -84,6 +84,8 @@ run('停用家長前查誰會沒人收通知（#3398）', () => {
   };
 
   beforeAll(async () => {
+    // 時鐘停在當天中午：跑到一半跨過午夜時，API 的今天才不會跟測試的差一天（#3711）
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${today}T12:00:00+08:00`) });
     ctx.userId = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
     const users = (
       await q<{ id: string }>(
@@ -154,6 +156,7 @@ run('停用家長前查誰會沒人收通知（#3398）', () => {
   }, 120_000);
 
   afterAll(async () => {
+    vi.useRealTimers();
     const orgs = [ctx.orgId, fx.otherOrg].filter(Boolean);
     for (const sql of [
       'delete from parent_student_relations where parent_id in (select id from parents where org_id = any($1))',
