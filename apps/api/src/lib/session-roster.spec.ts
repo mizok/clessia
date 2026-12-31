@@ -24,6 +24,7 @@ const enrollment = (classId: string, from: string, to: string | null) => ({
   effectiveFrom: from,
   effectiveTo: to,
   pauses: [] as EnrollmentPause[],
+  classEnd: null,
 });
 
 describe('statusBeforeClassEnd', () => {
@@ -272,6 +273,9 @@ describe('停著的時間（R47，#3402）', () => {
         effective_to: null,
         last_day_until: null,
         enrollment_pauses: [],
+        enrollment_end_snapshots: null,
+        own_class: null,
+        enrollment_withdrawal_plans: [],
       });
     expect(pauseOn(row('pending_payment'), '2099-01-01', evening)).toBe('unpaid');
     expect(row('active').pauses).toEqual([]);
@@ -348,6 +352,7 @@ describe('isListedWithMakeups —— 聯絡簿那天算不算他（#3471、#3535
     effectiveTo: null,
     lastDayUntil: null,
     pauses: pausedAt ? [{ kind: 'suspended' as const, from: pausedAt, to: null }] : [],
+    classEnd: null,
   });
   const ask = (pausedAt: string | null, lessons: Array<[string, string[] | null]>) =>
     isListedWithMakeups(

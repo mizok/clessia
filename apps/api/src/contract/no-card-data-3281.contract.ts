@@ -350,6 +350,7 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
         orgId: ctx.orgId,
         classId: fx.klass,
         studentId: fx.kid,
+        enrollmentId: fx.enrollment,
         since: null,
         until: { date, before },
       });

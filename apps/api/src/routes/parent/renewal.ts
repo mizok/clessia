@@ -4,6 +4,7 @@ import { isChildAllowed, isParentRole } from '../../lib/child-scope';
 import { prorate } from '../../lib/proration';
 import { billableCounts, type BillableSessions } from '../../lib/period-sessions';
 import { renewalRows, type RenewalPeriod } from '../../lib/renewal-items';
+import { classEndOf, type ClassEndRow } from '../../lib/session-roster';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { DbUuidSchema } from '../../lib/validation';
 import { scheduleOverlaps, scheduleRangeOf } from '../../lib/schedule-effective';
@@ -200,6 +201,9 @@ app.openapi(
                   lastDayUntil: (enrollment['last_day_until'] as string | null) ?? null,
                   createdAt: enrollment['created_at'] as string,
                   classEndDate: (current['end_date'] as string | null) ?? null,
+                  classEnd: classEndOf(enrollment as unknown as ClassEndRow),
+                  // 下一期的課，原本那天不會落在已經結束的舊報名裡
+                  others: [],
                 },
                 range,
               )
