@@ -114,7 +114,8 @@
                 @if (s.meal; as m) {
                   <div class="flex flex-col gap-1.5" [attr.data-meal]="m.studentId">
                     <span class="text-md text-zinc-800">
-                      那天的便當{{
+                      {{ financeBlocked() ? '那天有訂便當' : '那天的便當'
+                      }}{{
                         m.invoiced
                           ? m.price !== undefined
                             ? '（已開帳 ' + money(m.price) + ' 元）'
@@ -122,32 +123,39 @@
                           : ''
                       }}
                     </span>
-                    <div class="flex gap-2" role="group" [attr.aria-label]="m.name + '那天的便當'">
-                      @for (o of mealOptions; track o.value) {
-                        <button
-                          type="button"
-                          class="inline-flex h-11 flex-1 cursor-pointer items-center justify-center rounded-md border border-solid px-3 text-md font-semibold disabled:cursor-not-allowed disabled:opacity-50"
-                          [class]="
-                            mealChoice()[m.studentId] === o.value
-                              ? 'border-zinc-900 bg-zinc-900 text-white'
-                              : 'border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50'
-                          "
-                          [attr.data-choice]="o.value"
-                          [attr.aria-pressed]="mealChoice()[m.studentId] === o.value"
-                          [disabled]="o.value === 'cancel' && m.invoiced && !canFinance"
-                          (click)="chooseMeal(m.studentId, o.value)"
-                        >
-                          @if (mealChoice()[m.studentId] === o.value) {
-                            <i class="pi pi-check mr-1.5 text-sm" aria-hidden="true"></i>
-                          }
-                          {{ o.label }}
-                        </button>
-                      }
-                    </div>
-                    @if (m.invoiced && !canFinance) {
-                      <span class="text-sm text-zinc-600"
-                        >已開帳的餐要有財務管理權限才能從「<strong>餐費</strong>」取消</span
+                    <!-- 沒有財務權限又有人要少收：刪不了，便當只寫有訂、不放按鈕（討論席 12-31） -->
+                    @if (!financeBlocked()) {
+                      <div
+                        class="flex gap-2"
+                        role="group"
+                        [attr.aria-label]="m.name + '那天的便當'"
                       >
+                        @for (o of mealOptions; track o.value) {
+                          <button
+                            type="button"
+                            class="inline-flex h-11 flex-1 cursor-pointer items-center justify-center rounded-md border border-solid px-3 text-md font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+                            [class]="
+                              mealChoice()[m.studentId] === o.value
+                                ? 'border-zinc-900 bg-zinc-900 text-white'
+                                : 'border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50'
+                            "
+                            [attr.data-choice]="o.value"
+                            [attr.aria-pressed]="mealChoice()[m.studentId] === o.value"
+                            [disabled]="o.value === 'cancel' && m.invoiced && !canFinance"
+                            (click)="chooseMeal(m.studentId, o.value)"
+                          >
+                            @if (mealChoice()[m.studentId] === o.value) {
+                              <i class="pi pi-check mr-1.5 text-sm" aria-hidden="true"></i>
+                            }
+                            {{ o.label }}
+                          </button>
+                        }
+                      </div>
+                      @if (m.invoiced && !canFinance) {
+                        <span class="text-sm text-zinc-600"
+                          >已開帳的餐要有財務管理權限才能從「<strong>餐費</strong>」取消</span
+                        >
+                      }
                     }
                   </div>
                 }
@@ -165,7 +173,7 @@
       @if (manual().length > 0) {
         <!-- 名字之間不能有換行：會變成空白（「陳小華、 林小美」） -->
         <!-- prettier-ignore -->
-        <p class="m-0 text-md text-zinc-700" data-testid="del-manual">@for (s of manual(); track s.studentId; let last = $last) {<a class="font-semibold text-zinc-900 no-underline" data-testid="del-student" [href]="studentUrl(s.studentId)" [attr.aria-label]="s.name + '（開新分頁看學生檔案）'" target="_blank" rel="noopener"><span class="underline underline-offset-3">{{ s.name }}</span><i class="pi pi-external-link ml-1 text-xs text-zinc-500" aria-hidden="true"></i></a>{{ last ? '的帳單是手動開的，系統算不出來，請自己看。' : '、' }}}</p>
+        <p class="m-0 text-md text-zinc-700" data-testid="del-manual">@for (s of manual(); track $index; let last = $last) {<a class="inline-flex min-h-11 items-center align-middle font-semibold text-zinc-900 no-underline wide:min-h-0" data-testid="del-student" [href]="studentUrl(s.studentId)" [attr.aria-label]="s.name + '（開新分頁看學生檔案）'" target="_blank" rel="noopener"><span class="underline underline-offset-3">{{ s.name }}</span><i class="pi pi-external-link ml-1 text-xs text-zinc-500" aria-hidden="true"></i></a>{{ last ? '的帳單是手動開的，系統算不出來，請自己看。' : '、' }}}</p>
       }
     }
     @if (confirming()) {

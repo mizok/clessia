@@ -230,6 +230,25 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
     expect(t.submit()).toBeNull();
   });
 
+  it('沒有財務權限又有人要少收（刪不了）：便當只寫「那天有訂便當」，不放按鈕（討論席 12-31）', () => {
+    const { enrollmentId, studentId, studentName, invoiceId, term } = ROW;
+    const t = setup({
+      fix: {
+        rows: [{ enrollmentId, studentId, studentName, invoiceId, term }],
+        meals: [
+          { ...MEAL, price: undefined },
+          { ...MEAL, studentId: 'st3', name: '林小美', invoiced: false, price: undefined },
+        ],
+        manual: [],
+      },
+    });
+    expect(t.el.querySelector('[data-choice]')).toBeNull();
+    expect(t.text('[data-meal="st2"]')).toBe('那天有訂便當（已開帳）');
+    expect(t.text('[data-meal="st3"]')).toBe('那天有訂便當');
+    expect(t.el.querySelector('[data-testid="del-missing"]')).toBeNull();
+    expect(t.submit()).toBeNull();
+  });
+
   it('餐：沒選完不能送；已開帳的沒財務權限只能保留；選了取消就是「刪除並更正」', () => {
     const t = setup({
       fix: {
