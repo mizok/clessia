@@ -967,6 +967,52 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       expect(await billed(kid.id, '2026-02')).toBeUndefined();
     });
 
+    it('沒設結束日、1/15 停用、結束日又被清掉，3/10 恢復，3 月沒排課：看 1/15 收的那筆，先不開', async () => {
+      const id = await klass('停用後清掉結束日', null);
+      const kid = await enroll(id);
+      on('2026-01-15');
+      const ended = await send('POST', `/api/classes/${id}/end`, { deactivate: true });
+      expect(ended.status).toBe(200);
+      const cleared = await send('PUT', `/api/classes/${id}`, { endDate: null });
+      expect(cleared.status).toBe(200);
+      on('2026-03-10');
+      await mustReopen(id, null, [kid.id]);
+      expect(await held(id, { periodMonth: '2026-03' })).toBe(true);
+      expect(await billed(kid.id, '2026-03')).toBeUndefined();
+    });
+
+    /** 收班時會被取消、恢復時沒排回的 */
+    const MAR = ['2026-03-04', '2026-03-11', '2026-03-18', '2026-03-25'];
+
+    it('3/2 收、3/10 恢復，3 月的課都沒排回：中間真的停過，3 月先不開，排了才開（扣掉 7 天）', async () => {
+      const id = await klass('當月停過', '2026-06-30');
+      for (const day of MAR) await session(id, day);
+      const kid = await enroll(id);
+      await end(id, '2026-03-02', '2026-03-02');
+      on('2026-03-10');
+      await mustReopen(id, '2026-06-30', [kid.id]);
+      expect(await held(id, { periodMonth: '2026-03' })).toBe(true);
+      expect(await billed(kid.id, '2026-03')).toBeUndefined();
+      await session(id, '2026-03-12');
+      expect(await held(id, { periodMonth: '2026-03' })).toBe(false);
+      // 3/3–3/9 停的 7 天不收：3000 × 24 ÷ 31
+      expect(await billed(kid.id, '2026-03')).toBe(2323);
+    });
+
+    it('3/2 收、4/10 才恢復，課都沒排回：3 月只上到 3/2、不用等排課，照開；4 月先不開', async () => {
+      const id = await klass('隔月才恢復', '2026-06-30');
+      for (const day of MAR) await session(id, day);
+      const kid = await enroll(id);
+      await end(id, '2026-03-02', '2026-03-02');
+      on('2026-04-10');
+      await mustReopen(id, '2026-06-30', [kid.id]);
+      expect(await held(id, { periodMonth: '2026-03' })).toBe(false);
+      // 3/1、3/2 兩天：3000 × 2 ÷ 31
+      expect(await billed(kid.id, '2026-03')).toBe(194);
+      expect(await held(id, { periodMonth: '2026-04' })).toBe(true);
+      expect(await billed(kid.id, '2026-04')).toBeUndefined();
+    });
+
     it('期繳、4/30 延到 6/30，課都還沒排：含 4 月的那期照開，整期在 5/1 之後的先不開', async () => {
       const id = await klass('期繳延長', '2026-04-30');
       const calendar = await one('insert into billing_calendars (org_id, name) values ($1, $2)', [

@@ -27,7 +27,7 @@ import { fetchAllPages } from '../lib/fetch-all-pages';
 import { withTx } from '../lib/pg-tx';
 import { billStudent, NothingToBill, PausedForRenewal } from '../lib/billing-run-write';
 import type { Queryable } from '../lib/identity-sql';
-import { classDays } from '../lib/class-days';
+import { classesAwaitingSchedule, classDays } from '../lib/class-days';
 import {
   billableCounts,
   billableSessions,
@@ -378,7 +378,7 @@ interface RunPlan {
   readonly dueDays: number;
   /** 班延期、學費還沒改到這段的（#3529）：這次先不開 */
   readonly periodMoves: readonly PeriodMove[];
-  /** 延長或重開過、整期都在當時結束日之後、還沒排課的班：這次不開學費（#3469） */
+  /** 延長或重開過、這期要等排課的班（`classesAwaitingSchedule`）：這次不開學費（#3469） */
   readonly heldForSchedule: readonly {
     readonly classId: string;
     readonly className: string;
@@ -610,8 +610,7 @@ async function planRun(
     basis,
   );
 
-  // ── 延長或重開過的班（#3469），這期一堂沒停的課都沒有：先不開，排好課再開一次。
-  // 只管整期都在當時結束日之後的；延長前本來就該收的月份，課沒排也照開 ──
+  // ── 延長或重開過的班（#3469），這期一堂沒停的課都沒有：先不開，排好課再開一次（哪幾期算見 `classesAwaitingSchedule`）──
   const classOf = new Map(enrollmentRows.map((r) => [r['id'] as string, r['class_id'] as string]));
   const noLesson = (id: string) =>
     !(sessionsOf.get(classOf.get(id)!)?.rows ?? []).some(
@@ -619,20 +618,13 @@ async function planRun(
       (x) => x.sessionId !== null && LESSON_STATES.has(x.state),
     );
   const unscheduledIds = planned.map((t) => t.enrollmentId).filter(noLesson);
-  const reopened = new Set(
-    unscheduledIds.length === 0
-      ? []
-      : (
-          await sqlRead(
-            '延長或重開過的班',
-            db.query(
-              `select distinct class_id from public.class_end_runs
-                where org_id = $1::uuid and class_id = any($2::uuid[]) and reopened_at is not null
-                  and end_date < $3::date`,
-              [orgId, [...new Set(unscheduledIds.map((id) => classOf.get(id)!))], range.start],
-            ),
-          )
-        ).rows.map((r) => (r as { class_id: string }).class_id),
+  const reopened = await sqlRead(
+    '延長或重開過、要等排課的班',
+    classesAwaitingSchedule(db, {
+      orgId,
+      classIds: [...new Set(unscheduledIds.map((id) => classOf.get(id)!))],
+      period: range,
+    }),
   );
   const waiting = new Set(unscheduledIds.filter((id) => reopened.has(classOf.get(id)!)));
   const plannedTuition = planned.filter((t) => !waiting.has(t.enrollmentId));
