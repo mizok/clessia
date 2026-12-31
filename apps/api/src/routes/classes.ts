@@ -3356,8 +3356,8 @@ const ClassReopenPreviewSchema = z
         listed: z.boolean(),
       }),
     ),
-    /** 收班時跟著取消的家長申請，要重新送 */
-    cancelledRequests: z.number(),
+    /** 收班時跟著取消的家長申請，要重新送：哪幾位學生的 */
+    cancelledRequests: z.array(z.string()),
     /** 收班時取消、還沒到的餐，要重新訂 */
     cancelledMeals: z.array(z.object({ name: z.string(), dates: z.array(z.string()) })),
     /** 只有執行會回：排回的課有人刷過卡卻沒補到出席，幾位（同單堂恢復上課，#3229）；null＝有失敗、不知道幾位 */

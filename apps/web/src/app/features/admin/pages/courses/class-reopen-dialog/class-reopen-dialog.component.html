@@ -1,10 +1,10 @@
 <!-- 恢復開班／延長／改結束日（#3469）。共用殼 dialog-frame；區塊寫法同提前結束視窗 -->
-<app-dialog-frame [title]="title" (closed)="close()">
+<app-dialog-frame [title]="done() ? doneTitle : title" (closed)="close()">
   @if (done(); as d) {
     <div class="flex flex-col gap-3" role="status" data-testid="reopen-done">
       @if (d.months.length > 0) {
         <p class="m-0 text-base text-zinc-700" data-part="dialog-lead">
-          {{ d.months.join('、') }}還沒排課，排好課才會開學費。
+          {{ d.months.join('、') }}還沒排課，排好課才會開學費帳單。
         </p>
       }
       @if (d.missed) {
@@ -131,7 +131,7 @@
         </section>
       }
 
-      @if (preview().cancelledRequests > 0 || preview().cancelledMeals.length > 0) {
+      @if (preview().cancelledRequests.length > 0 || preview().cancelledMeals.length > 0) {
         <section class="flex flex-col gap-1" data-testid="reopen-redo">
           <h3 class="m-0 text-md font-semibold text-zinc-700">這些不會自動恢復</h3>
           @if (preview().cancelledMeals.length > 0) {
@@ -145,9 +145,9 @@
               }
             </ul>
           }
-          @if (preview().cancelledRequests > 0) {
+          @if (preview().cancelledRequests.length > 0) {
             <p class="m-0 text-sm text-zinc-600">
-              結束時有 {{ preview().cancelledRequests }} 份家長的申請跟著取消，請家長重新送。
+              結束時跟著取消的家長申請，要請家長重新送：{{ preview().cancelledRequests.join('、') }}
             </p>
           }
         </section>
@@ -156,7 +156,7 @@
       @if (pickedIds().length > 0) {
         @if (endDate() !== undefined && backIds().length > 0) {
           <p class="m-0 text-sm text-zinc-700" data-testid="reopen-notify">
-            會通知家長班上到什麼時候、哪天起恢復上課。
+            有勾的學生，家長會收到通知：上到哪天、哪天起恢復上課。
           </p>
         } @else {
           <label
@@ -169,7 +169,7 @@
               [checked]="notify()"
               (change)="notify.set($any($event.target).checked)"
             />
-            通知這幾位的家長新的結束日
+            通知有勾的學生家長，新的結束日是哪天
           </label>
         }
       } @else if (endDate() !== undefined && listedBack()) {

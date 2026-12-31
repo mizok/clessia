@@ -70,8 +70,8 @@ export interface ClassReopenPreview {
   readonly maxStudents: number;
   readonly students: readonly ReopenStudent[];
   readonly sessions: readonly ReopenSession[];
-  /** 收班時跟著取消的家長申請，要重新送 */
-  readonly cancelledRequests: number;
+  /** 收班時跟著取消的家長申請，要重新送：哪幾位學生的 */
+  readonly cancelledRequests: string[];
   /** 收班時取消、還沒到的餐：不會自動訂回 */
   readonly cancelledMeals: readonly { readonly name: string; readonly dates: string[] }[];
 }
@@ -257,8 +257,9 @@ async function read(db: Queryable, input: ClassReopenInput): Promise<Read | Clas
   );
 
   const { rows: extra } = await db.query(
-    `select (select count(*)::int from public.enrollment_requests q
+    `select (select coalesce(json_agg(distinct st.name), '[]') from public.enrollment_requests q
                join public.enrollments e on e.id = q.enrollment_id
+               join public.students st on st.id = e.student_id
                join public.enrollment_end_snapshots x on x.enrollment_id = e.id
                join public.class_end_runs r on r.id = x.run_id
               where e.org_id = $1::uuid and e.class_id = $2::uuid
@@ -276,7 +277,7 @@ async function read(db: Queryable, input: ClassReopenInput): Promise<Read | Clas
   );
   const packs = await packsLeft(db, { orgId, enrollmentIds: rows.map((r) => r.id), today });
   const { requests, meals } = extra[0] as {
-    requests: number;
+    requests: string[];
     meals: { name: string; dates: string[] }[];
   };
 

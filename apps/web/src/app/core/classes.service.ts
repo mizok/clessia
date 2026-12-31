@@ -442,7 +442,8 @@ export interface ClassReopenPreview {
     /** 有補課名單：排回就會通知名單上的家長 */
     readonly listed: boolean;
   }[];
-  readonly cancelledRequests: number;
+  /** 收班時跟著取消的家長申請：哪幾位學生的 */
+  readonly cancelledRequests: readonly string[];
   readonly cancelledMeals: readonly { readonly name: string; readonly dates: readonly string[] }[];
   /** 只有執行會回：排回的課有幾位刷過卡卻沒補到出席；null＝不知道幾位 */
   readonly attendanceBackfillFailed?: number | null;

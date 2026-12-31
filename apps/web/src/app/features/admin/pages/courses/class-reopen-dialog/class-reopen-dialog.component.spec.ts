@@ -46,7 +46,7 @@ const preview = (o: Partial<ClassReopenPreview> = {}): ClassReopenPreview => ({
   maxStudents: 20,
   students: [kid('小明'), kid('小華')],
   sessions: [],
-  cancelledRequests: 0,
+  cancelledRequests: [],
   cancelledMeals: [],
   ...o,
 });
@@ -117,7 +117,7 @@ describe('ClassReopenDialogComponent', () => {
 
   it.each([
     ['running', '延長「國三英文 A 班」', '勾選繼續上的學生', '延長'],
-    ['upcoming', '改「國三英文 A 班」的結束日', '勾選跟著改的學生', '改結束日'],
+    ['upcoming', '改「國三英文 A 班」的結束日', '勾選上到新結束日的學生', '改結束日'],
     ['ended', '恢復開班「國三英文 A 班」', '勾選要回來的學生', '恢復開班，帶回 2 位'],
   ] as const)('%s：標題、名單、按鈕各寫各的', (stage, title, pick, button) => {
     const d = setup(preview({ stage }));
@@ -153,7 +153,7 @@ describe('ClassReopenDialogComponent', () => {
     expect(d.box('小美').disabled).toBe(true);
     expect(d.part('reopen-students')).toContain('已退費');
     expect(d.part('reopen-students')).toContain('請重新報名');
-    expect(d.part('reopen-submit')).toBe('恢復開班，先不帶人');
+    expect(d.part('reopen-submit')).toBe('恢復開班，沒有學生回來');
     d.press('全部勾選');
     expect(d.part('reopen-submit')).toBe('恢復開班，帶回 1 位');
   });
@@ -168,9 +168,13 @@ describe('ClassReopenDialogComponent', () => {
         ],
       }),
     );
-    expect(d.part('reopen-students')).toContain('只上到 2/20（六）');
-    expect(d.part('reopen-students')).toContain('停權中・少收過 1,000 元');
-    expect(d.part('reopen-students')).toContain('少收過・剩 0 堂，要再買');
+    expect(d.part('reopen-students')).toContain('勾了也只上到 2/20（六）');
+    expect(d.part('reopen-students')).toContain(
+      '停權中，勾了還是停權・班結束時少收 1,000 元，不會自動補收',
+    );
+    expect(d.part('reopen-students')).toContain(
+      '班結束時少收過學費，不會自動補收・剩 0 堂，要再買',
+    );
   });
 
   it('超過名額寫出來，不擋', () => {
@@ -193,7 +197,7 @@ describe('ClassReopenDialogComponent', () => {
     expect(d.box('2/15').disabled).toBe(true);
     d.click('2/8');
     // 有排回課一定通知，不再問
-    expect(d.part('reopen-notify')).toContain('會通知家長');
+    expect(d.part('reopen-notify')).toContain('家長會收到通知');
     d.submit();
     expect(d.reopen.mock.calls[0]).toEqual([
       'k1',
@@ -214,17 +218,17 @@ describe('ClassReopenDialogComponent', () => {
 
     it('只延日期：預設勾著，可以取消', () => {
       const d = setup(preview());
-      expect(d.box('通知這幾位的家長').checked).toBe(true);
-      d.click('通知這幾位的家長');
+      expect(d.box('通知有勾的學生家長').checked).toBe(true);
+      d.click('通知有勾的學生家長');
       expect(sent(d)).toEqual(['k1', expect.objectContaining({ notifyParents: false })]);
     });
 
     it('有課排回：只寫會通知、沒有勾可以取消；之前取消勾選也照送通知', () => {
       const d = setup(preview({ sessions: [lesson('2027-02-01')] }));
       d.click('2/1');
-      d.click('通知這幾位的家長');
+      d.click('通知有勾的學生家長');
       d.click('2/1');
-      expect(d.part('reopen-notify')).toContain('會通知家長');
+      expect(d.part('reopen-notify')).toContain('家長會收到通知');
       expect(d.el.querySelector('[data-testid="reopen-notify"] input')).toBeNull();
       expect(sent(d)).toEqual([
         'k1',
@@ -257,12 +261,12 @@ describe('ClassReopenDialogComponent', () => {
   it('餐與申請不會自動恢復：寫出來', () => {
     const d = setup(
       preview({
-        cancelledRequests: 2,
+        cancelledRequests: ['小明', '小華'],
         cancelledMeals: [{ name: '小明', dates: ['2027-02-01'] }],
       }),
     );
     expect(d.part('reopen-redo')).toContain('小明2/1（一）');
-    expect(d.part('reopen-redo')).toContain('2 份家長的申請');
+    expect(d.part('reopen-redo')).toContain('要請家長重新送：小明、小華');
   });
 
   describe('視窗自己問結束日', () => {
@@ -338,7 +342,8 @@ describe('ClassReopenDialogComponent', () => {
       const d = setup(p, { endDate: '2027-04-30', canGenerate: true });
       d.submit();
       expect(d.close).not.toHaveBeenCalled();
-      expect(d.part('reopen-done')).toBe('3 月、4 月還沒排課，排好課才會開學費。');
+      expect(d.text()).toContain('已延長「國三英文 A 班」');
+      expect(d.part('reopen-done')).toBe('3 月、4 月還沒排課，排好課才會開學費帳單。');
       d.press('去排課');
       expect(d.close).toHaveBeenCalledWith({
         endDate: '2027-04-30',
@@ -350,7 +355,7 @@ describe('ClassReopenDialogComponent', () => {
     it('過去的月份不提；不設結束日只提最近一個月；呼叫端沒給就沒有去排課', () => {
       const d = setup(preview({ stage: 'ended', endDate: null }), { endDate: null }, '2027-03-10');
       d.submit();
-      expect(d.part('reopen-done')).toBe('3 月還沒排課，排好課才會開學費。');
+      expect(d.part('reopen-done')).toBe('3 月還沒排課，排好課才會開學費帳單。');
       expect(d.text()).not.toContain('去排課');
       d.press('關閉');
       expect(d.close).toHaveBeenCalledWith({ endDate: null, sessionIds: [], generate: false });

@@ -832,7 +832,7 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       await end(id, '2026-01-15', '2026-01-15');
       on('2026-01-16');
       expect(await preview(id, '2026-02-28')).toMatchObject({
-        cancelledRequests: 1,
+        cancelledRequests: ['小華'],
         cancelledMeals: [{ name: '小華', dates: ['2026-01-21'] }],
         students: [{ packLeft: 3 }],
       });

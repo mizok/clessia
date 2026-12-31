@@ -130,10 +130,15 @@ export class ClassReopenDialogComponent {
     running: `延長「${this.data.preview.className}」`,
     upcoming: `改「${this.data.preview.className}」的結束日`,
   }[this.stage];
+  protected readonly doneTitle = {
+    ended: `已恢復開班「${this.data.preview.className}」`,
+    running: `已延長「${this.data.preview.className}」`,
+    upcoming: `已改「${this.data.preview.className}」的結束日`,
+  }[this.stage];
   protected readonly pickTitle = {
     ended: '勾選要回來的學生',
     running: '勾選繼續上的學生',
-    upcoming: '勾選跟著改的學生',
+    upcoming: '勾選上到新結束日的學生',
   }[this.stage];
 
   protected readonly lead = computed(() => {
@@ -158,7 +163,7 @@ export class ClassReopenDialogComponent {
   protected readonly submitLabel = computed(() => {
     if (this.stage !== 'ended') return this.verb;
     const n = this.pickedIds().length;
-    return n > 0 ? `恢復開班，帶回 ${n} 位` : '恢復開班，先不帶人';
+    return n > 0 ? `恢復開班，帶回 ${n} 位` : '恢復開班，沒有學生回來';
   });
 
   /** 名字右邊那句：不能勾的原因、會上到哪天、停權與待繳費、少收過、剩幾堂 */
@@ -167,9 +172,17 @@ export class ClassReopenDialogComponent {
     const end = this.endDate();
     return [
       s.note,
-      s.until && end !== undefined && s.until !== end ? `只上到 ${day(s.until)}` : null,
-      s.status === 'suspended' ? '停權中' : s.status === 'pending_payment' ? '待繳費' : null,
-      typeof s.waived === 'number' ? `少收過 ${money(s.waived)} 元` : s.waived ? '少收過' : null,
+      s.until && end !== undefined && s.until !== end ? `勾了也只上到 ${day(s.until)}` : null,
+      s.status === 'suspended'
+        ? '停權中，勾了還是停權'
+        : s.status === 'pending_payment'
+          ? '待繳費'
+          : null,
+      typeof s.waived === 'number'
+        ? `班結束時少收 ${money(s.waived)} 元，不會自動補收`
+        : s.waived
+          ? '班結束時少收過學費，不會自動補收'
+          : null,
       s.packLeft === null ? null : s.packLeft > 0 ? `剩 ${s.packLeft} 堂` : '剩 0 堂，要再買',
     ]
       .filter(Boolean)
@@ -179,7 +192,7 @@ export class ClassReopenDialogComponent {
   protected notesOfLesson(s: Lesson): string {
     if (s.blocked) return `${s.blocked}，不能排回`;
     return [
-      s.unscheduled ? '結束時還沒排過' : null,
+      s.unscheduled ? '之前還沒排這堂，勾了會排進課表' : null,
       s.teacherGone ? '原本的老師已經離開，排回後要再排老師' : null,
     ]
       .filter(Boolean)
