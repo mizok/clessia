@@ -87,6 +87,8 @@ export function restBackedSessionBatchPool(supabase: SupabaseLike): RestBackedSe
     ) {
       return { rows: [] };
     }
+    // 排回以前查開帳時沒算到的（#3697）：替身裡沒有收班停掉的課；語意由 `contract/missed-bill-3697.contract.ts` 守
+    if (text.startsWith('select s.id, s.class_id, to_char(s.start_time')) return { rows: [] };
     // 那天的餐（#3479）：替身裡沒有餐；語意由 `contract/session-meals-3479.contract.ts` 守
     if (/^with\s+slots as \(/.test(text)) return { rows: [] };
     // 班的起訖日（lib/class-days.ts）：沒設＝沒有要改期的學費（#3529），由契約 period-moves-3529 守
