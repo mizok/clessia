@@ -1502,6 +1502,21 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
         expect(await suggestedAt(at(m, '2027-03-23'))).toHaveLength(1);
       });
 
+      it('9b. 同上、那天有訂餐 → 刪那天晚上那堂：餐不再問；那天會上完的照問（餐不經 payableSessions，同一天的「之後」只靠這條擋）', async () => {
+        const m = await midway();
+        await withdrawn(m.enrollment, '2027-03-23', '18:00');
+        await q(
+          `insert into meal_records (org_id, student_id, meal_date, ordered, campus_id, unit_price)
+           values ($1, $2, '2027-03-23', true, $3, 80)`,
+          [ctx.orgId, m.studentId, fx.campus],
+        );
+        expect((await check(at(m, '2027-03-23'))).fix.meals).toEqual([]);
+        await q("update enrollments set last_day_until = '20:00' where id = $1", [m.enrollment]);
+        expect((await check(at(m, '2027-03-23'))).fix.meals).toEqual([
+          expect.objectContaining({ studentId: m.studentId }),
+        ]);
+      });
+
       it('那天的餐：錢已經算過的不再問；預定退班的照問', async () => {
         const m = await midway();
         await withdrawn(m.enrollment, '2027-03-20');
