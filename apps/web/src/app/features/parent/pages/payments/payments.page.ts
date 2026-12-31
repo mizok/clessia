@@ -1,5 +1,10 @@
 import type { TabLifecycle } from '@core/tab-reuse.strategy';
-import { WITHDRAW_KEPT_TEXT, movedFromText } from '@core/invoices.service';
+import {
+  WITHDRAW_KEPT_TEXT,
+  isFreeInvoice,
+  movedFromText,
+  zeroItemText,
+} from '@core/invoices.service';
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import {
   Component,
@@ -200,7 +205,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   );
   protected readonly hasMore = computed(() => this.invoices().length < (this.meta()?.total ?? 0));
   protected readonly moreLabel = computed(() =>
-    moreLabel(this.meta()?.counts ?? { pending: 0, paid: 0, voided: 0 }, this.groups()),
+    moreLabel(this.meta()?.counts ?? { pending: 0, paid: 0, voided: 0, free: 0 }, this.groups()),
   );
 
   /** ③C：全家摘要讀完才畫；照孩子清單順序；讀不到的不略過 */
@@ -262,11 +267,15 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   protected statusText(invoice: ParentInvoice): string {
     return statusText(invoice, this.today());
   }
-  /** 還沒結完的（多退、退班結算中 #3512）不畫綠勾 */
+  /** 還沒結完的（多退、退班結算中 #3512）與不用繳的（#3469）不畫綠勾 */
   protected paidTone(invoice: ParentInvoice): 'inactive' | 'done' {
     const settling = invoice.withdrawal !== null && !invoice.withdrawal.kept;
-    return invoice.status === 'overrefunded' || settling ? 'inactive' : 'done';
+    return invoice.status === 'overrefunded' || settling || isFreeInvoice(invoice)
+      ? 'inactive'
+      : 'done';
   }
+  protected readonly isFreeInvoice = isFreeInvoice;
+  protected readonly zeroItemText = zeroItemText;
   protected rowLabel(invoice: ParentInvoice): string {
     return rowLabel(invoice, this.today());
   }

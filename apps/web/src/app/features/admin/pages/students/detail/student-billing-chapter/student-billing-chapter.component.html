@@ -58,8 +58,9 @@
                   @for (item of invoice.items; track item.id) {
                     <span>{{ itemLabel(item) }}</span>
                     <span class="text-right tabular-nums">{{
-                      (item.amount < 0 ? '−' : '') +
-                        (item.amount < 0 ? -item.amount : (item.amount | number))
+                      zeroItemText(item, invoice) ??
+                        (item.amount < 0 ? '−' : '') +
+                          (item.amount < 0 ? -item.amount : (item.amount | number))
                     }}</span>
                   }
                 </div>
@@ -77,7 +78,7 @@
                           ? 'inactive'
                           : 'pending'
                     "
-                    >{{ INVOICE_STATUS_LABELS[invoice.status] }}</app-status-dot
+                    >{{ invoiceStatusText(invoice) }}</app-status-dot
                   >
                   @if (isOverdue(invoice)) {
                     <app-status-dot tone="overdue">逾期</app-status-dot>

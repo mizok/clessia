@@ -271,6 +271,14 @@ describe('invoiceExportRow', () => {
     expect(row).toMatchObject({ 帳單編號: 'INV-2610-012', 尚欠: 3000, 狀態: '部分繳', 逾期: '是' });
   });
 
+  it('0 元、沒收退過的狀態寫「不用繳」；收了又退到 0 的仍是已繳清（#3469）', () => {
+    const zero = { ...base, status: 'paid' as const, total: 0, netPaid: 0 };
+    expect(invoiceExportRow({ ...zero, payments: [] }, '2026-10-20')['狀態']).toBe('不用繳');
+    expect(invoiceExportRow({ ...zero, payments: [{}, {}] as never }, '2026-10-20')['狀態']).toBe(
+      '已繳清',
+    );
+  });
+
   it('沒到期日、沒編號：留空，不寫 null', () => {
     const row = invoiceExportRow({ ...base, invoiceNo: null, dueDate: null }, '2026-10-20');
     expect(row).toMatchObject({ 帳單編號: '', 繳費期限: '', 逾期: '' });

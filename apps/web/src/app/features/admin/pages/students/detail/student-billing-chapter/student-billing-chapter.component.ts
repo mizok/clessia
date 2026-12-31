@@ -17,9 +17,10 @@ import { DialogService } from 'primeng/dynamicdialog';
 
 import {
   invoiceItemLabel,
-  INVOICE_STATUS_LABELS,
+  invoiceStatusText,
   InvoicesService,
   isOpenInvoice,
+  zeroItemText,
   type Invoice,
 } from '@core/invoices.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
@@ -90,7 +91,8 @@ export class StudentBillingChapterComponent implements OnInit {
   protected readonly failed = signal(false);
 
   protected readonly allInvoicesLink = RoutesCatalog.ADMIN_PAYMENTS.absolutePath;
-  protected readonly INVOICE_STATUS_LABELS = INVOICE_STATUS_LABELS;
+  protected readonly invoiceStatusText = invoiceStatusText;
+  protected readonly zeroItemText = zeroItemText;
   /** 溢繳的不寫負的待繳，另外標「溢繳 N」（#3219） */
   protected readonly openAmount = (invoice: Invoice) => Math.max(0, outstanding(invoice));
   protected readonly overpaid = overpaid;

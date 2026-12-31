@@ -111,6 +111,8 @@ const ListResponseSchema = z
         pending: z.number().int().min(0),
         paid: z.number().int().min(0),
         voided: z.number().int().min(0),
+        /** 不用繳（#3469）：沒作廢、應繳 0、已收 0、一筆收退款都沒有。算在 `paid` 裡面 */
+        free: z.number().int().min(0),
       }),
       /** 待繳裡最早、且已過的期限（#2446「最久的逾期」）；沒有 → null */
       overdueSince: z.string().nullable(),
@@ -162,6 +164,8 @@ const ListResponseSchema = z
             .object({ name: z.string(), startDate: z.string(), endDate: z.string() })
             .nullable(),
           paid: z.number(),
+          /** 這個月（月繳）／這期（期繳）有沒作廢的學費明細、而且全部是 0（#3469）；還沒開單、堂數制 → false */
+          free: z.boolean(),
           /** 堂數制：買了幾堂、還剩幾堂（可以是負的＝超上，不 clamp）；其他 null */
           purchased: z.number().nullable(),
           remaining: z.number().nullable(),
@@ -475,8 +479,18 @@ app.openapi(
     const pendingDues = allInvoices
       .filter((invoice) => isOpenInvoice(invoice.status) && invoice.dueDate !== null)
       .map((invoice) => invoice.dueDate!); // 已依期限升冪
-    const counts = { pending: 0, paid: 0, voided: 0 };
-    for (const invoice of allInvoices) counts[groupOf(invoice.status)]++;
+    const counts = { pending: 0, paid: 0, voided: 0, free: 0 };
+    for (const invoice of allInvoices) {
+      counts[groupOf(invoice.status)]++;
+      // 不用繳（#3469）：退到 0 的跟它 total、netPaid 一樣，只能看有沒有收退款
+      if (
+        invoice.status === 'paid' &&
+        invoice.total === 0 &&
+        invoice.netPaid === 0 &&
+        invoice.payments.length === 0
+      )
+        counts.free++;
+    }
     const totalDue = allInvoices
       // isOpenInvoice 而不是 `!== 'paid'` —— 作廢單的 total − netPaid 是全額（#898）
       .filter((invoice) => isOpenInvoice(invoice.status))
@@ -571,15 +585,26 @@ app.openapi(
         remaining: null as number | null,
       };
       const mine = (item: InvoiceResponse['items'][number]) => item.enrollmentId === e.id;
+      // 這個月（期）開了學費、全部是 0（#3469）：最上面那行寫「不收學費」，不寫「已繳 0 元」
+      const freeTuition = (hit: (item: InvoiceResponse['items'][number]) => boolean) => {
+        const tuition = allInvoices
+          .filter((invoice) => invoice.status !== 'void')
+          .flatMap((invoice) => invoice.items)
+          .filter((item) => item.type === 'tuition' && mine(item) && hit(item));
+        return tuition.length > 0 && tuition.every((item) => item.amount === 0);
+      };
       if (mode === 'monthly') {
+        const thisMonth = (item: InvoiceResponse['items'][number]) =>
+          item.periodMonth?.slice(0, 7) === month;
         return {
           ...base,
           month,
-          paid: paidShare((item) => mine(item) && item.periodMonth?.slice(0, 7) === month),
+          paid: paidShare((item) => mine(item) && thisMonth(item)),
+          free: freeTuition(thisMonth),
         };
       }
       if (mode === 'period') {
-        if (!period) return { ...base, paid: 0 };
+        if (!period) return { ...base, paid: 0, free: false };
         return {
           ...base,
           period: {
@@ -588,6 +613,7 @@ app.openapi(
             endDate: period['end_date']!,
           },
           paid: paidShare((item) => mine(item) && item.billingPeriodId === period['id']),
+          free: freeTuition((item) => item.billingPeriodId === period['id']),
         };
       }
       const b = balances.rows.get(e.id) ?? { purchased: 0, released: 0, statuses: [] };
@@ -600,6 +626,8 @@ app.openapi(
           Boolean(e.classes?.leave_deducts_session),
         ),
         paid: paidShare((item) => mine(item) && item.type === 'session_pack'),
+        // 堂數制那行照舊寫剩幾堂（#3469 計畫席定）
+        free: false,
       };
     });
 

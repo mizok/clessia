@@ -15,7 +15,7 @@ const meta = (totalDue: number) => ({
   data: [],
   meta: {
     totalDue,
-    counts: { pending: 2, paid: 0, voided: 0 },
+    counts: { pending: 2, paid: 0, voided: 0, free: 0 },
     overdueSince: null,
     nextDue: '2026-12-10',
     paymentInfo: [{ campusName: null, text: `帳戶${totalDue}` }],

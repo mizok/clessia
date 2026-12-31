@@ -63,7 +63,7 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
   totalDue: 2800,
   overpaid: 0,
   settlingClasses: [],
-  counts: { pending: 1, paid: 0, voided: 0 },
+  counts: { pending: 1, paid: 0, voided: 0, free: 0 },
   overdueSince: null,
   nextDue: '2026-11-13',
   paymentInfo: [],
@@ -344,8 +344,12 @@ describe('familyPaymentInfo', () => {
 describe('moreLabel（③E4）', () => {
   it('已繳清還沒載完寫已繳清；只剩作廢寫作廢；都帶張數', () => {
     const g = groupInvoices([invoice({ status: 'paid' })]);
-    expect(moreLabel({ pending: 0, paid: 5, voided: 0 }, g)).toBe('看更早的已繳清（還有 4 張）');
-    expect(moreLabel({ pending: 0, paid: 1, voided: 2 }, g)).toBe('看其餘作廢的帳單（還有 2 張）');
+    expect(moreLabel({ pending: 0, paid: 5, voided: 0, free: 0 }, g)).toBe(
+      '看更早的已繳清（還有 4 張）',
+    );
+    expect(moreLabel({ pending: 0, paid: 1, voided: 2, free: 0 }, g)).toBe(
+      '看其餘作廢的帳單（還有 2 張）',
+    );
   });
 });
 
@@ -419,6 +423,7 @@ describe('paidLine（③A 色面摘要一行，R40，#3378）', () => {
     month: null,
     period: null,
     paid: 0,
+    free: false,
     purchased: null,
     remaining: null,
     ...over,
@@ -483,5 +488,95 @@ describe('paidLine（③A 色面摘要一行，R40，#3378）', () => {
     expect(text(line({ mode: 'session_pack', purchased: 12, remaining: -2, paid: 6000 }))).toBe(
       '國二英文班（堂數）：已超上 2 堂，買了 12 堂，已繳 6,000 元',
     );
+  });
+});
+
+describe('0 元帳單（#3469）', () => {
+  const pay = (kind: 'payment' | 'refund', amount: number) => ({
+    id: `${kind}-${amount}`,
+    kind,
+    amount,
+    method: 'cash' as const,
+    paidAt: '2026-11-02',
+    receiptNo: null,
+  });
+  const free = invoice({ status: 'paid', total: 0, netPaid: 0, items: [item({ amount: 0 })] });
+
+  it('1 沒收過款的 0 元單：狀態「不用繳」，報讀名稱不念金額', () => {
+    expect(statusText(free, TODAY)).toBe('不用繳');
+    expect(rowLabel(free, TODAY)).toBe('國二數學 A 班 11 月學費，不用繳');
+  });
+
+  it('2 收 3,000、退 3,000、應繳減到 0：應繳和已收跟 0 元單一樣，但有收退款 → 仍是已繳清', () => {
+    const refunded = invoice({
+      status: 'paid',
+      total: 0,
+      netPaid: 0,
+      items: [item({ amount: 3000 }), item({ id: 'adj', type: 'adjustment', amount: -3000 })],
+      payments: [pay('payment', 3000), pay('refund', 3000)],
+    });
+    expect(statusText(refunded, TODAY)).toBe('已繳清');
+    expect(rowLabel(refunded, TODAY)).toContain('，0 元，已繳清');
+  });
+
+  it('3 應繳 0、已收 3,000：仍是多繳；退班造成的寫結算中', () => {
+    const over = invoice({
+      status: 'paid',
+      total: 0,
+      netPaid: 3000,
+      payments: [pay('payment', 3000)],
+    });
+    expect(statusText(over, TODAY)).toBe('已繳清 · 多繳 3,000 元');
+    expect(
+      statusText({ ...over, withdrawal: { classNames: ['國二數學'], kept: false } }, TODAY),
+    ).toBe('國二數學已退班，結算中');
+  });
+
+  it('作廢的 0 元單：已作廢', () => {
+    expect(statusText({ ...free, status: 'void', voidedAt: '2026-11-03' }, TODAY)).toBe('已作廢');
+  });
+
+  it('6 最上面那行：開了 0 元學費寫「11 月不收學費」「這期不收學費」，停權照加前綴；堂數制照舊', () => {
+    const base: ParentPaidLine = {
+      enrollmentId: 'e',
+      className: '國二英文班',
+      mode: 'monthly',
+      suspended: false,
+      month: '2026-11',
+      period: null,
+      paid: 0,
+      free: true,
+      purchased: null,
+      remaining: null,
+    };
+    expect(paidLine(base).detail).toBe('11 月不收學費');
+    expect(paidLine({ ...base, free: false }).detail).toBe('11 月已繳 0 元');
+    expect(paidLine({ ...base, suspended: true }).detail).toBe('停權中，11 月不收學費');
+    const period = { name: '2027 上學期', startDate: '2027-02-01', endDate: '2027-06-30' };
+    expect(paidLine({ ...base, mode: 'period', month: null, period }).detail).toBe('這期不收學費');
+  });
+
+  it('頁首：已繳清那章全是不用繳（作廢的不算）→「沒有要繳的帳單。」、不寫「開單後會出現」；混了一般繳清的照舊', () => {
+    const family = { settled: true, anyDue: false, anyFailed: false };
+    const allFree = meta({
+      totalDue: 0,
+      total: 2,
+      counts: { pending: 0, paid: 1, voided: 1, free: 1 },
+    });
+    expect(bandText('小明', allFree, family, TODAY)).toEqual({
+      title: ['小明', '沒有要繳的帳單。'],
+      sub: null,
+      stats: false,
+    });
+    // 其他孩子還要繳：那一小行照寫
+    expect(bandText('小明', allFree, { ...family, anyDue: true }, TODAY).sub).toBe(
+      '其他孩子還要繳，在下面。',
+    );
+    const mixed = meta({
+      totalDue: 0,
+      total: 2,
+      counts: { pending: 0, paid: 2, voided: 0, free: 1 },
+    });
+    expect(bandText('小明', mixed, family, TODAY).title).toEqual(['小明 的帳單', '都繳清了。']);
   });
 });

@@ -81,6 +81,39 @@ export const INVOICE_STATUS_LABELS: Readonly<Record<InvoiceStatus, string>> = {
 };
 
 /**
+ * 不用繳（#3469 0 元單）：沒作廢、應繳 0、已收 0，而且**一筆收退款都沒有**。
+ * 收 3,000 退 3,000、應繳又減到 0 的，total、netPaid 跟這種一模一樣，只能看收退款，所以 `payments` 必填：
+ * 沒帶收退款的資料不能拿來問這句，當成空清單會把退到 0 的單寫成「不用繳」。狀態推導不動，它仍是「已繳清」
+ */
+export function isFreeInvoice(invoice: {
+  readonly status: InvoiceStatus;
+  readonly total: number;
+  readonly netPaid: number;
+  readonly payments: readonly unknown[];
+}): boolean {
+  return (
+    invoice.status === 'paid' &&
+    invoice.total === 0 &&
+    invoice.netPaid === 0 &&
+    invoice.payments.length === 0
+  );
+}
+
+/** 帳單狀態的字：不用繳的寫「不用繳」，其他照 `INVOICE_STATUS_LABELS`（管理端家長端同一支，#3469） */
+export function invoiceStatusText(invoice: Parameters<typeof isFreeInvoice>[0]): string {
+  return isFreeInvoice(invoice) ? '不用繳' : INVOICE_STATUS_LABELS[invoice.status];
+}
+
+/** 明細金額剛好 0 的那列右邊寫什麼：學費「不收學費」、其他「不收費」；作廢單照寫 0，回 null（#3469） */
+export function zeroItemText(
+  item: { readonly type: InvoiceItemType; readonly amount: number },
+  invoice: { readonly status: InvoiceStatus },
+): string | null {
+  if (item.amount !== 0 || invoice.status === 'void') return null;
+  return item.type === 'tuition' ? '不收學費' : '不收費';
+}
+
+/**
  * 「還在等錢」的唯一定義，跟後端 `lib/invoice-status.ts` 的 `isOpenInvoice` 同一條。
  * 列舉「是」而不是排除「不是」—— `status !== 'paid'` 會把作廢單算成欠全額（#898）。
  */

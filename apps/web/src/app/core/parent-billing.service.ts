@@ -85,7 +85,8 @@ export interface ParentInvoiceListResponse {
     /** 退了、帳還沒結完的班（#3512）；財務決定不退的不算 */
     settlingClasses: string[];
     /** 全量張數（#2446），不受分頁截斷 */
-    counts: { pending: number; paid: number; voided: number };
+    /** `free`＝不用繳的張數（#3469），算在 `paid` 裡面 */
+    counts: { pending: number; paid: number; voided: number; free: number };
     /** 待繳裡最早、已過的期限；沒有 → null */
     overdueSince: string | null;
     /** 待繳裡最早、還沒過的期限（今天到期算這邊）；沒有 → null */
@@ -116,6 +117,8 @@ export interface ParentPaidLine {
   /** 期繳：涵蓋今天的收費期間；沒有那一期或不是期繳 → null */
   period: { name: string; startDate: string; endDate: string } | null;
   paid: number;
+  /** 這個月（月繳）／這期（期繳）開了學費、全部是 0（#3469）；堂數制一律 false */
+  free: boolean;
   /** 堂數制：買了幾堂、還剩幾堂（負的＝超上）；其他 null */
   purchased: number | null;
   remaining: number | null;

@@ -86,7 +86,7 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
   totalDue: 2800,
   overpaid: 0,
   settlingClasses: [],
-  counts: { pending: 1, paid: 2, voided: 0 },
+  counts: { pending: 1, paid: 2, voided: 0, free: 0 },
   overdueSince: null,
   nextDue: '2026-11-13',
   paymentInfo: [{ campusName: '文山旗艦校', text: ACCOUNT }],
@@ -100,6 +100,7 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
       month: '2026-11',
       period: null,
       paid: 2000,
+      free: false,
       purchased: null,
       remaining: null,
     },
@@ -111,6 +112,7 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
       month: null,
       period: null,
       paid: 6000,
+      free: false,
       purchased: 12,
       remaining: 9,
     },
@@ -125,7 +127,7 @@ const P1 = res(P1_DATA);
 const EMPTY = res([], {
   total: 0,
   totalDue: 0,
-  counts: { pending: 0, paid: 0, voided: 0 },
+  counts: { pending: 0, paid: 0, voided: 0, free: 0 },
   nextDue: null,
   lines: [],
 });
@@ -388,7 +390,7 @@ describe('③A 色面', () => {
         nextDue: null,
         totalDue: 4800,
         total: 1,
-        counts: { pending: 1, paid: 0, voided: 0 },
+        counts: { pending: 1, paid: 0, voided: 0, free: 0 },
       }),
     });
     expect(bandSub()).toContain('逾期 40 天');
@@ -400,7 +402,7 @@ describe('③A 色面', () => {
       response: res([inv({ dueDate: '2026-10-01' }), inv({ id: 'b', dueDate: '2026-11-20' })], {
         overdueSince: '2026-10-01',
         nextDue: '2026-11-20',
-        counts: { pending: 2, paid: 0, voided: 0 },
+        counts: { pending: 2, paid: 0, voided: 0, free: 0 },
         total: 2,
       }),
     });
@@ -413,7 +415,7 @@ describe('③A 色面', () => {
         totalDue: 0,
         total: 2,
         nextDue: null,
-        counts: { pending: 0, paid: 2, voided: 0 },
+        counts: { pending: 0, paid: 2, voided: 0, free: 0 },
       }),
     });
     expect(h1()).toBe('張宇軒的帳單都繳清了。');
@@ -582,7 +584,7 @@ describe('③B 待繳列', () => {
         {
           overdueSince: '2026-10-01',
           nextDue: '2026-11-20',
-          counts: { pending: 2, paid: 0, voided: 0 },
+          counts: { pending: 2, paid: 0, voided: 0, free: 0 },
           total: 2,
         },
       ),
@@ -662,7 +664,7 @@ describe('③C 其他孩子', () => {
         totalDue: 0,
         total: 1,
         nextDue: null,
-        counts: { pending: 0, paid: 1, voided: 0 },
+        counts: { pending: 0, paid: 1, voided: 0, free: 0 },
       }),
       kids: KIDS.three,
       failed: ['k2'],
@@ -707,7 +709,7 @@ describe('③D 怎麼繳', () => {
       response: res([], {
         total: 0,
         totalDue: 0,
-        counts: { pending: 0, paid: 0, voided: 0 },
+        counts: { pending: 0, paid: 0, voided: 0, free: 0 },
         nextDue: null,
         contacts: [JINGMEI],
         paymentInfo: [{ campusName: '景美分校', text: '景美帳戶 99998888' }],
@@ -843,7 +845,7 @@ describe('③E 已繳清', () => {
         totalDue: 0,
         total: 1,
         nextDue: null,
-        counts: { pending: 0, paid: 1, voided: 0 },
+        counts: { pending: 0, paid: 1, voided: 0, free: 0 },
       }),
     });
     expect(txt(rows('paid')[0])).toContain('9/2 繳清');
@@ -856,7 +858,7 @@ describe('③E 已繳清', () => {
         overpaid: 300,
         total: 1,
         nextDue: null,
-        counts: { pending: 0, paid: 1, voided: 0 },
+        counts: { pending: 0, paid: 1, voided: 0, free: 0 },
       }),
     });
     expect(bandSub()).toContain('多繳了 300 元');
@@ -882,7 +884,7 @@ describe('③E 已繳清', () => {
           settlingClasses: kept ? [] : ['國二數學'],
           total: 1,
           nextDue: null,
-          counts: { pending: 0, paid: 1, voided: 0 },
+          counts: { pending: 0, paid: 1, voided: 0, free: 0 },
         },
       ),
     });
@@ -904,14 +906,16 @@ describe('③E 已繳清', () => {
         totalDue: 0,
         total: 1,
         nextDue: null,
-        counts: { pending: 0, paid: 1, voided: 0 },
+        counts: { pending: 0, paid: 1, voided: 0, free: 0 },
       }),
     });
     expect(txt(rows('paid')[0])).toContain('多退 2,400 元');
   });
 
   it('E3 沒有已繳清：章內一行', () => {
-    setup({ response: res([inv()], { total: 1, counts: { pending: 1, paid: 0, voided: 0 } }) });
+    setup({
+      response: res([inv()], { total: 1, counts: { pending: 1, paid: 0, voided: 0, free: 0 } }),
+    });
     expect(txt(part('paid'))).toContain('還沒有已繳清的帳單。');
   });
 
@@ -920,7 +924,7 @@ describe('③E 已繳清', () => {
     setup({
       response: (q) =>
         q.page === 1
-          ? of(res(P1_DATA, { total: 5, counts: { pending: 1, paid: 4, voided: 0 } }))
+          ? of(res(P1_DATA, { total: 5, counts: { pending: 1, paid: 4, voided: 0, free: 0 } }))
           : next,
     });
     const more = () => el().querySelector('[data-testid="load-more"]') as HTMLButtonElement;
@@ -938,7 +942,7 @@ describe('③E 已繳清', () => {
         res([paidMonth(8), paidMonth(7)], {
           total: 5,
           page: 2,
-          counts: { pending: 1, paid: 4, voided: 0 },
+          counts: { pending: 1, paid: 4, voided: 0, free: 0 },
         }),
       ),
     );
@@ -960,7 +964,10 @@ describe('③F 已作廢', () => {
       voidedAt: '2026-10-31T16:30:00Z',
     });
     setup({
-      response: res([...P1_DATA, v], { total: 4, counts: { pending: 1, paid: 2, voided: 1 } }),
+      response: res([...P1_DATA, v], {
+        total: 4,
+        counts: { pending: 1, paid: 2, voided: 1, free: 0 },
+      }),
     });
     const details = el().querySelector('details.payments__voided')!;
     expect(details.hasAttribute('open')).toBe(false);
@@ -1008,7 +1015,7 @@ describe('③G 明細', () => {
         totalDue: 0,
         total: 1,
         nextDue: null,
-        counts: { pending: 0, paid: 1, voided: 0 },
+        counts: { pending: 0, paid: 1, voided: 0, free: 0 },
       }),
     });
     openDialog(rows('paid')[0]);
@@ -1031,7 +1038,7 @@ describe('③G 明細', () => {
         totalDue: 0,
         total: 1,
         nextDue: null,
-        counts: { pending: 0, paid: 1, voided: 0 },
+        counts: { pending: 0, paid: 1, voided: 0, free: 0 },
       }),
     });
     openDialog(rows('paid')[0]);
@@ -1065,7 +1072,10 @@ describe('③G 明細', () => {
       });
     const open = (o: Setup) => {
       setup({
-        response: res([mealInv()], { total: 1, counts: { pending: 1, paid: 0, voided: 0 } }),
+        response: res([mealInv()], {
+          total: 1,
+          counts: { pending: 1, paid: 0, voided: 0, free: 0 },
+        }),
         ...o,
       });
       openDialog(rows('pending')[0]);
@@ -1157,7 +1167,10 @@ describe('③G 明細', () => {
       voidedAt: '2026-10-31T16:30:00Z',
     });
     setup({
-      response: res([...P1_DATA, v], { total: 4, counts: { pending: 1, paid: 2, voided: 1 } }),
+      response: res([...P1_DATA, v], {
+        total: 4,
+        counts: { pending: 1, paid: 2, voided: 1, free: 0 },
+      }),
     });
     openDialog(el().querySelector('details button.payments__row')!);
     const d = el().querySelector('dialog')!;
@@ -1295,7 +1308,7 @@ describe('待繳一次載完（#2672）', () => {
       dueDate: '2026-12-01',
     });
   it('待繳超過 100 張：沒抓齊就接著抓第 2 頁，抓齊就停', () => {
-    const counts = { pending: 130, paid: 0, voided: 0 };
+    const counts = { pending: 130, paid: 0, voided: 0, free: 0 };
     setup({
       response: (q) =>
         of(
@@ -1317,7 +1330,7 @@ describe('待繳一次載完（#2672）', () => {
     setup({
       response: res([pendingInv(0), ...Array.from({ length: 99 }, (_, i) => v(i))], {
         total: 150,
-        counts: { pending: 1, paid: 0, voided: 149 },
+        counts: { pending: 1, paid: 0, voided: 149, free: 0 },
       }),
     });
     expect(txt(part('paid'))).toContain('還沒有已繳清的帳單。');
@@ -1456,9 +1469,80 @@ describe('我已轉帳（R5-7）', () => {
     setup({
       response: res([inv(), inv({ id: 'inv-2', invoiceNo: 'X-2' })], {
         total: 2,
-        counts: { pending: 2, paid: 0, voided: 0 },
+        counts: { pending: 2, paid: 0, voided: 0, free: 0 },
       }),
     });
     expect(el().querySelector('[data-testid="how-report"]')).toBeNull();
+  });
+});
+
+describe('0 元帳單（#3469）', () => {
+  const free = inv({
+    id: 'free',
+    status: 'paid',
+    total: 0,
+    netPaid: 0,
+    payments: [],
+    items: [item({ amount: 0 })],
+  });
+
+  it('1 沒收過款的 0 元單：列與明細寫「不用繳」、不畫綠勾；明細不列繳費期限與已收、留開立日期；學費列寫不收學費；章名「已繳清、不用繳」', () => {
+    setup({
+      response: res([free], {
+        totalDue: 0,
+        total: 1,
+        counts: { pending: 0, paid: 1, voided: 0, free: 1 },
+      }),
+    });
+    const row = rows('paid')[0]!;
+    expect(txt(row)).toContain('不用繳');
+    expect(txt(row)).not.toContain('已繳清');
+    // 灰點、不畫綠勾
+    expect(
+      (fixture.componentInstance as unknown as { paidTone(i: Inv): string }).paidTone(free),
+    ).toBe('inactive');
+    expect(txt(part('paid')!.querySelector('h2'))).toBe('已繳清、不用繳');
+    const d = openDialog(row);
+    expect(txt(d.querySelector('[data-part="detail-fields"]'))).toBe('開立日期 11/1');
+    expect(txt(d.querySelector('[data-part="detail-items"]'))).toContain('不收學費');
+    expect(txt(d.querySelector('[data-part="detail-items"]'))).not.toContain('0 元 應繳');
+  });
+
+  it('4 學費 0＋餐費 800：待繳、期限照列、還要繳 800；學費那列「不收學費」，餐費照寫金額', () => {
+    const mixed = inv({
+      id: 'mixed',
+      status: 'unpaid',
+      total: 800,
+      netPaid: 0,
+      payments: [],
+      items: [
+        item({ amount: 0 }),
+        item({ id: 'meal', type: 'meal', amount: 800, className: null, periodMonth: '2026-11' }),
+      ],
+    });
+    setup({ response: res([mixed], { totalDue: 800, total: 1 }) });
+    const d = openDialog(rows('pending')[0]!);
+    expect(txt(d.querySelector('[data-part="detail-fields"]'))).toBe(
+      '繳費期限 11/13 已收 0 元 還要繳 800 元 開立日期 11/1',
+    );
+    const items = txt(d.querySelector('[data-part="detail-items"]'));
+    expect(items).toContain('不收學費');
+    expect(items).toContain('800 元');
+    expect(items).not.toContain('不用繳');
+  });
+
+  it('5 作廢的 0 元單：已作廢，明細照寫 0 元、不寫不收學費', () => {
+    const voided = { ...free, id: 'void', status: 'void' as const, voidedAt: '2026-11-03' };
+    setup({
+      response: res([voided], {
+        totalDue: 0,
+        total: 1,
+        counts: { pending: 0, paid: 0, voided: 1, free: 0 },
+      }),
+    });
+    const row = el().querySelector('.payments__voided button.payments__row')!;
+    const d = openDialog(row);
+    expect(txt(d.querySelector('[data-part="detail-items"]'))).toContain('0 元');
+    expect(txt(d.querySelector('[data-part="detail-items"]'))).not.toContain('不收學費');
   });
 });
