@@ -74,7 +74,11 @@ function restDouble() {
   };
 }
 
-function appWith(pool: unknown, campusScope: readonly string[] | null = null) {
+function appWith(
+  pool: unknown,
+  campusScope: readonly string[] | null = null,
+  permissions: readonly string[] = ['manage_staff'],
+) {
   const rest = restDouble();
   const app = new Hono();
   app.use('*', async (c, next) => {
@@ -83,6 +87,7 @@ function appWith(pool: unknown, campusScope: readonly string[] | null = null) {
     set('orgId', ORG);
     set('userId', 'user-1');
     set('roles', ['admin']);
+    set('permissions', permissions);
     set('campusScope', campusScope);
     set('auth', pool === undefined ? undefined : { pool });
     await next();
@@ -119,12 +124,12 @@ describe('GET /api/staff 先走 SQL（#1595 P2）', () => {
     expect(rest.calls()).toBe(0);
   });
 
-  // #3651：「未指派」篩選拿掉了（人員頁沒有地方送）；帶了也不影響分校條件，SQL 只剩 8 個參數
-  it('includeUnassigned 不再收：帶了照樣只篩勾的分校，SQL 參數 8 個', async () => {
+  // #3651：「未指派」篩選拿掉了（人員頁沒有地方送）；帶了也不影響分校條件，SQL 沒有它的參數
+  it('includeUnassigned 不再收：帶了照樣只篩勾的分校', async () => {
     const query = vi.fn(async () => ({ rows: [{ result: SQL_RESULT }] }));
     await appWith({ query }).app.request(`/?campusIds=${CA}&includeUnassigned=true`);
     const params = (query.mock.calls[0] as unknown[][])[1]!;
-    expect(params).toHaveLength(8);
+    expect(params).toHaveLength(9);
     expect(params[1]).toEqual([CA]);
   });
 
@@ -206,6 +211,33 @@ describe('GET /api/staff 先走 SQL（#1595 P2）', () => {
     await appWith({ query }, [CA]).app.request('/');
     await appWith({ query }, []).app.request('/');
     expect(query.mock.calls.map((c) => (c as unknown[][])[1]![1])).toEqual([null, [CA], []]);
+  });
+
+  // #3705：課表的老師下拉給普通管理員用，只給這六欄；角色固定老師、搜尋不比 email／電話
+  it('沒有 manage_staff：只有老師的六個欄位、沒有 summary；要別的角色也只給老師', async () => {
+    const query = vi.fn(async () => ({ rows: [{ result: SQL_RESULT }] }));
+    const { app } = appWith({ query }, null, ['basic_operations']);
+    const body = (await (await app.request('/?role=admin&search=0912')).json()) as {
+      data: Array<Record<string, unknown>>;
+    };
+    expect(Object.keys(body).sort()).toEqual(['data', 'meta']);
+    expect(Object.keys(body.data[0]!).sort()).toEqual([
+      'campusIds',
+      'displayName',
+      'id',
+      'status',
+      'subjectIds',
+      'subjectNames',
+    ]);
+    const params = (query.mock.calls[0] as unknown[][])[1]!;
+    expect(params[3]).toBe('teacher');
+    expect(params[8]).toBe(false);
+  });
+
+  it('沒有 manage_staff：看單筆 403', async () => {
+    const { app, rest } = appWith(undefined, null, ['basic_operations']);
+    expect((await app.request(`/${CA}`)).status).toBe(403);
+    expect(rest.calls()).toBe(0);
   });
 
   it('沒有 pool：走 builder', async () => {
