@@ -11,11 +11,7 @@ import { logAudit } from '../utils/audit';
 import { waitUntilFrom } from '../lib/wait-until';
 import { fetchAllPages } from '../lib/fetch-all-pages';
 import { isOnAttendeeList } from '../lib/session-roster';
-import {
-  LEAVE_WINDOW_COLUMNS,
-  leaveCoversSession,
-  toLeaveWindow,
-} from '../lib/leave-covers-session';
+import { LEAVE_WINDOW_COLUMNS, studentsOnLeave } from '../lib/leave-covers-session';
 
 /**
  * 餐務：每日名單。
@@ -28,22 +24,6 @@ import {
  *
  * 規則 4：這是**管理端**的頁面，操作者是行政，不塞進老師的點名流程。
  */
-
-/**
- * 這天被假蓋到的學生（ME1）。按日：`leaveCoversSession` 拿整天（`sessionId: null`）去比，同日到班
- * （`today-attendance.ts`）—— 綁定型的假當天有任一綁定堂就算、單日半天假也算
- */
-export function studentsOnLeave(
-  leaveRows: ReadonlyArray<Record<string, unknown>>,
-  date: string,
-): Set<string> {
-  const day = { sessionId: null, date, startTime: null, endTime: null };
-  return new Set(
-    leaveRows
-      .filter((row) => leaveCoversSession(toLeaveWindow(row), day))
-      .map((row) => row['student_id'] as string),
-  );
-}
 
 /**
  * 分校範圍（#2138、#3298）：**每一筆餐自己記分校**（`meal_records.campus_id`，訂的時候決定），開帳時進那校的
@@ -66,6 +46,7 @@ interface ExistingMeal {
   readonly campus_id: string;
   readonly ordered: boolean;
   readonly invoice_item_id: string | null;
+  readonly cancelled_batch_id: string | null;
 }
 
 interface DayClassRow {
@@ -73,7 +54,7 @@ interface DayClassRow {
   readonly classes: { campus_id: string; sessions: ReadonlyArray<{ start_time: string }> };
 }
 
-/** 每位學生當天最早那堂課在哪間分校；同時開始就取 id 小的，結果才固定 */
+/** 每位學生當天最早那堂沒停的課在哪間分校；同時開始就取 id 小的，結果才固定 */
 export function earliestCampus(rows: readonly DayClassRow[]): Map<string, string> {
   const best = new Map<string, readonly [string, string]>();
   for (const { student_id, classes } of rows) {
@@ -306,19 +287,7 @@ app.openapi(
 
     // ── 單日模式：課表候選 + 既有記錄 ─────────────────────────
     //
-    // ⚠️ 這裡**沒有濾停課**（`sessions.status = 'cancelled'`），所以停課班級的學生
-    // 仍然會出現在那天的訂餐候選裡。
-    //
-    // **而那可能是對的** —— 停課那天仍然可能供餐（有些補習班照出）。
-    // **但沒有人決定過**：這一行不是刻意保留，是**從來沒有被問過**。
-    //
-    // 這跟「停課只改一個欄位」那族的其他下游**形狀不同**，所以不要照它們修：
-    // 那些是**自動寫入或自動計數**（掃碼寫出勤、扣堂數、請假連動），
-    // 這裡是**給人挑的候選清單**，餐點出不出是行政按下去的。
-    //
-    // **觸發條件：使用者第一次問起「停課那天的訂餐」時。**
-    // 那時候答案會由他給，不需要我們猜。（issue #568 掃描時查到，計畫席裁定
-    // 記理由不開工單 —— 它不阻塞任何人。）
+    // 整天都停課的班不帶出學生（擁有者 12-26，#3479）；停課時選「照收」的、餐被取消的仍靠自己的紀錄列在後段。
     //
     // 分校範圍（#2138）：候選只從範圍內分校的班來 —— 用班的分校而不是學生範圍，
     // 兩校都上的學生才不會帶出別校的班名（`classNames`）
@@ -359,12 +328,10 @@ app.openapi(
           name?: string;
           sessions?: Array<{ status?: string; attendee_ids?: string[] | null }>;
         } | null;
-        // 那天沒停的課都沒有他（只有補課、沒排他）：不列（#3471）；任何一堂有他就算。整天都停課的照舊列
+        // 那天沒停的課都沒有他（只有補課、沒排他，#3471；整天停課，#3479）：不列；任何一堂有他就算
         const slots = klass?.sessions ?? [];
         const held = slots.filter((s) => s.status !== 'cancelled');
-        const asked = held.length > 0 ? held : slots;
-        if (asked.length > 0 && !asked.some((s) => isOnAttendeeList(s.attendee_ids, studentId)))
-          continue;
+        if (!held.some((s) => isOnAttendeeList(s.attendee_ids, studentId))) continue;
         const className = klass?.name ?? '';
 
         const existing = candidates.get(studentId);
@@ -543,7 +510,7 @@ app.openapi(
     const { rows: existingRows, error: existingError } = await fetchAllPages((from, to) =>
       supabase
         .from('meal_records')
-        .select('id, student_id, campus_id, ordered, invoice_item_id')
+        .select('id, student_id, campus_id, ordered, invoice_item_id, cancelled_batch_id')
         .eq('org_id', orgId)
         .eq('meal_date', date)
         .order('id')
@@ -591,7 +558,7 @@ app.openapi(
       (row) => !locked.has(row.studentId) && !otherCampus.has(row.studentId),
     );
 
-    // 這份便當算哪間分校（#3298）：選了分校就是那校；沒選就沿用原本記的、或當天最早那堂課的分校。
+    // 這份便當算哪間分校（#3298）：選了分校就是那校；沒選就沿用原本記的、或當天沒停的課裡最早那堂的分校（#3479）。
     // 取消過又要重訂的不沿用（#3468）：可能就是那校沒課了才取消的，重新看當天的課；當天沒課才用原本的
     const campusOf = new Map<string, string>();
     const undecided: string[] = [];
@@ -609,12 +576,13 @@ app.openapi(
         let query = supabase
           .from('enrollments')
           .select(
-            `id, student_id, classes!inner(campus_id, sessions!inner(session_date, start_time)), ${WITH_CLASS_EMBED}`,
+            `id, student_id, classes!inner(campus_id, sessions!inner(session_date, start_time, status)), ${WITH_CLASS_EMBED}`,
           )
           .eq('org_id', orgId)
           .eq('enrollment_end_snapshots.status', 'active')
           .or(orEndedWithClass('active'))
-          .eq('classes.sessions.session_date', date);
+          .eq('classes.sessions.session_date', date)
+          .neq('classes.sessions.status', 'cancelled');
         if (campusIds) query = query.in('classes.campus_id', campusIds);
         return query.order('id').range(from, to);
       });
@@ -649,8 +617,11 @@ app.openapi(
           unit_price: row.unitPrice ?? defaultPrice,
           note: row.note ?? null,
           created_by: userId,
-          // 行政手動改過就不再是「那一批取消的」（#3459：收班、停課取消的餐記 batch，訂回時清掉）
-          cancelled_batch_id: null,
+          // 訂回就不再是「那一批取消的」（#3459）。仍是不訂的要留著：這裡整頁一起送，沒改到的也在裡面，
+          // 清掉的話恢復上課就不會問要不要訂回（#3479）
+          cancelled_batch_id: row.ordered
+            ? null
+            : (existing.get(row.studentId)?.cancelled_batch_id ?? null),
         })),
         { onConflict: 'student_id,meal_date' },
       );
