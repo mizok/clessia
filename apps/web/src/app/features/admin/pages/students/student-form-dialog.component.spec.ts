@@ -5,6 +5,8 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, Subject, throwError } from 'rxjs';
 import { afterEach, vi } from 'vitest';
 
+import { typeSearch } from '../../../../../testing/type-search';
+
 import { SchoolsService } from '@core/schools.service';
 import { StudentsService } from '@core/students.service';
 import { ParentsService, type Parent } from '@core/parents.service';
@@ -126,8 +128,6 @@ describe('StudentFormDialogComponent', () => {
     const NOT_FOUND = '找不到這位家長';
 
     beforeEach(async () => {
-      // 建議清單打開時 PrimeNG 會問動畫偏好，jsdom 沒有這支
-      document.defaultView!.matchMedia = vi.fn(() => ({ matches: false })) as never;
       vi.useFakeTimers();
       await setup({ student: null });
       fixture = TestBed.createComponent(StudentFormDialogComponent);
@@ -136,21 +136,9 @@ describe('StudentFormDialogComponent', () => {
     afterEach(() => {
       vi.useRealTimers();
       fixture.destroy();
-      Reflect.deleteProperty(document.defaultView!, 'matchMedia');
     });
 
-    const type = async (text: string) => {
-      const input = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>(
-        '#student-form-dialog-2',
-      )!;
-      input.focus();
-      input.value = text;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      await vi.advanceTimersByTimeAsync(400);
-      fixture.detectChanges();
-      await vi.advanceTimersByTimeAsync(400);
-      fixture.detectChanges();
-    };
+    const type = (text: string) => typeSearch(fixture, '#student-form-dialog-2', text);
     const alert = () =>
       (fixture.nativeElement as HTMLElement)
         .querySelector('[data-part="parent-search-error"]')
