@@ -23,6 +23,7 @@ import { withdrawalSessions } from '../lib/withdraw-enrollment';
 import { canWaive, planSettlement } from '../lib/withdraw-settlement';
 import { cardPeriodsOf } from '../test-utils/card-periods';
 import { BORROW_SEED_ADMIN, SEED_ADMIN_USER, SEED_STAFF_USER } from '../test-utils/seed-borrow';
+import { rollCallAbsent } from '../test-utils/roll-call';
 
 // 只為了讓「通知發不出去」能發生；平常走真的那支
 vi.mock('../lib/notify-schedule', async (original) => {
@@ -281,6 +282,7 @@ run('#3471 補課名單：各呼叫端', () => {
     await q('update sessions set makeup_for_session_id = null where org_id = $1', [ctx.orgId]);
     for (const t of [
       'class_logs',
+      'session_waivers',
       'sessions',
       'events',
       'enrollments',
@@ -1363,6 +1365,7 @@ run('#3471 補課名單：各呼叫端', () => {
       'admin',
       `/api/sessions/${target}/makeup-attendees?sessionId=${extra}`,
     );
+    expect(people['suspended']).toEqual([]);
     const hers = people['data'].find((p: { studentId: string }) => p.studentId === hua);
     expect(hers).toEqual({
       studentId: hua,
@@ -1373,6 +1376,10 @@ run('#3471 補課名單：各呼叫端', () => {
       notes: [],
       sessionsLeft: null,
       meal: null,
+      refundTwice: false,
+      unmarked: false,
+      decision: null,
+      parentReachable: true,
     });
     expect(
       await call('admin', `/api/sessions/${target}/makeup-attendees`, undefined, 'GET'),
@@ -1583,7 +1590,10 @@ run('#3471 補課名單：各呼叫端', () => {
         expect(both.map((n) => [n.title, n.body])).toEqual(
           expect.arrayContaining([
             [`補課班 ${s.short} 不用來`, `小明 ${s.short} 這堂補課不用來`],
-            [`補課班 ${s.short} 補課`, `小華 補課班 ${s.short} 補課，不能來請告訴我們`],
+            [
+              `補課班 ${s.short} 補課`,
+              `小華 補課班 ${s.short} 補課。不能來的話，請在上課前請假。沒有請假又沒來，這堂課還是算上過。`,
+            ],
           ]),
         );
       } finally {
@@ -1593,6 +1603,60 @@ run('#3471 補課名單：各呼叫端', () => {
           [ctx.orgId, hua, relation[0]],
         );
       }
+    });
+
+    it('加開課改成補課：已退錢的不在名單上，照名單存就收到不用來', async () => {
+      const s = await setup(34);
+      const [his] = await q<{ id: string }>(
+        'select id from enrollments where class_id = $1 and student_id = $2',
+        [classId, ming],
+      );
+      await q(
+        `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, decided_at)
+         values ($1, $2, $3, 'class_cancel', 750, now())`,
+        [ctx.orgId, his!.id, s.target],
+      );
+      const { data } = await read(
+        'admin',
+        `/api/sessions/${s.target}/makeup-attendees?sessionId=${s.id}`,
+      );
+      const of = (id: string) => data.find((p: { studentId: string }) => p.studentId === id);
+      expect([of(ming).checked, of(ming).notes, of(hua).checked]).toEqual([
+        false,
+        ['refunded'],
+        true,
+      ]);
+      const attendeeIds = data
+        .filter((p: { checked: boolean }) => p.checked)
+        .map((p: { studentId: string }) => p.studentId);
+      const body = { makeupForSessionId: s.target, attendeeIds };
+      expect((await call('admin', `/api/sessions/${s.id}/makeup`, body, 'PATCH')).status).toBe(200);
+      await vi.waitFor(async () =>
+        expect(
+          (await notesOf(s.id)).filter((n) => n.user_id === parentOf[ming]).map((n) => n.title),
+        ).toEqual([`補課班 ${s.short} 不用來`]),
+      );
+    });
+
+    it('一則只講一個孩子：點下去是填好日期時段的請假表單', async () => {
+      const s = await setup(33);
+      expect((await designate(s)).status).toBe(200);
+      const url = async () =>
+        (
+          await q<{ url: string }>(
+            `select payload->>'url' as url from notifications
+              where org_id = $1 and payload->'sessionIds' ? $2 and user_id = $3`,
+            [ctx.orgId, s.id, parentOf[hua]],
+          )
+        ).map((n) => n.url);
+      await vi.waitFor(async () => expect(await url()).toHaveLength(1));
+      const [slot] = await q<{ a: string; b: string }>(
+        "select to_char(start_time, 'HH24:MI') as a, to_char(end_time, 'HH24:MI') as b from sessions where id = $1",
+        [s.id],
+      );
+      expect(await url()).toEqual([
+        `/parent/attendance?leave=1&date=${s.date}&start=${slot!.a}&end=${slot!.b}&child=${hua}`,
+      ]);
     });
 
     it('有訂餐的多一句餐已取消；已經上完的不發', async () => {
@@ -1609,6 +1673,7 @@ run('#3471 補課名單：各呼叫端', () => {
       ]);
 
       const past = await setup(-1);
+      await rollCallAbsent(q, ctx.orgId, past.id);
       expect((await designate(past)).status).toBe(200);
       await vi.waitFor(async () => expect((await notesOf(past.id)).length).toBeGreaterThan(0));
       expect((await notesOf(past.id)).filter((n) => n.title.endsWith('不用來'))).toEqual([]);
@@ -1654,7 +1719,12 @@ run('#3471 補課名單：各呼叫端', () => {
     expect(makeup.length).toBeGreaterThan(0);
     expect(off.length).toBeGreaterThan(0);
     expect(notes).toHaveLength(makeup.length + off.length);
-    for (const n of makeup) expect(n.body).toMatch(new RegExp(`${m}/${d} 補課，不能來請告訴我們$`));
+    for (const n of makeup)
+      expect(n.body).toMatch(
+        new RegExp(
+          `${m}/${d} 補課。不能來的話，請(在上課前請假。沒有請假又沒來，這堂課還是算上過|家長在上課前請假)。$`,
+        ),
+      );
     for (const n of off) expect(n.body).toMatch(new RegExp(`${m}/${d} 這堂補課不用來$`));
     expect(notes.filter((n) => `${n.title}${n.body}`.includes('停課'))).toEqual([]);
     expect(notes.every((n) => ['parent', 'student'].includes(n.role))).toBe(true);

@@ -785,13 +785,13 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
       });
     });
 
-    // 擁有者 12-26：補課還沒上完，請家長不能來要說（#3471）
+    // 擁有者 1/1：補課還沒上完，請家長不能來要請假（#3471）
     it.each([
       ['還沒上的補課', 'makeup', '2026-10-19T04:00:00Z', true],
       ['上完才連結的補課', 'makeup', '2026-10-28T04:00:00Z', false],
       ['停課', 'cancellation', '2026-10-19T04:00:00Z', false],
     ] as const)(
-      '%s：家長與學生那句「不能來請告訴我們」，老師沒有',
+      '%s：家長與學生那句「不能來的話」，老師沒有；上完的補課改寫不用再來',
       async (_n, change_type, now, has) => {
         vi.setSystemTime(new Date(now));
         const db = seedWithStudents();
@@ -804,12 +804,67 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
           db
             .rows('notifications')
             .filter((n) => n['role'] === role)
-            .map((n) => (n['payload'] as { body: string }).body.endsWith('，不能來請告訴我們'));
+            .map((n) => (n['payload'] as { body: string }).body.includes('不能來的話，'));
         expect(new Set([...bodies('parent'), ...bodies('student')])).toEqual(new Set([has]));
         expect(bodies('student')).toHaveLength(1);
+        const told = (role: string) =>
+          db
+            .rows('notifications')
+            .filter((n) => n['role'] === role)
+            .map((n) => n['payload'] as { title: string; body: string });
+        if (change_type === 'makeup' && !has) {
+          const body = '10/27 上的數學 A 班算補課，不用再來一次。';
+          expect(told('student')).toMatchObject([{ title: '數學 A 班 10/27 算補課', body }]);
+          expect(told('parent').every((n) => n.body.endsWith(` ${body}`))).toBe(true);
+        }
         expect(new Set(bodies('teacher'))).toEqual(new Set([false]));
       },
     );
+
+    it('一則講兩個孩子、或一次好幾堂：連課表，寫到「請假」登記；學生本人請家長請假', async () => {
+      const kid = (name: string, parent: string) =>
+        enr('k1', name, [par(parent)], { id: `e-${name}` });
+      const send = async (ids: string[]) => {
+        const base = seed();
+        const slots = { start_time: '18:00:00', end_time: '19:00:00' };
+        const db = createMultiOrgDb({
+          ...Object.fromEntries(
+            ['schedules', 'staff', 'user_roles', 'notifications'].map((t) => [
+              t,
+              [...base.rows(t)],
+            ]),
+          ),
+          sessions: base.rows('sessions').map((s) => ({ ...s, ...slots })),
+          enrollments: [kid('甲', 'u-兩個'), kid('乙', 'u-兩個'), kid('丙', 'u-一個')],
+        });
+        await notifyScheduleChange(db.client as SupabaseClient, {
+          orgId: A,
+          actorUserId: 'u-admin',
+          rows: ids.map((session_id) => ({ session_id, change_type: 'makeup' as const })),
+        });
+        return Object.fromEntries(
+          db
+            .rows('notifications')
+            .filter((n) => n['role'] === 'parent')
+            .map((n) => [n['user_id'], n['payload'] as { body: string; url: string }]),
+        );
+      };
+      const toForm = '。不能來的話，請在上課前到「請假」登記。沒有請假又沒來，這堂課還是算上過。';
+      const one = await send(['ses-1']);
+      expect(one['u-兩個']).toMatchObject({
+        body: expect.stringMatching(new RegExp(`${toForm}$`)),
+        url: '/parent/schedule',
+      });
+      expect(one['u-一個']).toMatchObject({
+        body: '丙 數學 A 班 10/27 補課。不能來的話，請在上課前請假。沒有請假又沒來，這堂課還是算上過。',
+        url: '/parent/attendance?leave=1&date=2026-10-27&start=18:00&end=19:00&child=st-丙',
+      });
+      const many = await send(['ses-1', 'ses-2']);
+      expect(many['u-一個']).toMatchObject({
+        body: expect.stringMatching(new RegExp(`${toForm}$`)),
+        url: '/parent/schedule?child=st-丙',
+      });
+    });
 
     // #3471：補課不用他來。課照上，不能寫停課；上完了不發
     it.each([

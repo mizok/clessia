@@ -13,7 +13,7 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
  * **不收的堂，後來記成有來（R22，#3475）**：帳單不動，通知帳單那間分校有 `manage_finance` 的管理員；
  * 行政當下看到提示。走真的路由與 PostgREST，每個會寫出「出席」的入口各一則。
  *
- * 課都在 C1，帳單都開在 C2：收件人只看帳單的分校。C1 財務、C2 櫃檯（沒有財務權限）不收。
+ * 課都在 C1，帳單都開在 C2：收件人只看帳單的分校。C1 財務、兩間的櫃檯（沒有財務權限）不收。
  */
 
 const URL = process.env['SUPABASE_URL'];
@@ -115,6 +115,7 @@ run('不收的堂後來記成有來（#3475）', () => {
     who[ctx.userId] = '王主任';
     for (const [name, permissions, campusId] of [
       ['C1 財務', ['manage_finance'], fx.c1],
+      ['C1 櫃檯', ['basic_operations', 'manage_students'], fx.c1],
       ['C2 財務', ['manage_finance'], fx.c2],
       ['C2 櫃檯', ['basic_operations', 'manage_students'], fx.c2],
     ] as const) {
@@ -624,6 +625,61 @@ run('不收的堂後來記成有來（#3475）', () => {
     ]);
   });
 
+  it('補課上完才換補另一堂、那堂退過錢：名單先標，存檔後班的分校財務收到一則；發不出去要說（#3471）', async () => {
+    const [right, wrong] = [
+      await session(day(-13), { status: 'cancelled' }),
+      await session(day(-12), { status: 'cancelled' }),
+    ];
+    const held = await session(day(-3));
+    await q(
+      "insert into schedule_changes (org_id, session_id, change_type) values ($1, $2, 'creation')",
+      [ctx.orgId, held.id],
+    );
+    await mark(held.event, 'present');
+    const swap = (target: string) =>
+      call('PATCH', `/api/sessions/${held.id}/makeup`, {
+        makeupForSessionId: target,
+        attendeeIds: [fx.kid],
+      });
+    const linked = () =>
+      q('select makeup_for_session_id as m, attendee_ids as a from sessions where id = $1', [
+        held.id,
+      ]);
+    // 第一次指定不是換，不發
+    expect(await swap(wrong.id)).toMatchObject({ financeNotified: true });
+    await waive(right.id);
+    const list = (
+      await call('GET', `/api/sessions/${right.id}/makeup-attendees?sessionId=${held.id}`)
+    )['data'];
+    expect(list).toMatchObject([{ studentId: fx.kid, checked: true, refundTwice: true }]);
+    // 只是看，沒有真的換
+    expect(await linked()).toEqual([{ m: wrong.id, a: [fx.kid] }]);
+    expect(await notes()).toEqual([]);
+
+    expect(await swap(right.id)).toMatchObject({ financeNotified: true });
+    const [from, to] = [label(wrong.date), label(right.date)];
+    const note = {
+      to: 'C1 財務',
+      title: `${from} 停課請選「不退」`,
+      body: `小明 · 國二數學 · ${to} 已經退過錢。補課換過去後，${from} 會回到「停課沒補課」，那堂請選「不退」，不然會退兩堂`,
+      url: '/admin/cancelled-unmade',
+    };
+    expect(await notes()).toEqual([note]);
+    // 再存一次不是換；換回去再換過來是新的一次，要再提醒
+    await swap(right.id);
+    expect(await notes()).toHaveLength(1);
+    await swap(wrong.id);
+    await swap(right.id);
+    expect(await notes()).toEqual([note, note]);
+
+    await swap(wrong.id);
+    ctx.brokenNotify = true;
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(await swap(right.id)).toMatchObject({ ok: true, financeNotified: false });
+    quiet.mockRestore();
+    expect(await linked()).toEqual([{ m: right.id, a: [fx.kid] }]);
+  });
+
   /** 開帳時因停權沒收這幾堂：開在 C2 的帳單 */
   const billedWithout = async (sessionIds: string[], voided = false) => {
     const invoice = await one(
@@ -652,6 +708,37 @@ run('不收的堂後來記成有來（#3475）', () => {
       url: `/admin/payments?invoice=${invoice}`,
     },
   ];
+
+  it('換補到開帳時因停權沒收的那堂：給財務的通知寫沒收過錢，不寫成退過（#3471）', async () => {
+    const [right, wrong] = [
+      await session(day(-13), { status: 'cancelled' }),
+      await session(day(-12), { status: 'cancelled' }),
+    ];
+    const held = await session(day(-3));
+    await q(
+      "insert into schedule_changes (org_id, session_id, change_type) values ($1, $2, 'creation')",
+      [ctx.orgId, held.id],
+    );
+    await mark(held.event, 'present');
+    await billedWithout([right.id]);
+    for (const target of [wrong, right]) {
+      expect(
+        await call('PATCH', `/api/sessions/${held.id}/makeup`, {
+          makeupForSessionId: target.id,
+          attendeeIds: [fx.kid],
+        }),
+      ).toMatchObject({ financeNotified: true });
+    }
+    const [from, to] = [label(wrong.date), label(right.date)];
+    expect(await notes()).toEqual([
+      {
+        to: 'C1 財務',
+        title: `${from} 停課請選「不退」`,
+        body: `小明 · 國二數學 · ${to} 那堂沒收過錢。補課換過去後，${from} 會回到「停課沒補課」，那堂請選「不退」，不然等於兩堂都沒收`,
+        url: '/admin/cancelled-unmade',
+      },
+    ]);
+  });
 
   it('開帳時因停權沒收的堂，補登有來：寫停權沒收，不寫成退過；同一張其他堂不通知；重存不重發', async () => {
     const [s, billed] = [await session(day(-3)), await session(day(-4))];
