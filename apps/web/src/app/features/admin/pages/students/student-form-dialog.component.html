@@ -275,6 +275,18 @@
     ></textarea>
   </div>
 
+  @if (sameName(); as list) {
+    <!-- #3762 新增前先問：跟系統裡的學生同名，認一下是不是同一位 -->
+    <app-same-name-confirm
+      [name]="formData().name.trim()"
+      [list]="list"
+      [linksParent]="!!parentIdToLink()"
+      [busy]="loading()"
+      (pick)="pickExisting($event)"
+      (createNew)="save('new')"
+    />
+  }
+
   <ng-container dialogFoot>
     <p-button
       label="取消"

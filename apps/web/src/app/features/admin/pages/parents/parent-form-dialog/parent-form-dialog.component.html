@@ -215,6 +215,19 @@
       />
     </div>
 
+    @if (sameName(); as list) {
+      <!-- #3762 新增前先問：新學生跟系統裡的學生同名，認一下是不是同一位 -->
+      <app-same-name-confirm
+        [name]="newStudent().name.trim()"
+        [list]="list"
+        [linksParent]="true"
+        [blocksInactive]="!!enrollTarget || !!trialTarget"
+        [busy]="loading()"
+        (pick)="chooseSameName({ studentId: $event })"
+        (createNew)="chooseSameName('new')"
+      />
+    }
+
     @if (linkCandidate(); as candidate) {
       <!-- #1844：這組 Email／手機是本機構教職員的帳號 —— 確認後一次設為家長（加角色、建家長資料、綁孩子） -->
       <div class="col-span-full flex flex-col gap-3 rounded-md bg-zinc-100 p-4">

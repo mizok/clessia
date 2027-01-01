@@ -113,6 +113,55 @@
         }
       </section>
 
+      @if (sameNameRows().length > 0) {
+        <!-- #3762 新增前先問：孩子跟系統裡的學生同名，一列一列認；選好縮成一行 -->
+        <section class="mb-4 grid gap-3" data-testid="import-same-name">
+          <p class="m-0 text-md text-zinc-900">
+            @if (sameNamePending().length > 0) {
+              還有 {{ sameNamePending().length }} 列的孩子跟系統裡的學生同名，請先確認是不是同一位。
+            } @else {
+              同名的孩子都確認好了。
+            }
+          </p>
+          @for (row of sameNameRows(); track row.index) {
+            <div class="grid gap-2">
+              <p class="m-0 text-sm font-semibold text-zinc-700">
+                第 {{ row.index }} 列（家長 {{ row.parentName }}）
+              </p>
+              @if (row.sameNameChoice) {
+                <div
+                  class="flex flex-wrap items-center justify-between gap-2 rounded-md bg-zinc-100 px-4 py-2"
+                >
+                  <span class="text-sm text-zinc-900"
+                    >{{ row.studentName }}：{{ sameNameChosenText(row) }}</span
+                  >
+                  <button
+                    type="button"
+                    class="inline-flex h-11 min-h-11 cursor-pointer items-center rounded-md border border-solid border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 hover:bg-zinc-50 wide:h-9"
+                    (click)="chooseSameName(row.index, null)"
+                  >
+                    改選
+                  </button>
+                </div>
+              } @else {
+                <app-same-name-confirm
+                  [name]="row.studentName"
+                  [list]="row.sameName!"
+                  [linksParent]="true"
+                  (pick)="chooseSameName(row.index, { studentId: $event })"
+                  (createNew)="chooseSameName(row.index, 'new')"
+                />
+              }
+            </div>
+          }
+          @if (classId()) {
+            <p class="m-0 text-sm text-zinc-700">
+              選「就是這位」的孩子只會加到原本的學生，這次不會報名、也不會開帳單。
+            </p>
+          }
+        </section>
+      }
+
       <p-table [value]="rows()" [scrollable]="true" scrollHeight="400px">
         <ng-template pTemplate="header">
           <tr class="whitespace-nowrap">
@@ -143,6 +192,9 @@
                   <div class="flex gap-2 flex-wrap">
                     @if (row.warnings.length > 0) {
                       <p-tag severity="warn" value="需確認"></p-tag>
+                    }
+                    @if (row.sameName && !row.sameNameChoice) {
+                      <p-tag severity="warn" value="同名待確認"></p-tag>
                     }
                     @if (row.mergeNote) {
                       <p-tag severity="info" value="將合併"></p-tag>
@@ -228,6 +280,20 @@
           }
         }
 
+        @if (linkedRows().length > 0) {
+          <ul class="m-0 grid w-full list-none gap-1 p-0 text-left" data-testid="import-linked">
+            @for (r of linkedRows(); track r.index) {
+              <li class="text-sm text-zinc-700">
+                第 {{ r.index }} 列 {{ r.name }}：{{
+                  submittedWithEnroll()
+                    ? '已經加到原本的學生，這次沒有報名。要報名的話，請到學生頁。'
+                    : '已經加到原本的學生。'
+                }}
+              </li>
+            }
+          </ul>
+        }
+
         @if (importedParents().length > 0) {
           <ul class="m-0 w-full list-none p-0 text-left" data-testid="import-parents">
             @for (p of importedParents(); track p.id) {
@@ -279,7 +345,12 @@
           pButton
           type="button"
           class="min-h-11"
-          [disabled]="importableCount() === 0 || submitting() || !!enrollMissing()"
+          [disabled]="
+            importableCount() === 0 ||
+            submitting() ||
+            !!enrollMissing() ||
+            sameNamePending().length > 0
+          "
           (click)="onSubmit()"
         >
           {{ classId() ? '匯入並報名' : '確認匯入' }} {{ importableCount() }} 筆

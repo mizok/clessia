@@ -14,6 +14,12 @@ import { FormsModule } from '@angular/forms';
 import { AutoCompleteModule } from 'primeng/autocomplete';
 import { DynamicDialogRef, DynamicDialogConfig } from 'primeng/dynamicdialog';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { MessageService } from 'primeng/api';
+import {
+  SameNameConfirmComponent,
+  sameNameListOf,
+} from '@shared/components/same-name-confirm/same-name-confirm.component';
+import type { SameNameChoice, SameNameList } from '@core/students.service';
 import {
   ParentsService,
   ParentDetail,
@@ -68,11 +74,16 @@ export interface ParentFormPrefill {
     DialogFrameComponent,
     SelectFieldComponent,
     BatchPlanFieldsComponent,
+    SameNameConfirmComponent,
   ],
   templateUrl: './parent-form-dialog.component.html',
 })
 export class ParentFormDialogComponent {
   private readonly parentsService = inject(ParentsService);
+  private readonly messages = inject(MessageService);
+  /** #3762：新學生跟系統裡的同名（後端 409），等人認；認了的選擇之後每次重送都帶（含設為家長那次） */
+  protected readonly sameName = signal<SameNameList | null>(null);
+  private readonly sameNameChoice = signal<SameNameChoice | null>(null);
   private readonly ref = inject(DynamicDialogRef);
   private readonly config = inject(DynamicDialogConfig);
   private readonly studentsService = inject(StudentsService);
@@ -191,6 +202,19 @@ export class ParentFormDialogComponent {
   protected updateNewStudent(patch: Partial<ReturnType<typeof this.newStudent>>): void {
     this.newStudent.update((n) => ({ ...n, ...patch }));
     this.errorMessage.set(null);
+    if (patch.name !== undefined) this.resetSameName();
+  }
+
+  private resetSameName(): void {
+    this.sameName.set(null);
+    this.sameNameChoice.set(null);
+  }
+
+  /** 同名名單上的選擇：記下來、同一份表單再送一次 */
+  protected chooseSameName(choice: SameNameChoice): void {
+    this.sameNameChoice.set(choice);
+    this.sameName.set(null);
+    this.save();
   }
 
   protected updateForm<K extends keyof ReturnType<typeof this.formData>>(
@@ -243,7 +267,13 @@ export class ParentFormDialogComponent {
       };
 
       this.parentsService.create(input).subscribe({
-        next: (res) =>
+        next: (res) => {
+          if (res.alreadyEnrolled)
+            this.messages.add({
+              severity: 'info',
+              summary: '他已經在這個班了',
+              detail: '這次沒有重複報名，也沒有開帳單。',
+            });
           this.ref.close({
             type: 'created',
             data: res.data,
@@ -253,7 +283,8 @@ export class ParentFormDialogComponent {
             newStudentId: res.newStudentId,
             invoice: res.invoice,
             trialRequestId: res.trialRequestId,
-          }),
+          });
+        },
         error: (err) => this.handleError(err),
       });
     }
@@ -269,6 +300,7 @@ export class ParentFormDialogComponent {
     return {
       ...(relation ? { relation } : {}),
       newStudent: { name: n.name.trim(), grade: n.grade!, schoolId: n.schoolId },
+      ...(this.sameNameChoice() ? { sameName: this.sameNameChoice()! } : {}),
       ...(this.enrollTarget && plan
         ? { enroll: { classId: this.enrollTarget.classId, ...plan } }
         : {}),
@@ -294,6 +326,13 @@ export class ParentFormDialogComponent {
   }): void {
     const { code, details } = err.error ?? {};
     this.loading.set(false);
+
+    const list = sameNameListOf(err);
+    if (list) {
+      this.errorMessage.set(null);
+      this.sameName.set(list);
+      return;
+    }
 
     if (code === 'STAFF_ACCOUNT_EXISTS' && typeof details?.['userId'] === 'string') {
       this.errorMessage.set(null);

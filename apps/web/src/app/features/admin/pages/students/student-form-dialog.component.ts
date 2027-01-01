@@ -11,6 +11,12 @@ import { AutoCompleteModule } from 'primeng/autocomplete';
 import { MessageService } from 'primeng/api';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { DynamicDialogRef, DynamicDialogConfig } from 'primeng/dynamicdialog';
+import { Router } from '@angular/router';
+import {
+  SameNameConfirmComponent,
+  sameNameListOf,
+} from '@shared/components/same-name-confirm/same-name-confirm.component';
+import { PageDialogRef } from '@shared/utils/form-page.util';
 import { TooltipModule } from 'primeng/tooltip';
 import { injectPersonSearch } from '@shared/utils/person-search.util';
 import { focusFirstError } from '@shared/utils/focus-first-error.util';
@@ -19,6 +25,8 @@ import { ParentsService, type Parent } from '@core/parents.service';
 import {
   StudentsService,
   type CreateStudentInput,
+  type SameNameChoice,
+  type SameNameList,
   GRADE_LEVELS,
   GRADE_LEVEL_LABELS,
   type GradeLevel,
@@ -42,6 +50,7 @@ import { parseISO } from 'date-fns';
     DatePickerModule,
     AutoCompleteModule,
     TooltipModule,
+    SameNameConfirmComponent,
   ],
   templateUrl: './student-form-dialog.component.html',
 })
@@ -54,6 +63,10 @@ export class StudentFormDialogComponent {
   private readonly config = inject(DynamicDialogConfig);
   private readonly destroyRef = inject(DestroyRef);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly router = inject(Router);
+
+  /** #3762：後端說有同名的學生（409），等人認 */
+  protected readonly sameName = signal<SameNameList | null>(null);
 
   protected readonly loading = signal(false);
   protected readonly student = signal<Student | null>(this.config.data?.student ?? null);
@@ -181,7 +194,7 @@ export class StudentFormDialogComponent {
    * 誤觸的代價只是看到一則錯誤訊息，而那正是我們要他看到的東西。
    * （`loading()` 期間仍然 disable，那時候按下去**會**產生後果：重複建立。）
    */
-  protected save(): void {
+  protected save(sameName?: SameNameChoice): void {
     const firstError = this.validate();
     if (firstError) {
       // toast 留著當**輔助** —— 有人的視線可能正好在右上，但它不再是唯一訊號
@@ -212,14 +225,20 @@ export class StudentFormDialogComponent {
     };
 
     if (this.isCreateMode()) {
-      const picked = this.selectedParent();
       const input: CreateStudentInput = {
         ...commonFields,
-        parentId: this.presetParentId ?? (typeof picked === 'string' ? undefined : picked?.id),
+        parentId: this.parentIdToLink() ?? undefined,
+        ...(sameName ? { sameName } : {}),
       };
       this.studentsService.create(input).subscribe({
         next: (res) => this.ref.close(res.data),
         error: (err) => {
+          const list = sameNameListOf(err);
+          this.sameName.set(list);
+          if (list) {
+            this.loading.set(false);
+            return;
+          }
           this.messageService.add({
             severity: 'error',
             summary: '建立失敗',
@@ -246,6 +265,27 @@ export class StudentFormDialogComponent {
 
   protected cancel(): void {
     this.ref.close();
+  }
+
+  /** 這次要掛的家長：家長頁帶進來的，或上面選的 */
+  protected parentIdToLink(): string | null {
+    const picked = this.selectedParent();
+    return this.presetParentId ?? (picked && typeof picked !== 'string' ? picked.id : null);
+  }
+
+  /**
+   * 「就是這位」（#3762）：有家長要掛 → 帶著選擇重送，後端掛上那位、不建新的；
+   * 沒有家長 → 不建，直接打開那位學生的頁面（討論席 a）
+   */
+  protected pickExisting(studentId: string): void {
+    if (this.parentIdToLink()) {
+      this.save({ studentId });
+      return;
+    }
+    const asPage = this.ref instanceof PageDialogRef;
+    if (asPage) (this.ref as PageDialogRef).saved = true;
+    else this.ref.close();
+    void this.router.navigate(['/admin/students', studentId], { replaceUrl: asPage });
   }
 
   protected onParentChange(value: Parent | string | null): void {
@@ -299,6 +339,8 @@ export class StudentFormDialogComponent {
   ): void {
     this.formData.update((f) => ({ ...f, [field]: value }));
     this.clearError(field as string);
+    // 改了名字，上次的同名名單就不是這個名字的了
+    if (field === 'name') this.sameName.set(null);
   }
 
   /** 改動一個欄位就清掉它的錯誤 —— 錯誤是「上次送出時的狀態」，不是永久標籤 */
