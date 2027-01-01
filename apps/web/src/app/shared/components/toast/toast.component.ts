@@ -41,6 +41,29 @@ const MAX = 3;
  */
 const DOCKS = '[data-toast-dock], .form-page .form-dialog__footer';
 
+/** PrimeNG 視窗圈住 Tab 用的最後一個隱形焦點；提示要放在它前面才在圈子裡 */
+const TRAP_END = ':is(.p-dialog, .p-drawer) > [data-pc-section="lastfocusableelement"]';
+
+/** 疊在最上面的那個視窗；沒有開著的是 null */
+function topWindow(): Element | null {
+  const native = [...document.querySelectorAll('dialog[open]')];
+  // 疊兩層原生視窗時 DOM 順序不等於開啟順序：畫面角落點得到的那個才是最上面的
+  const hit = native.length > 1 && document.elementFromPoint?.(0, 0)?.closest('dialog[open]');
+  if (native.length) return hit || native[native.length - 1];
+  const layer = (trap: Element) =>
+    Math.max(...[trap, trap.parentElement!].map((e) => +getComputedStyle(e).zIndex || 0));
+  return [...document.querySelectorAll(TRAP_END)]
+    .map((end) => end.parentElement!)
+    .reduce<Element | null>((top, t) => (top && layer(top) > layer(t) ? top : t), null);
+}
+
+/** 提示現在該住哪；沒有視窗是 null。有共用外框就放外框裡：Esc 是外框在接，放外面的話焦點在提示上時按了沒反應 */
+function windowHome(): Element | null {
+  const win = topWindow();
+  const own = (f: Element) => f.closest('dialog, .p-dialog, .p-drawer') === win;
+  return [...(win?.querySelectorAll('app-dialog-frame') ?? [])].find(own) ?? win;
+}
+
 interface Item {
   readonly id: number;
   readonly kind: Kind;
@@ -72,6 +95,11 @@ interface Clock {
  * **蓋得過對話框**：看得見的那層是 `popover="manual"`，每則新訊息都重新 `showPopover()`，
  * 才會排在最後打開的那層之上（A6 同一招）。
  *
+ * **視窗開著時住進那個視窗裡**（#3760）：原生視窗 `showModal()` 之後，它以外的整份文件都不能互動，
+ * 在頂層也一樣——點「關閉」會落到視窗背景上、把視窗關掉；PrimeNG 視窗則把 Tab 圈在裡面。所以有提示時
+ * 盯著視窗開關，搬進最上面那個，關了就搬到下一個或搬回來。在頂層所以不受視窗的捲動與位移裁切。
+ * 報讀器念的那塊不搬，搬動不會再念一次。
+ *
  * **不蓋住底部那一列**：手機底部選單、頁面的動作列、整頁表單的取消／儲存列（`DOCKS`），提示一律浮在它上面。
  * 留著的提示會跟著人換頁，所以還有提示時就盯著那些列，出現、消失、變高都重量（#3750）。
  *
@@ -90,12 +118,12 @@ interface Clock {
     </div>
     <div
       #pop
-      class="toasts pointer-events-none fixed z-[25000] m-0 flex w-max max-w-[calc(100%-32px)] -translate-x-1/2 flex-col items-center gap-2 overflow-visible border-0 bg-transparent p-0 [inset:auto_auto_16px_50%]"
+      class="toasts group/toasts pointer-events-none fixed z-[25000] m-0 flex w-max max-w-[calc(100%-32px)] -translate-x-1/2 flex-col items-center gap-2 overflow-visible border-0 bg-transparent p-0 [inset:auto_auto_16px_50%]"
       popover="manual"
     >
       @for (t of items(); track t.id) {
         <div
-          class="toast pointer-events-auto flex min-h-11 items-center gap-2 rounded-lg border border-zinc-300 bg-zinc-200 pl-4 text-base font-medium text-zinc-900 shadow-[0_14px_32px_-12px_rgb(26_22_20/38%),0_2px_6px_-2px_rgb(26_22_20/12%)] transition-[opacity,translate] duration-(--motion-enter) ease-[cubic-bezier(0.23,1,0.32,1)] starting:translate-y-3 starting:opacity-0 data-leaving:translate-y-1.5 data-leaving:opacity-0 data-leaving:duration-(--motion-exit) data-leaving:ease-[cubic-bezier(0.4,0,1,1)] motion-reduce:starting:translate-y-0 motion-reduce:data-leaving:translate-y-0"
+          class="toast pointer-events-auto flex min-h-11 items-center gap-2 rounded-lg border border-zinc-300 bg-zinc-200 pl-4 text-base font-medium text-zinc-900 shadow-[0_14px_32px_-12px_rgb(26_22_20/38%),0_2px_6px_-2px_rgb(26_22_20/12%)] transition-[opacity,translate] duration-(--motion-enter) ease-[cubic-bezier(0.23,1,0.32,1)] starting:translate-y-3 starting:opacity-0 data-leaving:translate-y-1.5 data-leaving:opacity-0 data-leaving:duration-(--motion-exit) data-leaving:ease-[cubic-bezier(0.4,0,1,1)] motion-reduce:starting:translate-y-0 motion-reduce:data-leaving:translate-y-0 group-data-moved/toasts:transition-none"
           [class.pr-4]="!hasAction(t)"
           [class.pr-2]="hasAction(t)"
           [class.py-2]="!!t.detail"
@@ -146,14 +174,18 @@ interface Clock {
 })
 export class ToastComponent {
   private readonly messages = inject(MessageService);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly pop = viewChild.required<ElementRef<HTMLElement>>('pop');
   private readonly clocks = new Map<number, Clock>();
   private nextId = 0;
   private readonly docks = new Set<Element>();
   private readonly dockSize =
     typeof ResizeObserver === 'function' ? new ResizeObserver(() => this.lift()) : null;
-  /** 換頁、資料到了才長出來的列。ponytail: 有提示時才開，每批 DOM 變動查一次選擇器 */
-  private readonly dockAdded = new MutationObserver(() => this.watchDocks());
+  /** 視窗開關、換頁或資料到了才長出來的列。ponytail: 有提示時才開，每批 DOM 變動查幾次選擇器 */
+  private readonly changes = new MutationObserver(() => {
+    this.follow();
+    this.watchDocks();
+  });
 
   protected readonly items = signal<Item[]>([]);
   /** live region 的內容：還沒走的那幾則（離場中的不算，免得念完又像是新的） */
@@ -200,7 +232,12 @@ export class ToastComponent {
     };
 
     this.place();
-    this.dockAdded.observe(document.body, { childList: true, subtree: true });
+    this.changes.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['open'],
+    });
     const kept = this.items().filter((t) => !t.leaving);
     for (const old of kept.slice(0, Math.max(0, kept.length - MAX + 1))) this.remove(old.id);
     this.items.update((list) => [...list, item]);
@@ -215,10 +252,32 @@ export class ToastComponent {
 
   /** 重新放進頂層（蓋過最後打開的對話框） */
   private place(): void {
-    const host = this.pop().nativeElement;
-    if (host.matches?.(':popover-open')) host.hidePopover?.();
-    host.showPopover?.();
+    this.moveTo(windowHome() ?? this.host);
+    this.raise();
     this.watchDocks();
+  }
+
+  private raise(): void {
+    const pop = this.pop().nativeElement;
+    if (pop.matches?.(':popover-open')) pop.hidePopover?.();
+    pop.showPopover?.();
+  }
+
+  private moveTo(home: Element): boolean {
+    const pop = this.pop().nativeElement;
+    if (pop.parentElement === home) return false;
+    home.insertBefore(pop, home.querySelector(`:scope > [data-pc-section="lastfocusableelement"]`));
+    return true;
+  }
+
+  /** 提示還在時視窗開了、關了、被拿掉：跟著搬。重新顯示會再滑進來一次，所以那一格關掉動畫 */
+  private follow(): void {
+    if (!this.moveTo(windowHome() ?? this.host)) return;
+    const pop = this.pop().nativeElement;
+    pop.dataset['moved'] = '';
+    this.raise();
+    void pop.offsetWidth;
+    delete pop.dataset['moved'];
   }
 
   /** 底部有列時浮在它上面 12px（A6 a6.js:296-300）；收起來的（電腦寬的選單）不算 */
@@ -239,7 +298,7 @@ export class ToastComponent {
   }
 
   private unwatchDocks(): void {
-    this.dockAdded.disconnect();
+    this.changes.disconnect();
     this.dockSize?.disconnect();
     this.docks.clear();
   }
@@ -281,6 +340,8 @@ export class ToastComponent {
     clearTimeout(this.clocks.get(id)?.timer);
     this.clocks.delete(id);
     this.items.update((list) => list.filter((t) => t.id !== id));
-    if (this.items().length === 0) this.unwatchDocks();
+    if (this.items().length > 0) return;
+    this.unwatchDocks();
+    this.moveTo(this.host);
   }
 }

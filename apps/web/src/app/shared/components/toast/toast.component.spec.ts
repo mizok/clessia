@@ -327,4 +327,142 @@ describe('ToastComponent（#1615）', () => {
       expect(disconnect).toHaveBeenCalled();
     });
   });
+
+  // 原生視窗 showModal() 之後，它以外的整份文件都不能互動；PrimeNG 視窗把 Tab 圈在裡面（#3760）
+  describe('視窗開著時住進最上面那個視窗', () => {
+    const made: Element[] = [];
+    const put = (html: string) => {
+      const box = document.createElement('div');
+      box.innerHTML = html;
+      document.body.append(box);
+      made.push(box);
+      return box.firstElementChild as HTMLElement;
+    };
+    const native = () => put('<dialog open><button>存</button></dialog>');
+    const prime = (z: number, kind = 'p-dialog') =>
+      put(
+        `<div style="z-index: ${z}"><div class="${kind}"><button>存</button><span data-pc-section="lastfocusableelement"></span></div></div>`,
+      ).firstElementChild as HTMLElement;
+    // popover 被搬走後不在元件底下，從標記找
+    const box = () => document.querySelector<HTMLElement>('.toasts')!;
+    const settle = () => Promise.resolve();
+    const keep = () => add({ severity: 'error', summary: '沒有存成功', sticky: true });
+
+    afterEach(() => {
+      fixture.destroy();
+      box()?.remove();
+      made.splice(0).forEach((d) => d.remove());
+    });
+
+    it('沒有視窗：留在原位', () => {
+      keep();
+      expect(box().parentElement).toBe(el());
+    });
+
+    it('視窗先開、提示後出：在視窗裡，「關閉」那一下不會算成點到視窗背景', () => {
+      const d = native();
+      const onBackdrop = vi.fn();
+      d.addEventListener('click', (e) => e.target === d && onBackdrop());
+      keep();
+      expect(box().parentElement).toBe(d);
+      box().querySelector('button')!.click();
+      fixture.detectChanges();
+      expect(box().querySelector('.toast')!.classList).toContain('toast--leaving');
+      expect(onBackdrop).not.toHaveBeenCalled();
+    });
+
+    it('提示先出、視窗後開：跟著搬進去', async () => {
+      const d = put('<dialog></dialog>');
+      keep();
+      expect(box().parentElement).toBe(el());
+      await settle();
+      // 只有 open 屬性變，節點沒有增減
+      d.setAttribute('open', '');
+      await settle();
+      expect(box().parentElement).toBe(d);
+    });
+
+    it.each([
+      ['關掉', (d: HTMLElement) => d.removeAttribute('open')],
+      ['整個拿掉', (d: HTMLElement) => d.remove()],
+    ])('提示還在、視窗%s：搬回原位，提示沒有跟著消失', async (_how, shut) => {
+      const d = native();
+      keep();
+      await settle(); // 先消化搬進去那一次，後面才是關視窗自己引起的
+      shut(d);
+      await settle();
+      expect(box().parentElement).toBe(el());
+      expect(toasts()).toHaveLength(1);
+    });
+
+    it('視窗關掉才出提示：在原位；之前的提示收光了也搬回原位', () => {
+      const d = native();
+      keep();
+      box().querySelector('button')!.click();
+      vi.advanceTimersByTime(1000);
+      expect(box().parentElement).toBe(el());
+      d.remove();
+      add({ severity: 'success', summary: '已儲存' });
+      expect(box().parentElement).toBe(el());
+      expect(toasts()).toHaveLength(1);
+    });
+
+    it('疊兩層：在上面那個；上面的關了搬到下面那個', async () => {
+      const top = native();
+      const below = native();
+      // 先寫在 DOM 裡的那個後開：順序看畫面，不看 DOM
+      const at = vi.fn(() => (top.hasAttribute('open') ? top : below));
+      Object.defineProperty(document, 'elementFromPoint', { value: at, configurable: true });
+      try {
+        keep();
+        expect(box().parentElement).toBe(top);
+        top.removeAttribute('open');
+        await settle();
+        expect(box().parentElement).toBe(below);
+      } finally {
+        delete (document as Partial<Document>).elementFromPoint;
+      }
+    });
+
+    it.each(['p-dialog', 'p-drawer'])(
+      'PrimeNG（%s）：疊最高的那個，放在圈住 Tab 的範圍裡',
+      (kind) => {
+        const top = prime(1102, kind);
+        prime(1101, kind);
+        keep();
+        expect(box().parentElement).toBe(top);
+        expect((box().nextElementSibling as HTMLElement).dataset['pcSection']).toBe(
+          'lastfocusableelement',
+        );
+      },
+    );
+
+    it('視窗有共用外框：放外框裡（Esc 是外框在接）；裡面還沒開的那個視窗的外框不算', () => {
+      const d = put(
+        '<dialog open><dialog><app-dialog-frame></app-dialog-frame></dialog><app-dialog-frame id="own"></app-dialog-frame></dialog>',
+      );
+      keep();
+      expect(box().parentElement).toBe(d.querySelector('#own'));
+    });
+
+    it('原生視窗蓋在 PrimeNG 上面', () => {
+      const d = native();
+      prime(1101);
+      keep();
+      expect(box().parentElement).toBe(d);
+    });
+
+    it('報讀器念的那塊不搬，搬動時內容節點不換', async () => {
+      keep();
+      const region = live()!;
+      const said = region.querySelector('p');
+      const d = native();
+      await settle();
+      d.remove();
+      await settle();
+      expect(live()).toBe(region);
+      expect(region.parentElement).toBe(el());
+      expect(region.querySelector('p')).toBe(said);
+    });
+  });
 });
