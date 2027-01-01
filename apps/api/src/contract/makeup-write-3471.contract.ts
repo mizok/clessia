@@ -14,6 +14,7 @@ import {
 import { packsLeft } from '../lib/session-pack-sql';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { planSettlement } from '../lib/withdraw-settlement';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#3471 ② 排一堂補課的共用寫入**（`lib/makeup-session.ts`）：單堂加補課與整批安排（#3472）都走它。
@@ -69,7 +70,7 @@ run('#3471 ② 排補課的共用寫入', () => {
     };
     try {
       await db.query('BEGIN');
-      const user = (await q<{ id: string }>('select id from ba_user order by id limit 1'))[0]!.id;
+      const user = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
       const org = await insert('organizations', { name: `c-3471w-${Date.now()}` });
       const campus = await insert('campuses', { org_id: org, name: 'A 校' });
       const subject = await insert('subjects', { org_id: org, name: '數學' });
@@ -877,18 +878,22 @@ run('#3471 ② 排補課的共用寫入', () => {
         (await packsLeft(w.db, { orgId: w.org, enrollmentIds: [w.enrollment.hua], today })).get(
           w.enrollment.hua,
         );
-      const list = { attendee_ids: [hua] };
+      /** 每堂補課各補一堂停課 */
+      const makeup = async (n: number) => ({
+        attendee_ids: [hua],
+        makeup_for_session_id: await w.session(day(-20 - n), { status: 'cancelled' }),
+      });
       // 出勤只有缺席、沒有任何請假列：補課上課前就請了的不扣，沒請假的照扣
-      await onLeave(day(-5), list, 'absent');
+      await onLeave(day(-5), await makeup(1), 'absent');
       expect(await left()).toBe(9);
       await leaveAt(day(-5), `${day(-6)}T10:00:00+08:00`);
       expect(await left()).toBe(10);
       // 上課前一刻請的：不扣
-      await onLeave(day(-4), list);
+      await onLeave(day(-4), await makeup(2));
       await leaveAt(day(-4), `${day(-4)}T17:59:00+08:00`);
       expect(await left()).toBe(10);
       // 上課那一刻起才請的：扣
-      await onLeave(day(-3), list);
+      await onLeave(day(-3), await makeup(3));
       await leaveAt(day(-3), `${day(-3)}T18:00:00+08:00`);
       expect(await left()).toBe(9);
       // 一般課提早請的：照班級設定扣
@@ -896,7 +901,7 @@ run('#3471 ② 排補課的共用寫入', () => {
       await leaveAt(day(-2), `${day(-4)}T10:00:00+08:00`);
       expect(await left()).toBe(8);
       // 有來的照扣
-      await onLeave(day(-6), list, 'present');
+      await onLeave(day(-6), await makeup(4), 'present');
       await leaveAt(day(-6), `${day(-7)}T10:00:00+08:00`);
       expect(await left()).toBe(7);
       // 拿掉的是缺席那筆、不是別堂的請假：請假不扣的班只剩有來的那堂扣

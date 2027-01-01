@@ -883,7 +883,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
     expect(row!.ordered).toBe(true);
   });
 
-  it('那天有沒有別的課（#3468）：別班試聽算、停權不算、要結束那班自己的試聽不算；餐記在別校但人還會來這校的不動', async () => {
+  it('那天有沒有別的課（#3468）：別班試聽算、停權不算、要結束那班自己的試聽不算；餐記在別校的都不動（#3764）', async () => {
     const klass = await newClass('看別的課', plus(60));
     const own = await addSession(klass, plus(12));
     const other = await addSession(fx.b, plus(12), '20:00');
@@ -911,7 +911,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
     await enroll(fx.b, paused.student, 'suspended');
     const wrongCampus = await setup('午丁');
     await enroll(fx.b, wrongCampus.student, 'active');
-    const nowhere = await setup('午戊'); // 餐記在別校，那天哪裡都沒課：照舊取消
+    const nowhere = await setup('午戊'); // 餐記在別校，那天哪裡都沒課：由那校決定，不動（#3764）
     await q('update meal_records set campus_id = $2 where id = any($1)', [
       [wrongCampus.meal, nowhere.meal],
       fx.other,
@@ -927,7 +927,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
       [sameClass.meal]: false,
       [paused.meal]: false,
       [wrongCampus.meal]: true,
-      [nowhere.meal]: false,
+      [nowhere.meal]: true,
     });
   });
 
@@ -1196,6 +1196,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
           orgId: ctx.orgId,
           classId: klass,
           studentId: kid,
+          enrollmentId: enr,
           since: null,
         }),
         true,

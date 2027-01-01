@@ -6,7 +6,7 @@
 
   **發布表單不在頁面上，在彈窗裡（#1689，使用者指定的 A6 偏離，a6-adoption-rules R5）**：
   「不要讓發送通知的表單和通知列表混在一起」。入口是發布分頁工具列的「發送通知」（手機在 ⋯ 裡，#3204），
-  沒有 `send_announcements`（#1686）的人看不到入口、也沒有彈窗，發布分頁對他是唯讀清單。
+  沒有 `send_announcements`（#1686）的人沒有發布分頁，也沒有彈窗（#3705）。
 -->
 <app-page-open>
   <ng-container openTitle>
@@ -45,22 +45,24 @@
           >
         }
       </button>
-      <button
-        type="button"
-        class="vt-seg inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base leading-normal whitespace-nowrap hover:text-zinc-900"
-        data-testid="tab-publish"
-        [class.border-zinc-900]="tab() === 'publish'"
-        [class.font-semibold]="tab() === 'publish'"
-        [class.text-zinc-900]="tab() === 'publish'"
-        [class.border-transparent]="tab() !== 'publish'"
-        [class.font-medium]="tab() !== 'publish'"
-        [class.text-zinc-600]="tab() !== 'publish'"
-        [attr.aria-current]="tab() === 'publish' ? 'page' : null"
-        [style.view-transition-name]="tab() === 'publish' ? 'seg-notifications-tab' : null"
-        (click)="setTab('publish')"
-      >
-        發布公告
-      </button>
+      @if (canSend()) {
+        <button
+          type="button"
+          class="vt-seg inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base leading-normal whitespace-nowrap hover:text-zinc-900"
+          data-testid="tab-publish"
+          [class.border-zinc-900]="tab() === 'publish'"
+          [class.font-semibold]="tab() === 'publish'"
+          [class.text-zinc-900]="tab() === 'publish'"
+          [class.border-transparent]="tab() !== 'publish'"
+          [class.font-medium]="tab() !== 'publish'"
+          [class.text-zinc-600]="tab() !== 'publish'"
+          [attr.aria-current]="tab() === 'publish' ? 'page' : null"
+          [style.view-transition-name]="tab() === 'publish' ? 'seg-notifications-tab' : null"
+          (click)="setTab('publish')"
+        >
+          發布公告
+        </button>
+      }
     </nav>
 
     <div class="ml-auto flex">
@@ -160,7 +162,7 @@
                   >
                     <!-- prettier-ignore -->
                     <p class="m-0 mr-auto max-w-[64ch] text-md leading-relaxed whitespace-pre-wrap text-zinc-800">{{ item.body }}</p>
-                    @if (item.link; as link) {
+                    @if (item.link && canOpen(item.link) ? item.link : null; as link) {
                       <a
                         class="inline-flex h-11 items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 no-underline hover:border-zinc-400 hover:bg-zinc-50 wide:h-8"
                         data-testid="go"

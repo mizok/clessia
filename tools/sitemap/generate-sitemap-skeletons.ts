@@ -19,11 +19,11 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { getCurrentTaipeiDateString } from '../../apps/api/src/lib/taipei-date';
 import {
   RoutesCatalog,
   type RouteObj,
 } from '../../apps/web/src/app/core/smart-enums/routes-catalog';
-import { todayLocal } from '../../apps/web/src/app/shared/utils/session-time.util';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..', '..');
@@ -35,15 +35,14 @@ const GEN_END = '<!-- generated:route-facts end -->';
 /**
  * 新建骨架的 `created:` / `updated:`。
  *
- * **本地日期，不是 `toISOString().slice(0, 10)`**（#702）—— 後者是 UTC，
- * 在 UTC+8 的凌晨 0–8 點會寫成前一天。`refresh()` 不碰日期，所以這只影響新建的頁面，
+ * **台灣日期，不是 `toISOString().slice(0, 10)`**（#702）—— 後者是 UTC，
+ * 台灣凌晨 0–8 點會寫成前一天。`refresh()` 不碰日期，所以這只影響新建的頁面，
  * 但一個寫錯的 `created:` 沒有任何東西會叫。
  *
- * 用 `todayLocal` 而不是 date-fns 的 `format`：它是這個 repo 對「本地的今天」的
- * **具名單一定義**，而且那個檔零 import（跟 `RoutesCatalog` 一樣 import 得動）。
- * 再寫一種格式化法就是第二份定義。
+ * 借後端那支：它零 import，這裡 import 得動；web 的 `taipeiDateString` 那個檔要 Angular，不行。
+ * 原本用的 `todayLocal` 被 #3440 刪掉，這支就壞了（#3700）—— `tools/` 不在型別檢查範圍，沒有東西會叫。
  */
-const TODAY = todayLocal();
+const TODAY = getCurrentTaipeiDateString();
 
 interface RouteFacts {
   readonly route: RouteObj;
@@ -182,6 +181,40 @@ function refresh(existing: string, f: RouteFacts): string {
   return existing.slice(0, start) + generatedBlock(f) + existing.slice(end + GEN_END.length);
 }
 
+const LEVELS_FILE = join(OUT_ROOT, '_shared', 'permission-matrix.md');
+const LEVELS_START =
+  '<!-- generated:admin-levels start —— 這一段由 tools/sitemap 生成，不要手改 -->';
+const LEVELS_END = '<!-- generated:admin-levels end -->';
+
+/**
+ * 權限矩陣頁的「哪一級進得去哪一頁」（#3705）。普通只有 `basic_operations`；
+ * 高級有目錄會用到的全部權限（`owner` 那兩個不擋頁）。
+ */
+function levelsPage(facts: readonly RouteFacts[]): string {
+  const rows = facts
+    .filter((f) => f.role === 'admin')
+    .map(({ route }) => {
+      const needs = [route.permission ?? []].flat();
+      const basic = needs.length === 0 || needs.includes('basic_operations');
+      const text = needs.map((p) => `\`${p}\``).join(' 或 ') || '不用';
+      return `| ${route.label} | \`${route.absolutePath}\` | ${text} | ${basic ? '✓' : ''} | ✓ |`;
+    });
+  const block = [
+    LEVELS_START,
+    '',
+    '| 頁 | 路由 | 要的權限 | 普通 | 高級 |',
+    '| --- | --- | --- | --- | --- |',
+    ...rows,
+    '',
+    LEVELS_END,
+  ].join('\n');
+  const existing = readFileSync(LEVELS_FILE, 'utf8');
+  const start = existing.indexOf(LEVELS_START);
+  const end = existing.indexOf(LEVELS_END);
+  if (start === -1 || end === -1) throw new Error(`${LEVELS_FILE} 找不到 generated 標記`);
+  return existing.slice(0, start) + block + existing.slice(end + LEVELS_END.length);
+}
+
 function main(): void {
   const check = process.argv.includes('--check');
   const facts = collect();
@@ -221,7 +254,17 @@ function main(): void {
     exists ? updated++ : created++;
   }
 
+  const levels = levelsPage(facts);
+  // 不比空白與表格線的長度：prettier 會把表格對齊
+  const flat = (text: string) => text.replace(/ +|-{3,}/g, '');
+  const levelsStale = flat(levels) !== flat(readFileSync(LEVELS_FILE, 'utf8'));
+  if (!check && levelsStale) writeFileSync(LEVELS_FILE, levels, 'utf8');
+
   if (check) {
+    if (levelsStale) {
+      console.error('✖ 權限矩陣的頁面表跟路由目錄對不上，重跑這支腳本（不帶 --check）');
+      process.exit(1);
+    }
     console.log(`路由總數：${facts.length}`);
     if (missing.length > 0) {
       console.error(`✖ ${missing.length} 條路由沒有地圖檔：`);

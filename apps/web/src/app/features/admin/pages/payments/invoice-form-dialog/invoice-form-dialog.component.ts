@@ -28,6 +28,7 @@ import {
   dueSourceValue,
 } from '@shared/components/setting-source/setting-source.component';
 import { OrgSettingsService } from '@core/org-settings.service';
+import { injectPersonSearch } from '@shared/utils/person-search.util';
 
 interface DraftItem {
   /**
@@ -104,7 +105,9 @@ export class InvoiceFormDialogComponent {
   protected readonly saving = signal(false);
 
   protected readonly student = signal<Student | string | null>(null);
-  protected readonly studentSuggestions = signal<Student[]>([]);
+  protected readonly studentSearch = injectPersonSearch('學生', (search) =>
+    this.studentsService.list({ search, searchScope: 'student_name', pageSize: 20 }),
+  );
 
   /** 開立日最晚今天、繳費期限最早開立日（#3368，API 也擋） */
   protected readonly today = parseISO(this.clock.todayTaipei());
@@ -155,20 +158,6 @@ export class InvoiceFormDialogComponent {
   private readonly campusName = computed(
     () => this.campuses().find((c) => c.id === this.campusId())?.name,
   );
-
-  protected onStudentQuery(query: string): void {
-    if (!query.trim()) {
-      this.studentSuggestions.set([]);
-      return;
-    }
-
-    this.studentsService
-      .list({ search: query, searchScope: 'student_name', pageSize: 20 })
-      .subscribe({
-        next: (res) => this.studentSuggestions.set(res.data),
-        error: () => this.studentSuggestions.set([]),
-      });
-  }
 
   private newItem(): DraftItem {
     return { key: this.nextItemKey++, kind: 'tuition', amount: 0, note: '' };

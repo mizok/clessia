@@ -19,6 +19,7 @@ import { ButtonModule } from 'primeng/button';
 import { MessageService } from 'primeng/api';
 import type { MenuItem } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
+import { MODE_LABEL } from './attendance-mode-field.component';
 import { CampusFormDialogComponent } from './campus-form-dialog.component';
 import { ClassroomsDialogComponent } from './classrooms-dialog.component';
 
@@ -27,7 +28,6 @@ import { PagerComponent } from '@shared/components/pager/pager.component';
 
 // Services
 import { CampusesService, Campus, CampusListResponse } from '@core/campuses.service';
-import type { AttendanceMode } from '@core/org-settings.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 
@@ -45,8 +45,6 @@ import {
 } from '@shared/components/page-actions/page-actions.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { StatusPillComponent } from '../../../../shared/components/status/status-pill/status-pill.component';
-
-const MODE: Record<AttendanceMode, string> = { per_session: '隨堂點名', daily_checkin: '日到班' };
 
 @Component({
   selector: 'app-campuses',
@@ -75,10 +73,6 @@ const MODE: Record<AttendanceMode, string> = { per_session: '隨堂點名', dail
 export class CampusesPage implements OnInit {
   /** 沒權限看的人，工具列與 ⋯ 都不放操作紀錄（#3394） */
   private readonly canViewAuditLog = inject(AuthService).hasPermission(AUDIT_LOG_PERMISSION);
-  /** 主要行動。**寫成 readonly property 不是模板裡的物件字面量** ——
-   *  字面量每輪變更偵測都會產生新物件，讓 signal input 每次都判定為「變了」。 */
-  protected readonly primaryAction: PageAction = { label: '新增分校', icon: 'pi pi-plus' };
-
   readonly summary = signal({
     total: 0,
     activeCount: 0,
@@ -86,6 +80,11 @@ export class CampusesPage implements OnInit {
   });
   /** 新增分校是機構層的事：受分校限制的管理員 API 一律 403（#2493） */
   protected readonly canCreateCampus = inject(AuthService).hasPermission('all_campuses');
+  /** 主要行動。**寫成 readonly property 不是模板裡的物件字面量** ——
+   *  字面量每輪變更偵測都會產生新物件，讓 signal input 每次都判定為「變了」。 */
+  protected readonly primaryAction: PageAction | null = this.canCreateCampus
+    ? { label: '新增分校', icon: 'pi pi-plus' }
+    : null;
   private readonly campusesService = inject(CampusesService);
   /** 重抓的資料平滑換上；新增／刪除造成的重抓帶 rows，那一列淡入或淡出（#1641 5b） */
   private readonly viewTransition = injectViewTransition();
@@ -132,7 +131,9 @@ export class CampusesPage implements OnInit {
 
   /** 手機（<640）工具列 ⋯：新增分校、操作紀錄（#3204） */
   protected readonly mobileMenuItems: MenuItem[] = [
-    { label: '新增分校', icon: 'pi pi-plus', command: () => this.openCreateDialog() },
+    ...(this.canCreateCampus
+      ? [{ label: '新增分校', icon: 'pi pi-plus', command: () => this.openCreateDialog() }]
+      : []),
     ...(this.canViewAuditLog
       ? [{ label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() }]
       : []),
@@ -181,7 +182,7 @@ export class CampusesPage implements OnInit {
 
   /** 列上的點名方式。只有分校一層（12-05），分校值直接寫 */
   protected modeText(campus: Campus): string {
-    return MODE[campus.attendanceMode];
+    return MODE_LABEL[campus.attendanceMode];
   }
 
   ngOnInit(): void {

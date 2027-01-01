@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
-import { addDaysToDateString, getCurrentTaipeiDateString, taipeiTimeOf } from '../lib/taipei-date';
+import { addDaysToDateString } from '../lib/taipei-date';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
@@ -362,54 +362,11 @@ run('#2546 課堂點名提交與狀態遷移', () => {
       expect(await status(done.sessionId)).toBe('cancelled');
       expect(await records(done.eventId)).toBe(1);
     });
-
-    it('批次停課（classes）：同上', async () => {
-      const done = await mk();
-      await submit(done.eventId);
-      const res = await call('PATCH', `/api/classes/${fx.klass}/sessions/batch-cancel`, {
-        sessionIds: [done.sessionId],
-        dryRun: false,
-      });
-      expect(res.status).toBe(200);
-      expect(await status(done.sessionId)).toBe('cancelled');
-      expect(await records(done.eventId)).toBe(1);
-    });
-
-    it('整班停課（未來）略過 completed、照停 scheduled', async () => {
-      const klass = await newClass(fx.campus, '整班停課班');
-      const done = await mk({ klass, status: 'completed', date: '2099-01-01' });
-      const plain = await mk({ klass, date: '2099-01-02' });
-      const res = await call('POST', `/api/classes/${klass}/cancel-future-sessions`, {});
-      expect(res.status).toBe(200);
-      expect(await status(done.sessionId)).toBe('completed');
-      expect(await status(plain.sessionId)).toBe('cancelled');
-    });
   });
-
-  // #3312：今天的課只停還沒開始的。00:00 開始的堂一定已經開始、23:58 的一定還沒（台北 23:58 之後不跑）
-  it.runIf(taipeiTimeOf(new Date()) < '23:58:00')(
-    '整班停課（未來）：今天已經開始的那堂不停，今天還沒開始的與明天的照停',
-    async () => {
-      const klass = await newClass(fx.campus, '今天停課班');
-      const today = getCurrentTaipeiDateString();
-      const started = await mk({ klass, date: today, start: '00:00', end: '00:01' });
-      const later = await mk({ klass, date: today, start: '23:58', end: '23:59' });
-      const tomorrow = await mk({ klass, date: addDaysToDateString(today, 1) });
-      const res = await call('POST', `/api/classes/${klass}/cancel-future-sessions`, {});
-      expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ cancelled: 2 });
-      expect(await status(started.sessionId)).toBe('scheduled');
-      expect(await status(later.sessionId)).toBe('cancelled');
-      expect(await status(tomorrow.sessionId)).toBe('cancelled');
-    },
-  );
 
   describe('復課', () => {
     // 補課停掉後另排了一堂，再把停掉的那堂復課：兩堂補同一堂停課，撞 sessions_makeup_for_unique
-    it.each([
-      ['sessions 批次', () => '/api/sessions/batch-uncancel'],
-      ['classes 批次', () => `/api/classes/${fx.klass}/sessions/batch-uncancel`],
-    ])('%s：原本那堂已有別的補課，只把這堂列為衝突，同批其他照復', async (_name, path) => {
+    it('原本那堂已有別的補課，只把這堂列為衝突，同批其他照復', async () => {
       const makeup = async (target: string, state: string, date?: string) => {
         const { sessionId } = await mk({ status: state, date });
         await q('update sessions set makeup_for_session_id = $2 where id = $1', [
@@ -419,7 +376,10 @@ run('#2546 課堂點名提交與狀態遷移', () => {
         return sessionId;
       };
       const uncancel = async (sessionIds: string[]) => {
-        const res = await call('PATCH', path(), { sessionIds, dryRun: false });
+        const res = await call('PATCH', '/api/sessions/batch-uncancel', {
+          sessionIds,
+          dryRun: false,
+        });
         return { status: res.status, body: await res.json() };
       };
       const target = (await mk({ status: 'cancelled' })).sessionId;
@@ -464,18 +424,6 @@ run('#2546 課堂點名提交與狀態遷移', () => {
       expect(await status(taken.sessionId)).toBe('completed');
       expect(await status(plain.sessionId)).toBe('scheduled');
       expect(await status(noEvent.sessionId)).toBe('scheduled');
-    });
-
-    it('classes 批次復課：已點名 → completed、沒點名 → scheduled', async () => {
-      const taken = await mk({ status: 'cancelled', takenAt: true });
-      const plain = await mk({ status: 'cancelled' });
-      const res = await call('PATCH', `/api/classes/${fx.klass}/sessions/batch-uncancel`, {
-        sessionIds: [taken.sessionId, plain.sessionId],
-        dryRun: false,
-      });
-      expect(res.status).toBe(200);
-      expect(await status(taken.sessionId)).toBe('completed');
-      expect(await status(plain.sessionId)).toBe('scheduled');
     });
 
     it('日到班校區已有 taken_at 的 cancelled 堂：復課回 scheduled（日到班不設 completed）', async () => {

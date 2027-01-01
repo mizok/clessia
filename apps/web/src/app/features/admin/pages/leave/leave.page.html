@@ -108,9 +108,8 @@
           ariaLabelledBy="leave-student-label"
           placeholder="輸入姓名"
           [value]="studentValue()"
-          [suggestions]="studentSuggestions()"
+          [search]="studentSearch"
           [forceSelection]="false"
-          (queryChange)="onStudentQuery($event)"
           (valueChange)="onStudentChange($event)"
         />
       </div>

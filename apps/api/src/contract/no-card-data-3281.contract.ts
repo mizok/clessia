@@ -71,7 +71,8 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
   const one = async (sql: string, values: unknown[]) =>
     (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
   const fx = { campus: '', other: '', course: '', klass: '', kid: '', mate: '', enrollment: '' };
-  const day = addDaysToDateString(getCurrentTaipeiDateString(), -2);
+  // 三天前：`day` 的隔天也要早於昨天。觸發器讓 5 分鐘，00:00–00:05 之間昨天的日期會被當成現在（#3402）
+  const day = addDaysToDateString(getCurrentTaipeiDateString(), -3);
   let sessionId = '';
 
   beforeAll(async () => {
@@ -349,6 +350,7 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
         orgId: ctx.orgId,
         classId: fx.klass,
         studentId: fx.kid,
+        enrollmentId: fx.enrollment,
         since: null,
         until: { date, before },
       });
@@ -949,27 +951,6 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
         ),
       ).toEqual([{ kind: 'unpaid', started_at: null, until: `${day} 00:00:00` }]);
     });
-
-    it.each(['active', 'suspended'])(
-      '改狀態的 API 不能把 %s 改回待繳費：400，什麼都沒動',
-      async (was) => {
-        await q('update enrollments set status = $2 where id = $1', [fx.enrollment, was]);
-        ctx.children = null;
-        const res = await app.request(
-          `/api/enrollments/${fx.enrollment}/status`,
-          {
-            method: 'PATCH',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ status: 'pending_payment' }),
-          },
-          env,
-        );
-        expect(res.status).toBe(400);
-        expect(
-          await q('select status::text from enrollments where id = $1', [fx.enrollment]),
-        ).toEqual([{ status: was }]);
-      },
-    );
 
     const step = (status: string, date = day) =>
       q('update enrollments set status = $2, status_changed_at = $3 where id = $1', [

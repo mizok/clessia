@@ -41,6 +41,10 @@ const campusProviders = [
 
 import { MealsComponent } from './meals.component';
 import { rosterToDraft } from './meals.util';
+import {
+  STUDENT_SEARCH_FAILED,
+  failStudentSearch,
+} from '../../../../../testing/fail-student-search';
 
 const row = (overrides?: Partial<MealRosterRow>): MealRosterRow => ({
   studentId: 's1',
@@ -2262,6 +2266,15 @@ describe('MealsComponent', () => {
       expect(title()).toBe('陳宥安 這學期訂了 4 份， NT$ 210。');
       expect(text(q('student-sub'))).toBe('2026/8/1–2027/1/31 · 已開帳單 2 份 · 還有 1 份沒開');
       expect(q('student-filter')).not.toBeNull();
+    });
+
+    it.each([
+      ['還沒選人', false],
+      ['選了人，在工具列改找別人', true],
+    ])('搜尋學生沒搜成（%s）：欄位下方寫出原因（#3734）', async (_name, picked) => {
+      await goStudent();
+      if (picked) await pick();
+      expect(await failStudentSearch(fixture)).toBe(STUDENT_SEARCH_FAILED);
     });
 
     it('查學生是跨分校看一個人：色面不寫「只顯示 X 的訂餐」（沒選人、選了人都一樣）；回其他分頁照舊寫', async () => {

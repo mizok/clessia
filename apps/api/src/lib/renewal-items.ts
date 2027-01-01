@@ -1,5 +1,6 @@
 import type { ChildDb } from './child-db';
 import type { ClassDays } from './proration';
+import { CLASS_END_EMBED } from './session-roster';
 
 /**
  * 家長續課頁列哪些班、每列用哪一期（#3528、#3470；規則見 specs/parent/renewal.md）。
@@ -30,7 +31,7 @@ const ENROLLMENT_SELECT = `
   id, class_id, status, billing_mode, billable_from, effective_to, last_day_until, created_at, agreed_amount,
   classes(course_id, end_date),
   fee_templates(amount, calendar_id),
-  enrollment_end_snapshots(status)
+  ${CLASS_END_EMBED}
 `;
 
 export interface RenewalPeriod {

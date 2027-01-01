@@ -365,6 +365,7 @@ async function packCandidates(
     orgId,
     classId: first.class_id,
     studentId: first.student_id,
+    enrollmentId,
     since: await packSince(db, { orgId, enrollmentId, asOf: today }),
   });
   // 先買的先用：用掉的從最早那包扣起，剩下的從最後買的那包收回
@@ -768,7 +769,8 @@ export interface RefundOptions {
   }>;
   readonly actions: ReadonlyArray<{
     readonly id: string;
-    readonly reason: RefundReason | 'transfer' | 'withdrawal_settle' | 'keep_overpaid';
+    readonly reason:
+      RefundReason | 'transfer' | 'withdrawal_settle' | 'class_end_settle' | 'keep_overpaid';
     readonly amount: number;
     readonly createdAt: string;
     readonly revokedAt: string | null;
@@ -878,8 +880,8 @@ export async function refundOptions(
   const { rows: acts } = await db.query(
     `select id, reason::text as reason, amount, created_at::text as created_at, revoked_at::text as revoked_at,
             receipt_no, payment_id,
-            -- 退班時少收、列不出堂的：還能整筆補收多少（有每堂紀錄的在上面一堂一堂補，#3477）
-            case when reason = 'withdrawal_settle'
+            -- 退班、班結束時少收、列不出堂的：還能整筆補收多少（有每堂紀錄的在上面一堂一堂補，#3477）
+            case when reason in ('withdrawal_settle', 'class_end_settle') and revoked_at is null
                   and not exists (select 1 from public.session_waivers w where w.refund_action_id = ra.id)
                  then (select coalesce(-sum(ii.amount), 0)::int from public.invoice_items ii
                         where ii.refund_action_id = ra.id) end as rechargeable,
@@ -892,7 +894,7 @@ export async function refundOptions(
   const actions = [];
   for (const a of acts as Array<{
     id: string;
-    reason: RefundReason | 'transfer' | 'withdrawal_settle' | 'keep_overpaid';
+    reason: RefundReason | 'transfer' | 'withdrawal_settle' | 'class_end_settle' | 'keep_overpaid';
     amount: number;
     created_at: string;
     revoked_at: string | null;

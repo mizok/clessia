@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createAuth } from '../auth';
 import { createChildDb } from '../lib/child-db';
+import { classEndedKey } from '../lib/class-settle-notice';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN, SEED_PARENT_USER } from '../test-utils/seed-borrow';
@@ -659,6 +660,54 @@ run('批次停用班級（#3454）', () => {
     },
   );
 
+  it.each([false, true])(
+    '早就退掉本校那班、分校那班還在上，兩班一起停（#3764，先輪到本校＝%s）：本校選照留的餐不列、不動',
+    async (homeFirst) => {
+      const { home, far } = await homeAndFar(homeFirst, homeFirst ? '早退先' : '早退後');
+      const kid = await student('早退');
+      await q(
+        "update enrollments set status = 'withdrawal', effective_to = $2, status_changed_at = $2 where id = $1",
+        [await enroll(home, kid), plus(-10)],
+      );
+      await enroll(far, kid);
+      // 本校那班這次也收掉別人：不能算成是他要離開本校
+      await enroll(home, await student('同批別人'));
+      for (const cls of [home, far]) await addSession(cls, plus(6));
+      const ids: string[] = [];
+      for (const [n, campus] of [
+        [0, fx.campus],
+        [6, fx.campus],
+        [7, fx.other],
+      ] as const) {
+        ids.push(
+          await one(
+            `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price)
+             values ($1, $2, $3, $4, 80)`,
+            [ctx.orgId, campus, kid, plus(n)],
+          ),
+        );
+      }
+      const { data } = (await (await post('batch-end-preview', [home, far])).json()) as {
+        data: Record<string, unknown>;
+      };
+      expect(data).toMatchObject({
+        meals: [{ studentId: kid, count: 1 }],
+        todayMeals: [],
+        elsewhereMeals: [],
+      });
+      expect((await post('batch-end', [home, far])).status).toBe(200);
+      const rows = await q<{ id: string; ordered: boolean }>(
+        'select id, ordered from meal_records where id = any($1)',
+        [ids],
+      );
+      expect(Object.fromEntries(rows.map((r) => [r.id, r.ordered]))).toEqual({
+        [ids[0]!]: true,
+        [ids[1]!]: true,
+        [ids[2]!]: false,
+      });
+    },
+  );
+
   /** 已繳的餐：帳單與餐都在那校 */
   const paidMeal = async (kid: string, campus: string, date: string) => {
     const inv = await one(
@@ -697,26 +746,40 @@ run('批次停用班級（#3454）', () => {
       await paidMeal(ofFar, fx.other, plus(6));
 
       expect((await post('batch-end', [home, far])).status).toBe(200);
-      const notes = await q<{ user_id: string; title: string; body: string; url: string }>(
-        `select user_id, payload->>'title' as title, payload->>'body' as body, payload->>'url' as url
+      const notes = await q<{
+        user_id: string;
+        key: string;
+        title: string;
+        body: string;
+        url: string;
+      }>(
+        `select user_id, dedupe_key as key, payload->>'title' as title, payload->>'body' as body,
+                payload->>'url' as url
            from notifications
           where org_id = $1 and kind = 'class_ended' and role = 'admin' and user_id = any($2)`,
         [ctx.orgId, [homeFinance, farFinance]],
       );
       const last = homeFirst ? far : home;
-      const page = `/admin/courses/${fx.course}/classes/${last}`;
-      const one = expect.stringContaining('還有 1 位的錢要處理');
-      // 看不到那個班的財務，連到帳單頁
+      const page = `/admin/payments/class-end?classId=${last}`;
+      // 跟隔天那則同一把鍵：收班當下收到的人，隔天不再收（#3404）
+      const [ended] = await q<{ id: string }>('select id from class_end_runs where class_id = $1', [
+        last,
+      ]);
+      const key = classEndedKey(ended!.id);
+      const title = expect.stringContaining('還有 1 位的錢要處理');
+      // 班與帳單不同校，兩校的財務都在班結束名單看得到（#3404）
       expect(Object.fromEntries(notes.map(({ user_id, ...n }) => [user_id, n]))).toEqual({
         [homeFinance]: {
-          title: one,
+          key,
+          title,
           body: expect.stringMatching(new RegExp(`^丑${tag}已繳`)),
-          url: homeFirst ? '/admin/payments' : page,
+          url: page,
         },
         [farFinance]: {
-          title: one,
+          key,
+          title,
           body: expect.stringMatching(new RegExp(`^辰${tag}已繳`)),
-          url: homeFirst ? page : '/admin/payments',
+          url: page,
         },
       });
       expect(notes).toHaveLength(2);

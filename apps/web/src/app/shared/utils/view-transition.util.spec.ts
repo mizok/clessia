@@ -41,6 +41,26 @@ describe('injectViewTransition', () => {
     expect(update).toHaveBeenCalledTimes(1);
   });
 
+  // #3664：首頁內容那一層會畫在蓋板上面，露出來一下，轉場結束蓋板又跑回來
+  it('選完身分的蓋板還蓋著（app-root 是 inert）：直接更新，不起 VT；收掉之後照常', () => {
+    const app = document.body.appendChild(document.createElement('app-root'));
+    app.toggleAttribute('inert', true);
+    try {
+      const { run, start } = setup({ supported: true, reduce: false });
+      const update = vi.fn();
+      run(update);
+      expect(start).not.toHaveBeenCalled();
+      expect(update).toHaveBeenCalledTimes(1);
+
+      app.toggleAttribute('inert', false);
+      run(update);
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(update).toHaveBeenCalledTimes(2);
+    } finally {
+      app.remove();
+    }
+  });
+
   it('瀏覽器不支援：直接更新', () => {
     const { run, start } = setup({ supported: false, reduce: false });
     const update = vi.fn();

@@ -1,5 +1,6 @@
 import { Component, computed, inject, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { RouterLink } from '@angular/router';
 import { SkeletonModule } from 'primeng/skeleton';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { catchError, EMPTY, Subject, switchMap, type Observable } from 'rxjs';
@@ -7,18 +8,25 @@ import { catchError, EMPTY, Subject, switchMap, type Observable } from 'rxjs';
 import {
   EnrollmentsService,
   type Enrollment,
+  type ShortBilledPeriod,
   type WithdrawalPlan,
 } from '@core/enrollments.service';
+import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { WithdrawalFormComponent } from './withdrawal-form.component';
 
-export type WithdrawTarget = Pick<Enrollment, 'id' | 'studentName' | 'className'>;
+/** `classId`：班已經結束時連到那一班的名單；退費視窗開的沒有 */
+export type WithdrawTarget = Pick<Enrollment, 'id' | 'studentName' | 'className'> &
+  Partial<Pick<Enrollment, 'classId'>>;
 export type WithdrawResult =
   | { readonly kind: 'withdrawn'; readonly due: number; readonly refund: number }
-  /** `shortBilledTo`：預定期間開過只算到這天的學費，差的要補收 */
-  | { readonly kind: 'scheduled'; readonly lastDay: string; readonly shortBilledTo: string | null }
-  | { readonly kind: 'cancelled'; readonly shortBilledTo: string | null };
+  | {
+      readonly kind: 'scheduled';
+      readonly lastDay: string;
+      readonly shortBilled: readonly ShortBilledPeriod[];
+    }
+  | { readonly kind: 'cancelled'; readonly shortBilled: readonly ShortBilledPeriod[] };
 
 /** 退班端點擋下來時都附一句給行政看的話 */
 const messageOf = (err: unknown): string | null =>
@@ -27,7 +35,13 @@ const messageOf = (err: unknown): string | null =>
 /** 退班視窗（R23，#3300）：班級名單、報名管理、學生頁三處開同一個，一律走 `openWithdrawal()` */
 @Component({
   selector: 'app-withdraw-dialog',
-  imports: [DialogFrameComponent, InlineNoticeComponent, SkeletonModule, WithdrawalFormComponent],
+  imports: [
+    DialogFrameComponent,
+    InlineNoticeComponent,
+    SkeletonModule,
+    WithdrawalFormComponent,
+    RouterLink,
+  ],
   templateUrl: './withdraw-dialog.component.html',
 })
 export class WithdrawDialogComponent {
@@ -37,7 +51,7 @@ export class WithdrawDialogComponent {
     readonly enrollment: WithdrawTarget;
     readonly reason?: string;
   };
-  private readonly target = this.data.enrollment;
+  protected readonly target = this.data.enrollment;
 
   protected readonly form = viewChild(WithdrawalFormComponent);
   protected readonly subject = `${this.target.studentName}・${this.target.className}`;
@@ -53,6 +67,9 @@ export class WithdrawDialogComponent {
   protected readonly saving = signal(false);
   /** 問不到這個日期的原因 */
   protected readonly askError = signal<string | null>(null);
+  /** 跟著班結束的（#3404）：不在這裡算，帶他去名單 */
+  protected readonly classEnded = signal(false);
+  protected readonly classSettlePath = RoutesCatalog.ADMIN_CLASS_SETTLE.absolutePath;
   protected readonly saveError = signal<string | null>(null);
   protected readonly canSubmit = computed(
     () =>
@@ -109,6 +126,9 @@ export class WithdrawDialogComponent {
             .pipe(
               catchError((err: unknown) => {
                 this.asking.set(false);
+                this.classEnded.set(
+                  (err as { error?: { error?: string } } | null)?.error?.error === 'class-ended',
+                );
                 this.askError.set(messageOf(err) ?? '沒有讀到帳單，可能是連線問題，請再試一次');
                 return EMPTY;
               }),
@@ -162,7 +182,7 @@ export class WithdrawDialogComponent {
     if (this.planned()) {
       this.send(
         this.service.scheduleWithdrawal(this.target.id, { lastDay, reason, cancelMeals }),
-        ({ data }) => ({ kind: 'scheduled', lastDay, shortBilledTo: data.shortBilledTo }),
+        ({ data }) => ({ kind: 'scheduled', lastDay, shortBilled: data.shortBilled }),
       );
     } else {
       this.send(this.service.withdraw(this.target.id, payload), ({ data }) => ({
@@ -179,7 +199,7 @@ export class WithdrawDialogComponent {
     this.saveError.set(null);
     this.send(this.service.cancelScheduledWithdrawal(this.target.id), ({ data }) => ({
       kind: 'cancelled',
-      shortBilledTo: data.shortBilledTo,
+      shortBilled: data.shortBilled,
     }));
   }
 

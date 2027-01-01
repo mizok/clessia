@@ -203,6 +203,13 @@ export interface BatchAttendanceUpdate {
   updates: { studentId: string; status: 'present' | 'absent' | 'on_leave' | null }[];
 }
 
+export interface BatchAttendanceResult {
+  updated: number;
+  takenAt: string;
+  /** 這次才記成有來、但那堂已經不收的人（#3475）；只有行政拿得到 */
+  waivedNames?: string[];
+}
+
 @Injectable({ providedIn: 'root' })
 export class AttendanceService {
   private readonly http = inject(HttpClient);
@@ -314,7 +321,7 @@ export class AttendanceService {
     );
   }
 
-  batchUpdate(input: BatchAttendanceUpdate): Observable<{ updated: number; takenAt: string }> {
-    return this.http.patch<{ updated: number; takenAt: string }>(`${this.baseUrl}/batch`, input);
+  batchUpdate(input: BatchAttendanceUpdate): Observable<BatchAttendanceResult> {
+    return this.http.patch<BatchAttendanceResult>(`${this.baseUrl}/batch`, input);
   }
 }

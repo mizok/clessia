@@ -462,7 +462,7 @@ describe('C 卡片', () => {
       session: daily({ checkedInCount: 5, onLeaveCount: 1, excusedCount: 1 }),
       ctx: ctx({ now: at(19, 30) }),
     });
-    expect(v.att?.text).toBe('已掃碼到班 5／9 · 還沒到 3 · 請假 1');
+    expect(v.att?.text).toBe('已到班 5／9 · 還沒到 3 · 請假 1');
     expect(v.actions[0]).toMatchObject({ label: '到班名單', primary: true });
   });
 
@@ -491,11 +491,11 @@ describe('C 卡片', () => {
     expect(v.actions[0]).toMatchObject({ label: '到班名單', primary: false });
   });
 
-  it('C1 日到班今天：沒人到「還沒有人掃碼到班（0／n）」', () => {
-    expect(arrivalLine(daily({ checkedInCount: 0 }), TODAY)).toBe('還沒有人掃碼到班（0／9）');
+  it('C1 日到班今天：沒人到「還沒有人到班（0／n）」', () => {
+    expect(arrivalLine(daily({ checkedInCount: 0 }), TODAY)).toBe('還沒有人到班（0／9）');
     // #2962 第 15 列：假單核准在先、event 後生成 → 出缺席沒有 on_leave，但點名名單算他請假；卡片要同一個數
     expect(arrivalLine(daily({ checkedInCount: 5, onLeaveCount: 0, excusedCount: 1 }), TODAY)).toBe(
-      '已掃碼到班 5／9 · 還沒到 3 · 請假 1',
+      '已到班 5／9 · 還沒到 3 · 請假 1',
     );
   });
 

@@ -6,6 +6,7 @@ import type {
   SessionGenerationSchedule,
 } from '../domain/session-assignment/session-assignment.types';
 import type { Queryable } from './identity-sql';
+import { paidByItem, readInvoiceShareInput } from './invoice-paid-share';
 import { withTx } from './pg-tx';
 import { closeRequestsOnEnd } from './record-payment';
 import { pausedOnSessionSql, SUSPENSIONS_SQL } from './session-roster';
@@ -32,7 +33,7 @@ import { TRIAL_ROSTER_STATUSES } from './trial-roster';
  * - **今天的餐**：停用時才列（改結束日的話今天照上課），行政勾了才取消；今天這班還有沒取消的課就不列（同退班，#3300）
  * - **試聽、還沒處理的申請**：只列、不動。試聽＝會取消的那幾堂上的試聽生；申請＝家長 App 的待審核與候補、公開表單的新送進來與已聯絡
  * - **已繳之後的錢**：月繳那個月的月底晚於結束日、期繳那一期的最後一天晚於結束日的學費明細，
- *   照 #2962 分攤（淨收 × 這筆 ÷ 整張正項，不超過淨收）；作廢單、淨收 ≤ 0 的不算。
+ *   已繳多少用 `paidByItem`（#3754，跟家長繳費頁同一份）；作廢單、已繳 0 元的不列。
  *   堂數制還有剩堂的也列（`withPackRemaining`，「還剩 N 堂」，沒有金額 —— 沒有現成的堂數換錢，不另寫）
  *
  * 每句帶 org_id（c1）。呼叫端先確認班級在範圍內（`classScopeGuard`）。
@@ -49,6 +50,8 @@ export interface ClassEndInput {
   readonly deactivate: boolean;
   /** 一次結束好幾班（#3454、#3463）：整批的班，各自的結束日。單班不給 */
   readonly batch?: readonly ClassEndBatchItem[];
+  /** 同一批前面幾班剛收掉的報名：餐訂在那幾校的，也等這位學生的最後一班才處理。單班不給 */
+  readonly batchEnded?: readonly string[];
 }
 
 interface ClassEndItem {
@@ -154,7 +157,7 @@ async function resolveEnd(
 
 const nextDay = (d: string) => addDaysToDateString(d, 1);
 
-/** $1 org、$2 class、$3 結束日、$4 今天、$5 現在、$6 停用、$7 同一批的班、$8 每班的日子（`BATCH`） */
+/** $1 org、$2 class、$3 結束日、$4 今天、$5 現在、$6 停用、$7 同一批前面幾班收掉的報名、$8 每班的日子（`BATCH`） */
 const params = (i: ClassEndInput) => [
   i.orgId,
   i.classId,
@@ -162,7 +165,7 @@ const params = (i: ClassEndInput) => [
   i.today,
   i.now,
   i.deactivate,
-  (i.batch ?? [i]).map((b) => b.classId),
+  i.batchEnded ?? [],
   JSON.stringify(
     (i.batch ?? [{ ...i, later: false }]).map((b) => ({
       id: b.classId,
@@ -187,12 +190,14 @@ const LEAVING = {
          where b.id = s.class_id and s.session_date > b.last_day)`,
 };
 
-/** 「要離開的那校」＝這批裡他報過的班的分校（單班就是那一校）。外層要有 `m`（餐） */
+/**
+ * 「要離開的那校」＝這班，加上他在同一批前面幾班**這次才收掉**的報名的分校。外層要有 `m`（餐）。
+ * 早就退掉的班不算（#3764）：那校的餐當時已經問過。看名單不看狀態 —— 輪到後面的班時，前面的都已經改成退班了
+ */
 const LEAVING_CAMPUSES = `select lc.campus_id from public.classes lc
-           where lc.org_id = $1::uuid and (lc.id = $2::uuid
-             or lc.id = any($7::uuid[]) and exists (
-               select 1 from public.enrollments le
-                where le.class_id = lc.id and le.student_id = m.student_id and le.status <> 'void'))`;
+           where lc.org_id = $1::uuid and (lc.id = $2::uuid or lc.id in (
+             select le.class_id from public.enrollments le
+              where le.id = any($7::uuid[]) and le.student_id = m.student_id))`;
 
 const BASE = `
   cls as (
@@ -249,7 +254,7 @@ const BASE = `
     select * from after_meals where invoice_item_id is null and cardinality(elsewhere) > 0
   ),
   -- 當天的不自動動（同 R48），停用時列給行政勾；這班今天有課留著（已開始或上完）就不列。
-  -- 只看餐訂在的那校（餐訂在這批以外的分校才看任何一校），同 hasOtherClassSql：
+  -- 只看餐訂在的那校，同 hasOtherClassSql：
   -- 批次的前幾班在那裡判，最後這班在這裡判，問不問才不隨班的順序變
   today_meals as (
     select m.* from free_meals m
@@ -257,7 +262,7 @@ const BASE = `
        and not exists (
          select 1 from public.sessions s, cls
           where s.org_id = $1::uuid and s.class_id = $2::uuid and s.session_date = $4::date
-            and (cls.campus_id = m.campus_id or m.campus_id not in (${LEAVING_CAMPUSES}))
+            and cls.campus_id = m.campus_id
             and s.status <> 'cancelled' and s.id not in (select id from target_sessions)
             -- 沒排他的補課不算有課（#3471）
             and (s.attendee_ids is null or m.student_id = any(s.attendee_ids))
@@ -267,42 +272,33 @@ const BASE = `
                where e.id in (select id from ending) and e.student_id = m.student_id
                  and ${pausedOnSessionSql(SUSPENSIONS_SQL)}))
   ),
-  inv as (
-    select i.id, i.campus_id,
-           coalesce((select sum(case p.kind when 'refund' then -p.amount else p.amount end)
-                       from public.payment_records p where p.invoice_id = i.id), 0) as net,
-           (select sum(ii.amount) from public.invoice_items ii
-             where ii.invoice_id = i.id and ii.amount > 0) as charges
-      from public.invoices i
-     where i.org_id = $1::uuid and i.voided_at is null
-  ),
+  -- 結束日之後已繳的錢，這裡只列是哪幾筆明細；各繳了多少由 paidByItem 算（#3754）
   paid_items as (
-    select e.id as enrollment_id, e.name, inv.campus_id,
+    select e.id as enrollment_id, e.name, i.campus_id, i.id as invoice_id, ii.id as item_id,
            case when ii.period_month is not null
                 then extract(month from ii.period_month)::int || ' 月學費'
                 else bp.name || '學費' end as label,
-           least(round(inv.net * ii.amount / inv.charges), inv.net)::int as paid,
+           null::int as cap,
            coalesce(ii.period_month, bp.start_date) as sort_date
       from public.invoice_items ii
       join ending e on e.id = ii.enrollment_id
-      join inv on inv.id = ii.invoice_id and inv.net > 0
+      join public.invoices i on i.id = ii.invoice_id and i.org_id = $1::uuid and i.voided_at is null
       left join public.billing_periods bp on bp.id = ii.billing_period_id
      where ii.type = 'tuition' and ii.amount > 0
        and ((ii.period_month is not null
              and (ii.period_month + interval '1 month - 1 day')::date > $3::date)
             or bp.end_date > $3::date)
     union all
-    -- 已開進帳單的之後的餐：照單價加總，再以那筆餐費明細的已繳份為上限
-    select e.id, e.name, inv.campus_id, extract(month from min(m.meal_date))::int || ' 月餐費'
+    -- 已開進帳單的之後的餐：照單價加總（cap），再以那筆餐費明細的已繳份為上限
+    select e.id, e.name, i.campus_id, i.id, ii.id, extract(month from min(m.meal_date))::int || ' 月餐費'
              || case when bool_or(cardinality(m.elsewhere) > 0) then '${ELSEWHERE_NOTE}' else '' end,
-           least(sum(case when m.chargeable then m.unit_price else 0 end),
-                 round(inv.net * ii.amount / inv.charges), inv.net)::int,
+           sum(case when m.chargeable then m.unit_price else 0 end)::int,
            min(m.meal_date)
       from after_meals m
       join ending e on e.student_id = m.student_id
       join public.invoice_items ii on ii.id = m.invoice_item_id
-      join inv on inv.id = ii.invoice_id and inv.net > 0
-     group by e.id, e.name, inv.campus_id, ii.id, ii.amount, inv.net, inv.charges
+      join public.invoices i on i.id = ii.invoice_id and i.org_id = $1::uuid and i.voided_at is null
+     group by e.id, e.name, i.campus_id, i.id, ii.id
   )`;
 
 /**
@@ -431,9 +427,10 @@ export async function previewClassEnd(
                            and pa.status in ('new', 'contacted')
                          group by pa.id) r), '[]') as requests,
             coalesce((select json_agg(json_build_object('campusId', campus_id, 'enrollmentId', enrollment_id, 'name', name,
-                                                        'label', label, 'paid', paid)
+                                                        'label', label, 'cap', cap,
+                                                        'invoiceId', invoice_id, 'itemId', item_id)
                                       order by name, sort_date)
-                        from paid_items where paid > 0), '[]') as paid_after`,
+                        from paid_items), '[]') as paid_after`,
     [...params(input), [...TRIAL_ROSTER_STATUSES]],
   );
   const row = rows[0] as
@@ -452,11 +449,28 @@ export async function previewClassEnd(
         elsewhere_meals: ClassEndPreview['elsewhereMeals'];
         trials: ClassEndPreview['trials'];
         requests: ClassEndPreview['requests'];
-        paid_after: ClassEndPreview['paidAfter'];
+        paid_after: Array<
+          Omit<ClassEndPreview['paidAfter'][number], 'paid'> & {
+            cap: number | null;
+            invoiceId: string;
+            itemId: string;
+          }
+        >;
       }
     | undefined;
   if (!row?.cls) return 'not-found';
   const { fill, missedDates } = await unscheduledSessions(db, input);
+  const shares = await readInvoiceShareInput(db, {
+    orgId: input.orgId,
+    invoiceIds: [...new Set(row.paid_after.map((p) => p.invoiceId))],
+  });
+  const paidOf = new Map(shares.flatMap((i) => [...paidByItem(i)]));
+  const paidAfter = row.paid_after
+    .map(({ cap, invoiceId: _, itemId, ...rest }) => ({
+      ...rest,
+      paid: Math.min(paidOf.get(itemId) ?? 0, cap ?? Infinity),
+    }))
+    .filter((p) => p.paid > 0);
   return {
     endDate: input.endDate,
     className: row.cls.name,
@@ -477,7 +491,7 @@ export async function previewClassEnd(
     elsewhereMeals: row.elsewhere_meals,
     trials: row.trials,
     requests: row.requests,
-    paidAfter: row.paid_after,
+    paidAfter,
   };
 }
 
@@ -569,6 +583,7 @@ export async function applyClassEnd(
 ): Promise<
   | {
       readonly preview: ClassEndPreview;
+      readonly runId: string;
       readonly sessionIds: string[];
       /** 這次取消的餐：學生 id → 日期（通知家長用） */
       readonly cancelledMeals: ReadonlyMap<string, readonly string[]>;
@@ -600,8 +615,9 @@ export async function applyClassEnd(
      returning id`,
     [input.orgId, input.classId, input.batchId, resolved.endDate, input.deactivate, input.userId],
   );
+  const runId = (runRows[0] as { id: string }).id;
   const ids = preview.ending.map((e) => e.enrollmentId);
-  await snapshotEnrollments(db, input.orgId, (runRows[0] as { id: string }).id, ids);
+  await snapshotEnrollments(db, input.orgId, runId, ids);
 
   // 還沒排的課補建成取消的（#3404）：要在班級與報名改掉之前算。跟這次收班同一個交易，建立時間相同
   const { fill, through } = await unscheduledSessions(db, resolved);
@@ -697,6 +713,7 @@ export async function applyClassEnd(
 
   return {
     preview,
+    runId,
     sessionIds: (cancelled as Array<{ session_id: string }>).map((r) => r.session_id),
     cancelledMeals: (meals as Array<{ student_id: string; meal_date: string }>)
       .sort((a, b) => a.meal_date.localeCompare(b.meal_date))
@@ -710,6 +727,8 @@ export async function applyClassEnd(
 export interface ClassEndDone {
   readonly classId: string;
   readonly preview: ClassEndPreview;
+  /** 這次收班（`class_end_runs.id`）：通知財務的去重鍵 */
+  readonly runId: string;
   readonly sessionIds: readonly string[];
   /** 這班取消的餐：學生 id → 日期（通知家長用） */
   readonly cancelledMeals: ReadonlyMap<string, readonly string[]>;
@@ -778,6 +797,7 @@ export async function endEach(
       ...ctx,
       ...item,
       batch: order.map((x, j) => ({ ...x, later: j > i })),
+      batchEnded: classes.flatMap((x) => x.preview.ending.map((e) => e.enrollmentId)),
     });
     // 班剛剛鎖住、日期也比過了；真的發生要丟例外整批退回，不能 return（會 COMMIT 前面幾班）
     if (typeof done === 'string') throw new Error(`class ${item.classId}: ${done}`);

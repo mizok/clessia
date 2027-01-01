@@ -316,28 +316,28 @@ run('到班打卡一人一校一天一筆（12-06）', () => {
     await expect(insert(other, fx.c1)).resolves.toBeDefined();
   });
 
-  // R9 B（#3246）：embed 篩選（events!inner）與 .or() 要真的 PostgREST 才驗得到
-  it('切換點名方式：本月點過名、刷過卡（含不限分校的卡）就 409；別校的、上個月的、請假、只改電話不擋', async () => {
+  // R9 B（#3246）
+  it('切換點名方式：本月點過名、刷過卡（含不限分校的卡）就 409；別校的、上個月的、請假不擋', async () => {
     const campus = await one(
       "insert into campuses (org_id, name, card_periods) values ($1, 'c3', '{}')",
       [ctx.orgId],
     );
-    const put = async (body: unknown) => {
+    const path = `/api/campuses/${campus}/attendance-mode`;
+    const change = async (mode: string) => {
       const res = await app.request(
-        `/api/campuses/${campus}`,
+        path,
         {
-          method: 'PUT',
+          method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(body),
+          body: JSON.stringify({ mode, from: 'now' }),
         },
         env,
       );
       return { status: res.status, body: (await res.json()) as { code?: string } };
     };
     const locked = async () => {
-      const res = await app.request(`/api/campuses/${campus}`, {}, env);
-      return ((await res.json()) as { data: { attendanceModeLocked: boolean } }).data
-        .attendanceModeLocked;
+      const res = await app.request(path, {}, env);
+      return ((await res.json()) as { data: { locked: boolean } }).data.locked;
     };
     const record = async (campusId: string, date: string, status: string) => {
       const event = await one(
@@ -366,7 +366,7 @@ run('到班打卡一人一校一天一筆（12-06）', () => {
     await card(campus, lastMonth);
     await record(campus, day, 'on_leave');
     expect(await locked()).toBe(false);
-    expect((await put({ attendanceMode: 'daily_checkin' })).status).toBe(200);
+    expect((await change('daily_checkin')).status).toBe(200);
 
     for (const add of [
       { table: 'attendance_records', id: () => record(campus, day, 'absent') },
@@ -375,13 +375,12 @@ run('到班打卡一人一校一天一筆（12-06）', () => {
     ]) {
       const id = await add.id();
       expect(await locked()).toBe(true);
-      expect(await put({ attendanceMode: 'per_session' })).toMatchObject({
+      expect(await change('per_session')).toMatchObject({
         status: 409,
         body: { code: 'ATTENDANCE_MODE_LOCKED' },
       });
-      expect((await put({ phone: '02-1', attendanceMode: 'daily_checkin' })).status).toBe(200);
       await q(`delete from ${add.table} where id = $1`, [id]);
     }
-    expect((await put({ attendanceMode: 'per_session' })).status).toBe(200);
+    expect((await change('per_session')).status).toBe(200);
   });
 });

@@ -84,7 +84,7 @@ export async function fillUncancelledAttendance(
 
 /**
  * 刷過卡的人當天繳費轉正式、或停權當天恢復（#3534）：**這一刻還沒下課**的課照卡補出席（擁有者 R38，#3376）。
- * 之前已經上完的課、之前幾天的都不補。失敗丟出來，由呼叫端記 log（收款、恢復已經成立）。
+ * 之前已經上完的課、之前幾天的不在這裡補：收款時列給行政勾（`lib/unpaid-arrivals.ts`，#3490）。失敗丟出來，由呼叫端記 log（收款、恢復已經成立）。
  */
 export async function fillActivatedAttendance(
   supabase: SupabaseClient,

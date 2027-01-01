@@ -3,7 +3,7 @@ import { signal } from '@angular/core';
 import { LIST_RETURN } from '@core/list-return.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
-import { Subject, BehaviorSubject, NEVER, of, throwError, type Observable } from 'rxjs';
+import { Subject, BehaviorSubject, NEVER, map, of, throwError, type Observable } from 'rxjs';
 import { DialogService } from 'primeng/dynamicdialog';
 import { CheckinBackfillDialogComponent } from './checkin-backfill-dialog/checkin-backfill-dialog.component';
 
@@ -29,7 +29,7 @@ import { ReferenceDataService } from '@core/reference-data.service';
 describe('StudentDetailPage', () => {
   let fixture: ComponentFixture<StudentDetailPage>;
   /** 到班卡（#1100 #42）：補發／作廢要 manage_students */
-  let permissions = ['manage_students'];
+  let permissions = ['manage_students', 'manage_courses'];
   const checkinCardsMock = {
     reissue: vi.fn(),
     revoke: vi.fn(),
@@ -226,7 +226,7 @@ describe('StudentDetailPage', () => {
     other.detectChanges();
     await other.whenStable();
     expect(fold(other)).toBeNull();
-    permissions = ['manage_students'];
+    permissions = ['manage_students', 'manage_courses'];
   });
 
   // #2867：帳單 API 要 manage_finance —— 沒有就整章不畫，不要畫一章「載入失敗」
@@ -244,7 +244,7 @@ describe('StudentDetailPage', () => {
     });
 
     it('有 manage_finance：畫帳單章', async () => {
-      permissions = ['manage_students', 'manage_finance'];
+      permissions = ['manage_students', 'manage_finance', 'manage_courses'];
       try {
         const other = TestBed.createComponent(StudentDetailPage);
         other.detectChanges();
@@ -252,7 +252,7 @@ describe('StudentDetailPage', () => {
         other.detectChanges();
         expect(titles(other)).toContain('帳單');
       } finally {
-        permissions = ['manage_students'];
+        permissions = ['manage_students', 'manage_courses'];
       }
     });
   });
@@ -659,7 +659,7 @@ describe('StudentDetailPage', () => {
     // #3283：打卡 API 寫入要 basic_operations；列課用頁上讀好的到班資料
     describe('補登到班', () => {
       afterEach(() => {
-        permissions = ['manage_students'];
+        permissions = ['manage_students', 'manage_courses'];
       });
       const labels = () =>
         (fixture.componentInstance['menuItems']() as Array<{ label?: string }>).map((i) => i.label);
@@ -691,6 +691,19 @@ describe('StudentDetailPage', () => {
         expect(fixture.componentInstance['notice']()).toMatchObject({
           summary: '已補登到班',
           detail: '出勤測試學生01 12/22 的到班已補登',
+        });
+      });
+
+      it('補登的課裡有已經不收的（#3475）：提示寫出是哪一班', async () => {
+        permissions = ['basic_operations'];
+        dialogOpen.mockReturnValue({
+          onClose: of({ date: '2026-12-22', waived: ['國二數學 A 班'] }),
+        });
+        await renderWithEnrollment();
+        fixture.componentInstance['openBackfillDialog']();
+        expect(fixture.componentInstance['notice']()).toMatchObject({
+          severity: 'warning',
+          detail: '出勤測試學生01 12/22 的到班已補登。國二數學 A 班這堂已經不收，帳單沒有加錢',
         });
       });
     });
@@ -796,13 +809,13 @@ describe('StudentDetailPage', () => {
       expect(
         (await render({ billingMode: null })).map((r) => r.textContent!.includes('設定計費')),
       ).toEqual([false, false]);
-      permissions = ['manage_students', 'manage_finance'];
+      permissions = ['manage_students', 'manage_finance', 'manage_courses'];
       try {
         const rows = await render({ billingMode: null });
         expect(rows[0].textContent).toContain('設定計費');
         expect(rows[1].textContent).not.toContain('設定計費');
       } finally {
-        permissions = ['manage_students'];
+        permissions = ['manage_students', 'manage_courses'];
       }
     });
 
@@ -810,7 +823,7 @@ describe('StudentDetailPage', () => {
       const button = (row: HTMLElement) =>
         [...row.querySelectorAll('button')].find((b) => b.textContent?.trim() === '退班');
       expect((await render()).map(button)).toEqual([undefined, undefined]);
-      permissions = ['manage_students', 'manage_finance'];
+      permissions = ['manage_students', 'manage_finance', 'manage_courses'];
       try {
         const rows = await render();
         expect(button(rows[1])).toBeUndefined();
@@ -833,7 +846,7 @@ describe('StudentDetailPage', () => {
           '可以退 500 元，請到帳單記退費',
         );
       } finally {
-        permissions = ['manage_students'];
+        permissions = ['manage_students', 'manage_courses'];
       }
     });
 
@@ -869,7 +882,7 @@ describe('StudentDetailPage', () => {
     });
 
     it('預定退班（#3405）：上課中的寫上到哪天；自動退班、帳還沒算的也列出來，算完的不列', async () => {
-      permissions = ['manage_students', 'manage_finance'];
+      permissions = ['manage_students', 'manage_finance', 'manage_courses'];
       try {
         await render();
         const base = { classId: 'c-a', campusId: 'cp-a', campusName: '文山分校' };
@@ -908,7 +921,7 @@ describe('StudentDetailPage', () => {
           ),
         ).toEqual([['退班：數學'], ['算退班的帳：英文']]);
       } finally {
-        permissions = ['manage_students'];
+        permissions = ['manage_students', 'manage_courses'];
       }
     });
 
@@ -926,6 +939,107 @@ describe('StudentDetailPage', () => {
       expect(rows[0].getAttribute('role')).toBe('button');
       rows[0].click();
       expect(navigate).toHaveBeenCalledWith(['/admin/courses', 'course-1', 'classes', 'c-a']);
+    });
+  });
+
+  describe('普通管理員（#3705）', () => {
+    afterEach(() => {
+      permissions = ['manage_students', 'manage_courses'];
+      studentsServiceMock['get'].mockReset().mockImplementation(originalGet);
+    });
+    const originalGet = studentsServiceMock['get'].getMockImplementation() as () => unknown;
+    const render = async (perms: string[]) => {
+      permissions = perms;
+      studentsServiceMock['get'].mockImplementation(() =>
+        (originalGet() as Observable<{ data: object }>).pipe(
+          map((r) => ({
+            data: {
+              ...r.data,
+              email: 'kid@example.com',
+              address: '台北市文山區',
+              notes: '對花生過敏',
+              parents: [
+                {
+                  id: 'p1',
+                  name: '王媽',
+                  relation: '母親',
+                  phone: '0912345678',
+                  email: 'mom@example.com',
+                  isPrimary: true,
+                },
+              ],
+            },
+          })),
+        ),
+      );
+      enrollmentsServiceMock.list.mockReturnValue(
+        of({
+          data: [
+            {
+              id: 'e1',
+              studentId: seedStudentId,
+              classId: 'c1',
+              courseId: 'k1',
+              className: '三年級數學 A',
+              courseName: '數學',
+              status: 'active',
+              billingMode: 'monthly',
+              createdAt: '2026-09-01T02:00:00Z',
+              classSchedule: [],
+            } as unknown as Enrollment,
+          ],
+          meta: { total: 1, page: 1, pageSize: 50, totalPages: 1 },
+        }),
+      );
+      fixture = TestBed.createComponent(StudentDetailPage);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      return fixture.nativeElement as HTMLElement;
+    };
+
+    it('家長只有姓名、關係、電話；學生的 Email、地址整列沒有，備註照寫；班級列不是按鈕', async () => {
+      const el = await render(['basic_operations']);
+      const text = el.textContent!;
+      for (const s of ['王媽', '母親', '0912345678', '對花生過敏', '三年級數學 A'])
+        expect(text).toContain(s);
+      for (const s of ['mom@example.com', 'kid@example.com', '台北市文山區', 'Email', '地址'])
+        expect(text).not.toContain(s);
+      expect(el.querySelector('[data-testid="enrollment-item"]')!.getAttribute('role')).toBeNull();
+      expect(el.querySelector('app-student-account-fold')).toBeNull();
+      const labels = (
+        fixture.componentInstance as unknown as { menuItems: () => { label?: string }[] }
+      )
+        .menuItems()
+        .map((i) => i.label);
+      expect(labels).toEqual(['補登到班']);
+    });
+
+    it('沒有收款鈕：帳單沒讀，主要行動是登記請假', async () => {
+      const el = await render(['basic_operations']);
+      const c = fixture.componentInstance as unknown as {
+        primaryAction: () => { label: string };
+        secondaryAction: () => unknown;
+      };
+      expect(c.primaryAction().label).toBe('登記請假');
+      expect(c.secondaryAction()).toBeNull();
+      expect(el.textContent).not.toContain('收款');
+      expect(
+        TestBed.inject(HttpTestingController).match((r) => r.url.includes('/api/invoices')),
+      ).toHaveLength(0);
+    });
+
+    it('高級照舊全部都有', async () => {
+      const text = (await render(['basic_operations', 'manage_students', 'manage_courses']))
+        .textContent!;
+      for (const s of ['mom@example.com', 'kid@example.com', '台北市文山區'])
+        expect(text).toContain(s);
+    });
+
+    it('⋯ 裡一項都沒有就不放那顆鈕', async () => {
+      const more = (el: HTMLElement) => el.querySelector('button[aria-label="更多動作"]');
+      expect(more(await render(['basic_operations']))).not.toBeNull();
+      expect(more(await render([]))).toBeNull();
     });
   });
 
@@ -1038,7 +1152,7 @@ describe('StudentDetailPage', () => {
       dialogOpen.mockReturnValue({ onClose: of({ notes }) } as never);
 
     afterEach(() => {
-      permissions = ['manage_students'];
+      permissions = ['manage_students', 'manage_courses'];
       vi.restoreAllMocks();
     });
 

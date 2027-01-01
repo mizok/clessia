@@ -18,6 +18,7 @@ import { checkinCoversSession } from './session-arrivals';
 import { ENROLLED_STATUSES, ENROLLED_STATUS_OR, ENROLLMENT_RANGE_COLUMNS } from './session-roster';
 import { getCurrentTaipeiDateString, taipeiDateOf, taipeiTimeOf } from './taipei-date';
 import { TRIAL_ROSTER_STATUSES } from './trial-roster';
+import { noticeWaivedAttended } from './waived-attended';
 
 export interface CheckinEvent extends EnrolledEventInput {
   campus_id?: string | null;
@@ -63,7 +64,7 @@ interface CheckinAttendanceInput {
 const CARD_COLUMNS = 'campus_id, checked_in_by, checked_in_at, unticked_session_ids';
 
 /** `CARD_COLUMNS` 的一列 → `date` 那天的卡本身那幾欄 */
-const fromCardRow = (card: Record<string, any>, date: string) => ({
+export const fromCardRow = (card: Record<string, any>, date: string) => ({
   campusId: (card['campus_id'] as string | null) ?? null,
   recordedBy: (card['checked_in_by'] as string | null) ?? null,
   // 過去日期的補登，卡上記的是按補登那一刻，不是到班時刻，不能拿來比下課時間（同打卡那支的 `'all'`）
@@ -115,7 +116,7 @@ function cameToSession(
  * - **只補沒有的，不動已經存在的**：掃碼是機器讀到一張卡，不該推翻老師的判斷。
  *   取消打卡只刪 `present`，這裡寫的 `on_leave` 跟著假單走
  */
-function checkinAttendanceRows(input: CheckinAttendanceInput): CheckinAttendanceRow[] {
+export function checkinAttendanceRows(input: CheckinAttendanceInput): CheckinAttendanceRow[] {
   const daily = input.events.filter((e) => isDailyEvent(input.modes, input.date, e));
   const eventById = new Map(daily.map((event) => [event.id, event]));
 
@@ -163,9 +164,18 @@ export async function writeCheckinAttendance(
 async function insertRows(supabase: SupabaseClient, rows: readonly CheckinAttendanceRow[]) {
   if (rows.length === 0) return { eventIds: [], studentIds: [], error: null };
 
-  const { error } = await supabase
+  const { data: inserted, error } = await supabase
     .from('attendance_records')
-    .upsert([...rows], { onConflict: 'student_id,event_id', ignoreDuplicates: true });
+    .upsert([...rows], { onConflict: 'student_id,event_id', ignoreDuplicates: true })
+    .select('event_id, student_id, status');
+  // 只回真的補進去的：本來就有紀錄的不算「變成」出席（#3475）
+  await noticeWaivedAttended(
+    supabase,
+    rows[0]!.org_id,
+    ((inserted ?? []) as Array<{ event_id: string; student_id: string; status: string }>)
+      .filter((r) => r.status === 'present')
+      .map((r) => ({ eventId: r.event_id, studentId: r.student_id })),
+  );
   return {
     eventIds: rows.map((row) => row.event_id),
     studentIds: [...new Set(rows.map((row) => row.student_id))],

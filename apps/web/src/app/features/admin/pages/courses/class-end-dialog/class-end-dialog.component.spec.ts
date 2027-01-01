@@ -87,7 +87,7 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     // 堂數制剩堂只寫堂數，沒有金額（計畫席 12-26 裁 B）
     expect(text('end-paid-after')).toContain('李品妍還剩 9 堂');
     expect(text('end-paid-after')).not.toContain('還剩 9 堂・');
-    expect(text('end-meals')).toContain('這幾天沒有別的課了');
+    expect(text('end-meals')).toContain('這幾天在這間分校沒有他的課了');
     expect(text('end-paid-after')).toContain('確認後會通知本校能處理退費的同事');
   });
 

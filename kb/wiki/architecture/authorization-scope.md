@@ -3,7 +3,7 @@ title: 授權範圍 —— 分校、職務、細部權限
 summary: 三個軸的範圍限制在建立帳號時都有收，執行時多數沒有用。這一頁記下五個可驗證的洞、補完的設計、以及 fail-closed 上線最真實的風險（既有管理員會看到空白而不是報錯）。
 category: architecture
 status: active
-updated: 2026-12-26
+updated: 2026-12-31
 tags: [architecture, authorization, campus, teacher-scope, permissions, security]
 ---
 
@@ -383,25 +383,32 @@ PostgREST 的巢狀過濾預設走 **left join**：少了 `!inner`，`classes.ca
 
 **初版對照（需要使用者確認 —— 這是職責分工，不是技術問題）**：
 
-| 權限                           | 路由                                                                                            |
-| ------------------------------ | ----------------------------------------------------------------------------------------------- |
-| `manage_courses`               | `/api/courses`、`/api/subjects`、`/api/classes`、`/api/sessions`、`/api/schools`                |
-| `manage_students`              | `/api/students`、`/api/parents`、`/api/enrollments`                                             |
-| `manage_staff`                 | `/api/staff`（建立／更新／封存）                                                                |
-| `manage_roles`                 | `/api/staff` 裡**設定 roles / permissions 的部分**（比 mount 細，見 D3）                        |
-| `basic_operations`             | `/api/attendance`、`/api/leaves`、`/api/daily-checkins`、`/api/contact-book`、`/api/class-logs` |
-| `manage_finance`               | 現況不動                                                                                        |
-| `view_reports`                 | 現況不動                                                                                        |
-| **新增** `manage_org_settings` | `PATCH /api/org/settings`（洞 1）                                                               |
+| 權限                           | 路由                                                                                              |
+| ------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `manage_courses`               | `/api/courses`、`/api/subjects`、`/api/classes`、`/api/sessions`、`/api/schools`                  |
+| `manage_students`              | `/api/students`、`/api/parents`、`/api/enrollments`                                               |
+| `manage_staff`                 | `/api/staff`（建立／更新／封存）；對象是管理員時另要 `manage_roles`（#3705，見 D3）               |
+| `manage_roles`                 | `/api/staff` 裡**設定 roles / permissions 的部分**（比 mount 細，見 D3）                          |
+| `basic_operations`             | `/api/attendance`、`/api/leaves`、`/api/daily-checkins`、`/api/contact-book`、`/api/class-logs`   |
+| `manage_finance`               | 現況不動                                                                                          |
+| `view_reports`                 | 現況不動                                                                                          |
+| **新增** `manage_org_settings` | `PATCH /api/org/settings`（洞 1）；`/api/campuses` 的寫入（#3705，收款帳戶另要 `manage_finance`） |
 
 ### D3 — `manage_roles` 比 mount 細，而且要擋自我提權
 
 建立一個員工需要 `manage_staff`；**決定他有哪些角色與權限**需要 `manage_roles`。
 兩者在同一支端點上，所以檢查在 handler 裡，不在 mount 層：
 
+- **`manage_roles` 不給任何人**（擁有者 2027-01-01，#3705）：新增或修改時要新給它就 403，擁有者送也擋；原本就有的不動、也拿得掉
 - body 帶了 `roles` 或 `permissions` → 額外要求 `manage_roles`
 - **被改的人是自己 → 一律拒絕改自己的 `roles` / `permissions`**，不論有什麼權限。
   提權的路一定要經過另一個人。
+- **對象有管理員角色**（#3705，`checkStaffTarget`）→ 改資料、停用、啟用、封存、刪除都要 `manage_roles`；
+  **對象是擁有者 → 只有本人。** 查對象角色失敗一律 500，不當成「沒有角色」。
+- 登入連結（`login-links/authorize.ts` 的 `authorizeActingAs`）：依對象角色要權限（管理員 `manage_roles`、
+  老師與機台 `manage_staff`、家長與學生 `manage_students`）、擁有者只有本人、對象的權限不能比呼叫者多、
+  對象的分校要在呼叫者範圍內。**改別人帳號的 Email**（`PUT /api/parents/:id`）走同一支。
+  改電話只在對象兼管理員時套 `checkStaffTarget`（電話不能拿來登入）。
 
 > `*` 通吃仍然存在（bootstrap 建的第一個管理員），它不受 D3 的自我提權限制影響
 > —— 它本來就有全部權限，沒有可提的。但**改自己**這條線對它一樣封死，

@@ -1,4 +1,5 @@
 import { ApplicationRef, inject } from '@angular/core';
+import { launchCoverUp } from '@core/route-transition';
 
 /** 頁內 VT 進行中時掛在 `<html>` 上；styles.css 用它決定 `.vt-seg` 的名字生不生效 */
 export const IN_PAGE_VT_ATTR = 'data-vt';
@@ -32,7 +33,8 @@ let running: Promise<void> | null = null;
  * 那個名字只在頁內 VT 期間生效（`<html data-vt>`），換頁時它不會脫離內容區單獨動。
  * 列表的 `.vt-row` 只在 `{ rows: true }`（`data-vt="rows"`）時生效。
  *
- * 不做的時候直接執行 `update`：瀏覽器不支援、分頁在背景、使用者開了「減少動態」（設計稿 Q3，照 A6）。
+ * 不做的時候直接執行 `update`：瀏覽器不支援、分頁在背景、使用者開了「減少動態」（設計稿 Q3，照 A6）、
+ * 選完身分的蓋板還蓋著（#3664）。
  */
 export interface ViewTransitionOptions {
   /**
@@ -51,6 +53,7 @@ export function injectViewTransition(): (
     if (
       typeof document.startViewTransition !== 'function' ||
       document.hidden ||
+      launchCoverUp() ||
       matchMedia('(prefers-reduced-motion: reduce)').matches
     ) {
       update();

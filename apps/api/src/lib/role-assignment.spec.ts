@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { isOwner } from './permissions';
-import { addedPermissions, checkRoleAssignment } from './role-assignment';
+import { addedPermissions, checkRoleAssignment, checkStaffTarget } from './role-assignment';
 
 const base = {
   permissions: ['manage_staff', 'manage_roles'],
@@ -19,6 +19,18 @@ describe('checkRoleAssignment', () => {
 
   it('有 manage_roles 改別人可以', () => {
     expect(checkRoleAssignment(base)).toEqual({ ok: true });
+  });
+
+  it('manage_roles 誰都給不出去，擁有者也一樣；新增與修改都擋，沒動到的不擋', () => {
+    for (const targetUserId of ['someone-else', null]) {
+      const grant = (grantedPermissions: string[]) =>
+        checkRoleAssignment({ ...base, permissions: ['*'], targetUserId, grantedPermissions });
+      expect(grant(['basic_operations', 'manage_roles'])).toMatchObject({
+        ok: false,
+        reason: 'owner-only',
+      });
+      expect(grant(['basic_operations'])).toEqual({ ok: true });
+    }
   });
 
   it('只有 manage_staff 不能指定角色或權限', () => {
@@ -203,5 +215,34 @@ describe('isOwner', () => {
     expect(isOwner(['admin'], ['*'])).toBe(true);
     expect(isOwner(['teacher'], ['*'])).toBe(false);
     expect(isOwner(['admin'], ['manage_staff'])).toBe(false);
+  });
+});
+
+describe('checkStaffTarget（#3705）', () => {
+  const t = (roles: string[], permissions: string[]) => ({ roles, permissions });
+  const input = {
+    permissions: ['manage_staff'],
+    requesterUserId: 'me',
+    targetUserId: 'other',
+    target: t(['admin'], ['manage_staff']),
+  };
+
+  it('對象有管理員角色：沒有 manage_roles → FORBIDDEN；有 → ok', () => {
+    expect(checkStaffTarget(input)).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+    expect(checkStaffTarget({ ...input, permissions: ['manage_roles'] })).toEqual({ ok: true });
+  });
+
+  it('對象是擁有者：別人有 * 也 OWNER_SELF_ONLY；本人 ok', () => {
+    const owner = { ...input, permissions: ['*'], target: t(['admin', 'teacher'], ['*']) };
+    expect(checkStaffTarget(owner)).toMatchObject({ ok: false, code: 'OWNER_SELF_ONLY' });
+    expect(checkStaffTarget({ ...owner, requesterUserId: 'other' })).toEqual({ ok: true });
+  });
+
+  it('純老師：manage_staff 就夠（mount 那層擋）', () => {
+    expect(checkStaffTarget({ ...input, target: t(['teacher'], []) })).toEqual({ ok: true });
+  });
+
+  it('改自己：不在這裡擋（角色與權限另有 checkRoleAssignment 的改自己規則）', () => {
+    expect(checkStaffTarget({ ...input, requesterUserId: 'other' })).toEqual({ ok: true });
   });
 });

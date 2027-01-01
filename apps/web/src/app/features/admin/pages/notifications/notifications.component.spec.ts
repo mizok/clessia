@@ -58,7 +58,11 @@ describe('NotificationsComponent（管理端發布）', () => {
   let allCampuses = true;
   const authStub = {
     hasPermission: (p: string) =>
-      (p === 'send_announcements' && canSend) || (p === 'all_campuses' && allCampuses),
+      p === 'send_announcements'
+        ? canSend
+        : p === 'all_campuses'
+          ? allCampuses
+          : canSend || p === 'basic_operations',
   };
 
   /**
@@ -538,13 +542,17 @@ describe('NotificationsComponent（管理端發布）', () => {
   });
 
   describe('「發送通知」權限（#1686）', () => {
-    it('沒有 send_announcements：看不到發布表單，列表照常', async () => {
+    it('普通管理員（#3705）：沒有發布公告分頁，`#publish` 落在收到的，不打發布用的 API', async () => {
       canSend = false;
       await setup([announcement()]);
       const el: HTMLElement = fixture.nativeElement;
 
+      expect(el.querySelector('[data-testid="tab-publish"]')).toBeNull();
+      expect(el.querySelector('[data-testid="tab-inbox"]')!.getAttribute('aria-current')).toBe(
+        'page',
+      );
       expect(el.querySelector('.admin-notifications__composer')).toBeNull();
-      expect(el.querySelectorAll('[data-testid="announcement"]')).toHaveLength(1);
+      expect(el.querySelectorAll('[data-testid="announcement"]')).toHaveLength(0);
     });
 
     it('有 send_announcements：發布表單在', async () => {
@@ -577,21 +585,6 @@ describe('NotificationsComponent（管理端發布）', () => {
       openViaPageAction();
 
       expect(dialog()!.open).toBe(true);
-    });
-
-    it('沒有 send_announcements：沒有入口、沒有彈窗、空狀態也沒有按鈕', async () => {
-      canSend = false;
-      await setup([]);
-
-      expect(el().querySelector('app-page-actions')).toBeNull();
-      expect(dialog()).toBeNull();
-      expect(el().querySelector('[data-testid="empty-send"]')).toBeNull();
-      expect(el().textContent).toContain('還沒有發布過公告。');
-      expect(
-        (el() as HTMLElement)
-          .querySelector('[data-testid="empty-state-illustration"]')
-          ?.getAttribute('src'),
-      ).toBe('/illustrations/empty/no-notices-256.png');
     });
 
     it('空狀態有權限也不另放「發送通知」：主按鈕只在頁首一顆', async () => {
@@ -863,6 +856,19 @@ describe('NotificationsComponent（管理端發布）', () => {
       expect(without.querySelector('[data-testid=kind]')!.textContent).toContain('系統通知');
     });
 
+    it('連結要去的頁進不去：不放「看…」，字照留；進得去的照放（#3705）', async () => {
+      canSend = false;
+      received = [
+        notification({ link: '/admin/payments' }),
+        notification({ id: 'n2', link: '/admin/leave' }),
+      ];
+      await setup();
+      const [no, yes] = qa('notification');
+      expect(no.querySelector('[data-testid=go]')).toBeNull();
+      expect(no.querySelector('p')!.textContent!.length).toBeGreaterThan(0);
+      expect(yes.querySelector('[data-testid=go]')).not.toBeNull();
+    });
+
     // #1695：家長請假的收件人就是管理員，少了這一條會退回「系統通知」
     // #1732：財務管理員收的連續請假提醒
     it('連續請假（leave_streak）：標籤「連續請假」、連結字「看明細」', async () => {
@@ -980,15 +986,6 @@ describe('NotificationsComponent（管理端發布）', () => {
       expect(fixture.nativeElement.textContent).toContain('查詢失敗，請稍後再試。');
       expect(setNotificationsUnread).not.toHaveBeenCalled();
       expect(component['headline']()).toBeNull();
-    });
-
-    it('沒有 send_announcements：分頁列照樣在，發布分頁是唯讀清單', async () => {
-      canSend = false;
-      await setup([announcement()]);
-      q('tab-publish')!.click();
-      fixture.detectChanges();
-      expect(qa('announcement')).toHaveLength(1);
-      expect(fixture.nativeElement.querySelector('app-page-actions')).toBeNull();
     });
   });
 

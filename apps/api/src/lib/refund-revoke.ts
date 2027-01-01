@@ -21,7 +21,9 @@ export type RevokeBlock =
   /** 退班時決定的（#3477）：減了帳單的要加回走補收，照收的沒東西可撤；全部加回了寫已加回（#3578 第 8 點） */
   | 'withdrawal-waive'
   | 'withdrawal-recharged'
-  | 'withdrawal-keep';
+  | 'withdrawal-keep'
+  /** 班結束後決定的（#3404）：要改走班結束名單的「改決定」，直接撤回會少抵已經補收的 */
+  | 'class-end';
 
 export const REVOKE_BLOCK_MESSAGE: Record<Exclude<RevokeBlock, 'not-found'>, string> = {
   voided: '這張已作廢',
@@ -34,6 +36,7 @@ export const REVOKE_BLOCK_MESSAGE: Record<Exclude<RevokeBlock, 'not-found'>, str
   'withdrawal-waive': '退班時減了帳單。要加回，請在上面的堂按〔補收〕',
   'withdrawal-recharged': '已加回帳單',
   'withdrawal-keep': '退班時決定照收',
+  'class-end': '班結束時的決定，要改請到班結束名單按〔改決定〕',
 };
 
 interface Meal {
@@ -77,11 +80,11 @@ export async function checkRevoke(
                      where w.refund_action_id = a.id and w.waiver_role = 'waive') as waived,
             -- 減了之後加回了沒（#3578 第 8 點）：列得出堂的看每堂都補收了沒，列不出堂的看明細加總回到 0
             ${RECHARGED_SQL} as recharged,
-            -- 退班時的決定、決定不退多繳的（#3477 PR2）不算「之後的退費」：都沒動到錢，算進來先前的退費就撤不回
+            -- 退班、班結束時的決定、決定不退多繳的（#3477 PR2）不算「之後的退費」：都沒動到錢，算進來先前的退費就撤不回
             -- （#3477 二讀）；同一筆報名退班前的退費另由 withdrawn-since 擋
             exists (select 1 from public.refund_actions b
                      where b.invoice_id = a.invoice_id and b.revoked_at is null
-                       and b.reason not in ('withdrawal_settle', 'keep_overpaid')
+                       and b.reason not in ('withdrawal_settle', 'class_end_settle', 'keep_overpaid')
                        and b.id <> a.id and b.created_at >= a.created_at) as later
        from public.refund_actions a
       where a.org_id = $1::uuid and a.invoice_id = $2::uuid and a.id = $3::uuid`,
@@ -103,6 +106,7 @@ export async function checkRevoke(
       }
     | undefined;
   if (!a) return { block: 'not-found' };
+  if (a.reason === 'class_end_settle') return { block: 'class-end' };
   if (a.reason === 'withdrawal_settle') {
     if (!a.waived) return { block: 'withdrawal-keep' };
     return { block: a.recharged ? 'withdrawal-recharged' : 'withdrawal-waive' };
@@ -323,7 +327,7 @@ export async function rechargeSessionsInTx(
 }
 
 /**
- * 退班時減了帳單的那筆整筆補收（#3477，討論席 12-27「每一種都要能改回來」）：列不出堂、沒有每堂紀錄的
+ * 退班、班結束（#3404）時減了帳單的那筆整筆補收（#3477，討論席 12-27「每一種都要能改回來」）：列不出堂、沒有每堂紀錄的
  * （堂數制、手動開的帳單只寫了負明細）才走這裡；有每堂紀錄的一堂一堂補（`rechargeSessionsInTx`）。
  * 補一筆正明細（waiver_role recharge、帶同一筆 refund_action_id），這筆的明細加起來回到 0＝補過了。
  */
@@ -345,14 +349,15 @@ export async function rechargeActionInTx(
     enrollment_id: string | null;
     left: number;
     sessions: boolean;
+    reason: string;
   }>(
-    `select a.enrollment_id,
+    `select a.enrollment_id, a.reason::text as reason,
             (select coalesce(-sum(ii.amount), 0)::int from public.invoice_items ii
               where ii.refund_action_id = a.id) as left,
             exists (select 1 from public.session_waivers w where w.refund_action_id = a.id) as sessions
        from public.refund_actions a
       where a.org_id = $1::uuid and a.invoice_id = $2::uuid and a.id = $3::uuid
-        and a.reason = 'withdrawal_settle'`,
+        and a.reason in ('withdrawal_settle', 'class_end_settle') and a.revoked_at is null`,
     [orgId, invoiceId, actionId],
   );
   const a = rows[0];
@@ -363,7 +368,13 @@ export async function rechargeActionInTx(
   const item = await db.query<{ id: string }>(
     `insert into public.invoice_items (invoice_id, enrollment_id, type, note, amount, waiver_role, refund_action_id)
      values ($1, $2, 'adjustment', $3, $4, 'recharge', $5) returning id`,
-    [invoiceId, a.enrollment_id, `補收：加回退班時減的（${input.note}）`, a.left, actionId],
+    [
+      invoiceId,
+      a.enrollment_id,
+      `補收：加回${a.reason === 'class_end_settle' ? '班結束' : '退班'}時減的（${input.note}）`,
+      a.left,
+      actionId,
+    ],
   );
   // #3519：同一堂一堂補收——補收前沒欠、補收後變欠才通知家長「帳單有更正」，去重用這筆補收明細
   const owed = owedBefore === 0 && (await owedOn(db, invoiceId)) > 0;

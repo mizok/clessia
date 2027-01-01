@@ -1,9 +1,11 @@
 import { TestBed } from '@angular/core/testing';
+import { provideRouter, Router } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { NEVER, of, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ClassSettlementsService } from '@core/class-settlements.service';
 import { InvoicesService, type RefundOptions, type RefundPlan } from '@core/invoices.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { RefundDialogComponent } from './refund-dialog.component';
@@ -105,7 +107,11 @@ describe('RefundDialogComponent（#3434）', () => {
   async function mount(
     o: RefundOptions,
     preview: RefundPlan = plan(),
-    over: { refund?: ReturnType<typeof vi.fn>; withdrawn?: unknown } = {},
+    over: {
+      refund?: ReturnType<typeof vi.fn>;
+      withdrawn?: unknown;
+      undecided?: string[];
+    } = {},
   ) {
     const service = {
       // 每次回新物件（同真的 HTTP）：重讀會讓 request 重算，抓得到「重讀把錯誤訊息清掉」
@@ -123,7 +129,14 @@ describe('RefundDialogComponent（#3434）', () => {
     await TestBed.configureTestingModule({
       imports: [RefundDialogComponent],
       providers: [
+        provideRouter([]),
         { provide: InvoicesService, useValue: service },
+        {
+          provide: ClassSettlementsService,
+          useValue: {
+            undecidedInvoices: () => of(new Map(over.undecided?.map((id) => [id, 'c1']))),
+          },
+        },
         { provide: SystemClockService, useValue: { todayTaipei: () => '2026-11-30' } },
         { provide: MessageService, useValue: { add } },
         { provide: DynamicDialogRef, useValue: { close } },
@@ -732,7 +745,9 @@ describe('RefundDialogComponent（#3434）', () => {
   });
 
   it('他不來了、退班視窗辦完：這個視窗關掉，叫帳單重讀', async () => {
-    const m = await mount(options(), plan(), { withdrawn: { due: 0, refund: 1500 } });
+    const m = await mount(options(), plan(), {
+      withdrawn: { kind: 'withdrawn', due: 0, refund: 1500 },
+    });
     await m.pick('為什麼退', '他不來了');
     m.button('開退班視窗')!.click();
     expect(m.close).toHaveBeenCalledWith('reload');
@@ -976,5 +991,21 @@ describe('RefundDialogComponent（#3434）', () => {
     expect(blank.print).not.toHaveBeenCalled();
     expect(m.add).toHaveBeenCalledWith(expect.objectContaining({ summary: '印不出退費證明' }));
     open.mockRestore();
+  });
+
+  it('班結束、這張少收或照收還沒決定：提醒到名單決定、不擋退費；別張沒決定的不寫（#3404）', async () => {
+    const m = await mount(options(), plan(), { undecided: ['inv-1'] });
+    const note = (e: HTMLElement) => e.querySelector('[data-testid="refund-class-end"]');
+    expect(note(m.el)?.textContent?.replace(/\s+/g, ' ')).toContain(
+      '這班沒上到的課、剩的堂數，請到班結束名單決定。',
+    );
+    expect(m.radios('為什麼退').length).toBeGreaterThan(0);
+    const link = note(m.el)!.querySelector('a')!;
+    expect(link.getAttribute('href')).toBe('/admin/payments/class-end?classId=c1');
+    vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    link.click();
+    expect(m.close).toHaveBeenCalled();
+    TestBed.resetTestingModule();
+    expect(note((await mount(options(), plan(), { undecided: ['inv-9'] })).el)).toBeNull();
   });
 });

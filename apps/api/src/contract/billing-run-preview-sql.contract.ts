@@ -278,6 +278,7 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
       suspendedUncounted: [],
       unscheduledClasses: [],
       periodMoves: [],
+      heldForSchedule: [],
       skipped: [],
     });
   });

@@ -45,6 +45,13 @@ export function notOpenYet(cls: ClassDays | null, period: DateRange): boolean {
   return !!cls?.opensOn && cls.opensOn > period.end;
 }
 
+/** 一筆學費從哪天起算：改方式之前開的那張（整期都在起算日以前）照報名日，其餘照 `billable_from` */
+export const billedFrom = (
+  enrollment: { readonly billable_from: string; readonly effective_from: string },
+  period: DateRange,
+): string =>
+  enrollment.billable_from <= period.end ? enrollment.billable_from : enrollment.effective_from;
+
 /**
  * 某個月的第一天到最後一天。`'2026-03'` 與 `'2026-03-01'` 都收。
  *
@@ -84,37 +91,43 @@ function daysWithin(ranges: readonly DateRange[], from: string, to: string): num
   }, 0);
 }
 
-export function prorateByDays(
-  fullAmount: number,
+/** 按天：這期算幾天、他讀幾天（`active` null＝這期完全沒讀）。開帳折算與退班視窗（#3580）同一份 */
+export function countDays(
   period: DateRange,
   active: ActiveRange,
   /** 班的起訖。分母＝這期裡班本來有上的天數，不是整個月（#3501）；null＝不看班 */
   cls: ClassDays | null = null,
   /** 他試聽的那幾天：試聽費已經收了，不算進讀的天數，總天數不變（#3489） */
   trialDays: readonly string[] = [],
-): { amount: number; note: string | null } {
+): { readonly total: number; readonly active: number | null } {
   const first = latest(period.start, cls?.start);
   const last = earliest(period.end, cls?.originalEnd);
   // 停的那段留在分母；只有本來就排到那天、結束日又在這期裡的，分母也不算（那期照原價）
   const closed = cls?.closed ?? [];
   const planned = closed.filter((r) => r.planned && r.start > first);
-  const totalDays = days(first, last) - daysWithin(planned, first, last);
+  const total = days(first, last) - daysWithin(planned, first, last);
   const from = latest(first, active.from);
   const to = earliest(last, active.to, cls?.end);
-
-  if (from > to) {
-    // 這一期完全沒讀。呼叫端看到 0 該整筆跳過，不要開一列 0 元的學費
-    return { amount: 0, note: null };
-  }
+  if (from > to) return { total, active: null };
 
   // 停的那段已經扣過，同一天兩堂試聽也只扣一次
   const trials = [...new Set(trialDays)]
     .map((day) => ({ start: day, end: day }))
     .filter((t) => daysWithin(closed, t.start, t.end) === 0);
-  const activeDays = days(from, to) - daysWithin([...closed, ...trials], from, to);
-  if (activeDays >= totalDays) {
-    return { amount: fullAmount, note: null };
-  }
+  return { total, active: days(from, to) - daysWithin([...closed, ...trials], from, to) };
+}
+
+export function prorateByDays(
+  fullAmount: number,
+  period: DateRange,
+  active: ActiveRange,
+  cls: ClassDays | null = null,
+  trialDays: readonly string[] = [],
+): { amount: number; note: string | null } {
+  const { total: totalDays, active: activeDays } = countDays(period, active, cls, trialDays);
+  // 這一期完全沒讀。呼叫端看到 0 該整筆跳過，不要開一列 0 元的學費
+  if (activeDays === null) return { amount: 0, note: null };
+  if (activeDays >= totalDays) return { amount: fullAmount, note: null };
 
   const amount = Math.round((fullAmount * activeDays) / totalDays);
   return {

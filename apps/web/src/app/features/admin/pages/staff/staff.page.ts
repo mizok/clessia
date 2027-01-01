@@ -48,10 +48,12 @@ import {
   type KioskFormDialogResult,
 } from './kiosk-form-dialog/kiosk-form-dialog.component';
 import { TeachingLogDialogComponent } from './teaching-log-dialog/teaching-log-dialog.component';
-import { PermissionDialogComponent } from './permission-dialog/permission-dialog.component';
+import { canManage, LEVEL_LABEL } from './permission-rules';
 
 // Services
 import {
+  levelOf,
+  WILDCARD_PERMISSION,
   StaffService,
   Staff,
   StaffListResponse,
@@ -118,7 +120,7 @@ interface StaffChapter {
 const ROLE_OPTIONS: RoleOption[] = [
   { value: 'admin', label: '管理員' },
   { value: 'teacher', label: '老師' },
-  { value: 'kiosk', label: '掃碼機台' },
+  { value: 'kiosk', label: '到班機台' },
 ];
 
 /**
@@ -176,12 +178,24 @@ const isKiosk = (staff: Staff) => staff.roles.includes('kiosk');
 export class StaffPage implements OnInit {
   /** 沒權限看的人，工具列與 ⋯ 都不放操作紀錄（#3394） */
   private readonly canViewAuditLog = inject(AuthService).hasPermission(AUDIT_LOG_PERMISSION);
-  /** 這一頁的主要行動。**寫成 readonly property 不是模板裡的物件字面量** ——
+  /** 管理員的帳號只有擁有者能動；其他人的那幾列只看得到、不給動作（#3705） */
+  private readonly auth = inject(AuthService);
+  private readonly iAmOwner = this.auth.hasPermission(WILDCARD_PERMISSION);
+  /** 這一頁的主要行動；不是擁有者只開得了老師，機台在旁邊的「⋯」。
+   *  **寫成 readonly property 不是模板裡的物件字面量** ——
    *  字面量每輪變更偵測都會產生新物件，讓 signal input 每次都判定為「變了」。 */
-  protected readonly primaryAction: PageAction = { label: '新增人員', icon: 'pi pi-plus' };
+  protected readonly primaryAction: PageAction = {
+    label: this.iAmOwner ? '新增人員' : '新增老師',
+    icon: 'pi pi-plus',
+  };
+  protected readonly canManage = (staff: Staff) =>
+    canManage({ userId: this.auth.user()?.id, isOwner: this.iAmOwner }, staff);
+  /** 管理員那一列寫的級別；對不上普通、高級就是還沒選 */
+  protected levelText(staff: Staff): string {
+    const level = levelOf(staff.permissions);
+    return level ? LEVEL_LABEL[level] : '還沒選權限';
+  }
 
-  /** 新增人員要 manage_staff（API 寫入門檻） */
-  protected readonly canManageStaff = inject(AuthService).hasPermission('manage_staff');
   private readonly setupProgress = inject(SetupProgressService);
   /** 「看建置順序」只在建置還沒完成時給：這步可略過、略過後機構可能已完成，完成後「開始使用」就不存在（擁有者 12-11） */
   protected readonly setupOpen = computed(() => this.setupProgress.complete() !== true);
@@ -303,7 +317,7 @@ export class StaffPage implements OnInit {
     const defs: [StaffChapterKey, string, number][] = [
       ['admin', '管理員', by.admin],
       ['teacher', '老師', by.teacher],
-      ['kiosk', '掃碼機台', by.kiosk],
+      ['kiosk', '到班機台', by.kiosk],
       ['inactive', hasArchived ? '停用與封存' : '已停用', inactiveTally],
     ];
     return defs
@@ -390,21 +404,10 @@ export class StaffPage implements OnInit {
     const staff = this.selectedStaff();
     if (!staff) return [];
     const kiosk = isKiosk(staff);
+    const manage = this.canManage(staff);
     const items: MenuItem[] = [
-      {
-        label: '編輯',
-        icon: 'pi pi-pencil',
-        command: () => (kiosk ? this.openKioskDialog(staff) : this.openEditDialog(staff)),
-      },
-      // A6 `staff.html:189`：管理員才有權限設定
-      ...(staff.roles.includes('admin')
-        ? [
-            {
-              label: '權限設定',
-              icon: 'pi pi-shield',
-              command: () => this.openPermissions(staff),
-            },
-          ]
+      ...(manage
+        ? [{ label: '編輯', icon: 'pi pi-pencil', command: () => this.openEdit(staff) }]
         : []),
       // 機台不上課
       ...(kiosk
@@ -416,6 +419,9 @@ export class StaffPage implements OnInit {
               command: () => this.openTeachingLog(staff),
             },
           ]),
+    ];
+    if (!manage) return items;
+    items.push(
       {
         label: '產生登入連結',
         icon: 'pi pi-qrcode',
@@ -423,7 +429,7 @@ export class StaffPage implements OnInit {
         command: () => this.issueLoginLink(staff),
       },
       { separator: true },
-    ];
+    );
     // 機構擁有者（12-05）：API 擋停用、封存（OWNER_IMMUTABLE），選單直接說，不給按了才被拒
     if (staff.isOwner) {
       items.push({ label: '機構擁有者不能停用或封存', icon: 'pi pi-lock', disabled: true });
@@ -726,22 +732,6 @@ export class StaffPage implements OnInit {
       });
   }
 
-  /** 「權限 N 項」與「⋯ → 權限設定」（#1314 ST2）：存了就重抓列表 */
-  protected openPermissions(staff: Staff): void {
-    this.dialogService
-      .open(PermissionDialogComponent, {
-        // A6 sheet 是 `.acset.fdlg`：寬 520（staff.html:199）＝ --dlg-w-md
-        width: 'var(--dlg-w-md)',
-        modal: true,
-        showHeader: false,
-        appendTo: this.overlayContainer || 'body',
-        data: { staff },
-      })
-      ?.onClose.subscribe((result) => {
-        if (result) this.loadStaff({ rows: true });
-      });
-  }
-
   /**
    * `?open=<人員 id>`：家長那邊的「也是人員」連過來，直接打開那一位（#2920）。
    * 打開後把參數拿掉，重新整理不會再開一次；查不到（含範圍外）就只停在列表
@@ -752,7 +742,9 @@ export class StaffPage implements OnInit {
     void this.router.navigate([], { queryParams: { open: null }, replaceUrl: true });
     // 表單的分校、科目選項是開的那一刻帶進去的：先等它們回來，不然選單是空的
     forkJoin([this.staffService.get(id), optionsReady]).subscribe({
-      next: ([res]) => this.openEdit(res.data),
+      next: ([res]) => {
+        if (this.canManage(res.data)) this.openEdit(res.data);
+      },
       error: () => {},
     });
   }
@@ -771,7 +763,7 @@ export class StaffPage implements OnInit {
 
   /** 頁面的「⋯」：現況有、A6 沒畫的「新增掃碼機台」收在這裡 */
   protected readonly pageMenuItems: MenuItem[] = [
-    { label: '新增掃碼機台', icon: 'pi pi-qrcode', command: () => this.openKioskDialog() },
+    { label: '新增到班機台', icon: 'pi pi-qrcode', command: () => this.openKioskDialog() },
   ];
   /**
    * 手機（<640）的「⋯」：灰帶上的時鐘鈕在手機收進來，不另佔一行（同學生頁，#3111）。

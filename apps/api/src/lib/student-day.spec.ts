@@ -12,6 +12,7 @@ import { buildStudentDay, type StudentDayInput } from './student-day';
  */
 
 const base: StudentDayInput = {
+  studentId: 'st',
   date: '2026-10-01',
   enrollments: [
     {
@@ -22,6 +23,7 @@ const base: StudentDayInput = {
       effectiveFrom: '2026-09-01',
       effectiveTo: null,
       pauses: [],
+      classEnd: null,
     },
     {
       classId: 'eng',
@@ -31,6 +33,7 @@ const base: StudentDayInput = {
       effectiveFrom: '2026-09-01',
       effectiveTo: null,
       pauses: [],
+      classEnd: null,
     },
   ],
   sessions: [
@@ -41,6 +44,7 @@ const base: StudentDayInput = {
       startTime: '16:00:00',
       endTime: '17:30:00',
       status: 'scheduled',
+      attendeeIds: null,
     },
     {
       sessionId: 's-math',
@@ -49,6 +53,7 @@ const base: StudentDayInput = {
       startTime: '14:00:00',
       endTime: '15:30:00',
       status: 'scheduled',
+      attendeeIds: null,
     },
   ],
   records: [],
@@ -85,6 +90,7 @@ describe('buildStudentDay', () => {
           effectiveFrom: '2026-10-02',
           effectiveTo: null,
           pauses: [],
+          classEnd: null,
         },
         {
           classId: 'eng',
@@ -94,6 +100,7 @@ describe('buildStudentDay', () => {
           effectiveFrom: '2026-09-01',
           effectiveTo: '2026-09-30',
           pauses: [],
+          classEnd: null,
         },
       ],
     });
@@ -161,6 +168,7 @@ describe('buildStudentDay', () => {
             startTime: '16:00:00',
             endTime: null,
             status: 'cancelled',
+            attendeeIds: null,
           },
           {
             classId: 'math',
@@ -168,6 +176,7 @@ describe('buildStudentDay', () => {
             startTime: '14:00:00',
             endTime: null,
             status: 'scheduled',
+            attendeeIds: null,
           },
           {
             classId: 'eng',
@@ -175,6 +184,7 @@ describe('buildStudentDay', () => {
             startTime: '16:00:00',
             endTime: null,
             status: 'scheduled',
+            attendeeIds: null,
           },
         ],
       });
@@ -198,6 +208,7 @@ describe('buildStudentDay', () => {
             effectiveFrom: '2026-09-01',
             effectiveTo: '2026-10-02',
             pauses: [],
+            classEnd: null,
           },
         ],
         upcoming: [
@@ -207,6 +218,7 @@ describe('buildStudentDay', () => {
             startTime: '14:00:00',
             endTime: null,
             status: 'scheduled',
+            attendeeIds: null,
           },
         ],
       });
@@ -224,6 +236,7 @@ describe('buildStudentDay', () => {
             startTime: '14:00:00',
             endTime: null,
             status: 'scheduled',
+            attendeeIds: null,
           },
         ],
       });

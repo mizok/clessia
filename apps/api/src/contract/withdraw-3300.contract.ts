@@ -28,6 +28,8 @@ if ((!URL || !KEY || !DB) && process.env['CONTRACT_REQUIRED']) {
     '[contract] CONTRACT_REQUIRED 但沒有 SUPABASE_URL／SUPABASE_SERVICE_ROLE_KEY／DATABASE_URL',
   );
 }
+/** 沒停過權的人（#3580） */
+const NO_PAUSE = { suspended: 0, handled: 0 };
 const run = URL && KEY && DB ? describe : describe.skip;
 
 const pool = DB ? new Pool({ connectionString: DB }) : null;
@@ -343,25 +345,17 @@ run('退班結算（#3300）', () => {
     return e;
   };
 
-  it('權限：沒有財務管理的看不到試算、退不了班，停權、恢復也要（R47）；改狀態的入口不收退班', async () => {
+  it('權限：沒有財務管理的看不到試算、退不了班，停權、恢復也要（R47）', async () => {
     const e = await term();
     ctx.permissions = PERMISSIONS.filter((p) => p !== 'manage_finance');
     expect(await quote(e)).toMatchObject({ status: 403, error: 'FINANCE_REQUIRED' });
     expect(await withdraw(e, { lastDay: day })).toMatchObject({ status: 403 });
-    const setStatus = async (status: string) => {
-      const res = await send(`/api/enrollments/${e}/status`, 'PATCH', { status, notes: '出國' });
-      return { status: res.status, error: ((await res.json()) as { error?: string }).error };
-    };
     const suspend = () => send(`/api/enrollments/${e}/suspension`, 'POST', { reason: '出國' });
     expect((await suspend()).status).toBe(403);
     expect((await send(`/api/enrollments/${e}/suspension`, 'GET')).status).toBe(403);
     expect(await statusOf('enrollments', e)).toBe('active');
 
-    // 停權中的也恢復不了（R47）；只有財務管理就兩個都可以，不用學生管理。退班一律走退班端點
-    for (const status of ['withdrawal', 'suspended', 'active']) {
-      expect((await setStatus(status)).status, status).toBe(400);
-    }
-    expect(await statusOf('enrollments', e)).toBe('active');
+    // 停權中的也恢復不了（R47）；只有財務管理就兩個都可以，不用學生管理
     ctx.permissions = ['manage_finance'];
     expect((await suspend()).status).toBe(200);
     ctx.permissions = PERMISSIONS.filter((p) => p !== 'manage_finance');
@@ -370,8 +364,6 @@ run('退班結算（#3300）', () => {
     expect(await statusOf('enrollments', e)).toBe('suspended');
     ctx.permissions = ['manage_finance'];
     expect((await resume()).status).toBe(200);
-    // 標失效不是錢的事，照舊看學生管理
-    expect((await setStatus('void')).status).toBe(403);
     expect(await statusOf('enrollments', e)).toBe('active');
     // 恢復時補開的帳單不在這條要驗的範圍
     await q('delete from invoices where org_id = $1', [ctx.orgId]);
@@ -408,7 +400,7 @@ run('退班結算（#3300）', () => {
       await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
       await q('update classes set start_date = $2 where id = $1', [fx.math, ago(20)]);
       expect((await quote(e)).data.invoices).toEqual([
-        expect.objectContaining({ id, usage: { used: 21, total: 61, unit: 'day' } }),
+        expect.objectContaining({ id, usage: { used: 21, total: 61, unit: 'day', ...NO_PAUSE } }),
       ]);
     } finally {
       await q('update classes set start_date = null where id = $1', [fx.math]);
@@ -425,7 +417,7 @@ run('退班結算（#3300）', () => {
     expect(r.data.invoices).toEqual([
       expect.objectContaining({
         id,
-        usage: { used: 2, total: 2, unit: 'session' },
+        usage: { used: 2, total: 2, unit: 'session', ...NO_PAUSE },
         maxWaive: 4000,
         laterSessions: 0,
       }),
@@ -460,7 +452,7 @@ run('退班結算（#3300）', () => {
       const id = await termBill(e, 5000);
       await endClass(at(8));
       expect(await open(e)).toEqual({
-        [id]: { used: 3, total: 5, unit: 'session' },
+        [id]: { used: 3, total: 5, unit: 'session', ...NO_PAUSE },
       });
     });
 
@@ -470,7 +462,7 @@ run('退班結算（#3300）', () => {
       const id = await termBill(e, 5000);
       await endClass(at(8));
       expect(await open(e)).toEqual({
-        [id]: { used: 41, total: 81, unit: 'day' },
+        [id]: { used: 41, total: 81, unit: 'day', ...NO_PAUSE },
       });
     });
 
@@ -480,7 +472,7 @@ run('退班結算（#3300）', () => {
       await endClass(at(8));
       const id = await termBill(e, 4000);
       expect(await open(e)).toEqual({
-        [id]: { used: 3, total: 4, unit: 'session' },
+        [id]: { used: 3, total: 4, unit: 'session', ...NO_PAUSE },
       });
     });
 
@@ -490,7 +482,7 @@ run('退班結算（#3300）', () => {
       await endClass(at(8));
       const id = await termBill(e, 4900);
       expect(await open(e)).toEqual({
-        [id]: { used: 41, total: 49, unit: 'day' },
+        [id]: { used: 41, total: 49, unit: 'day', ...NO_PAUSE },
       });
     });
 
@@ -503,8 +495,8 @@ run('退班結算（#3300）', () => {
       const second = await termBill(e, 5000);
       await endClass(at(8));
       expect(await open(e)).toEqual({
-        [first]: { used: 3, total: 6, unit: 'session' },
-        [second]: { used: 3, total: 5, unit: 'session' },
+        [first]: { used: 3, total: 6, unit: 'session', ...NO_PAUSE },
+        [second]: { used: 3, total: 5, unit: 'session', ...NO_PAUSE },
       });
     });
 
@@ -516,7 +508,7 @@ run('退班結算（#3300）', () => {
       const id = await termBill(e, 5000);
       await endClass(at(8));
       expect(await open(e)).toEqual({
-        [id]: { used: 3, total: 5, unit: 'session' },
+        [id]: { used: 3, total: 5, unit: 'session', ...NO_PAUSE },
       });
     });
 
@@ -531,7 +523,7 @@ run('退班結算（#3300）', () => {
       expect(res.status).toBe(200);
       await endClass(at(8));
       expect(await open(e)).toEqual({
-        [id]: { used: 3, total: 5, unit: 'session' },
+        [id]: { used: 3, total: 5, unit: 'session', ...NO_PAUSE },
       });
     });
   });
@@ -844,8 +836,9 @@ run('退班結算（#3300）', () => {
         const months: string[] = [];
         for (let m = `${ago(60).slice(0, 7)}-01`; m <= day;) {
           months.push(m);
-          // 每個月排一堂（報名那天以前的不算）；沒有課的月不列，另外一則測
-          await mark(fx.math, m < ago(60) ? ago(60) : m, 'present');
+          // 每個月排一堂（報名那天以前的不算）；沒有課的月不列，另外一則測。
+          // 排在 00:00：試算看現在幾點，排 10:00 的話每月 1 號早上那堂還沒上到、那個月就不列（#3713）
+          await mark(fx.math, m < ago(60) ? ago(60) : m, 'present', 0);
           const next = new Date(`${m}T00:00:00Z`);
           next.setUTCMonth(next.getUTCMonth() + 1);
           m = next.toISOString().slice(0, 10);
@@ -1124,7 +1117,8 @@ run('退班結算（#3300）', () => {
     const first = `${day.slice(0, 7)}-01`;
     const e = await enroll(fx.math, first, 'active', 'monthly');
     expect((await quote(e)).data.unbilled).toEqual([]);
-    await mark(fx.math, first, 'present');
+    // 00:00 那堂：今天是 1 號時，任何時間都已經開始（#3713）
+    await mark(fx.math, first, 'present', 0);
     expect((await quote(e)).data.unbilled).toMatchObject([{ periodMonth: first }]);
   });
 
@@ -1475,7 +1469,7 @@ run('退班結算（#3300）', () => {
     const d = (n: number) => addDaysToDateString(day, n);
     await mark(fx.art, d(5), 'on_leave');
     // 4、7 天後只在別校有課：4 天後的餐訂在這校（照列），7 天後的訂在別校（不動）。
-    // 9、10 天後的餐記在別校：9 天後這校有美術課，人會來（不動）；10 天後哪一校都沒課（照列）
+    // 9、10 天後的餐記在別校：由那校決定，那天有沒有課都不動（#3764）
     const campus = await one("insert into campuses (org_id, name) values ($1, '分校')", [
       ctx.orgId,
     ]);
@@ -1522,7 +1516,6 @@ run('退班結算（#3300）', () => {
       { date: ago(3), unitPrice: 80, invoiceId: mealBill },
       { date: d(4), unitPrice: 80, invoiceId: null },
       { date: d(6), unitPrice: 80, invoiceId: null },
-      { date: d(10), unitPrice: 80, invoiceId: null },
       { date: d(11), unitPrice: 0, invoiceId: null }, // 不收費的也列（#3468）
     ]);
     expect(await withdraw(e, { lastDay: ago(5), cancelMeals: [ago(3), d(5)] })).toMatchObject({
@@ -1531,7 +1524,7 @@ run('退班結算（#3300）', () => {
     });
     expect(await withdraw(e, { lastDay: ago(5), cancelMeals: [ago(3)] })).toMatchObject({
       status: 200,
-      data: { due: 240, refund: 0 }, // 4、6、10 天後沒勾，之後照收；11 天後不收費
+      data: { due: 160, refund: 0 }, // 4、6 天後沒勾，之後照收；11 天後不收費；別校的不算進來
     });
     expect((await invoiceOf(mealBill)).total).toBe(80);
     expect(
@@ -1798,6 +1791,19 @@ run('退班結算（#3300）', () => {
   const monthOf = (date: string) => `${date.slice(0, 7)}-01`;
   const unbilledSessions = (plan: any) =>
     Object.fromEntries(plan.unbilled.map((u: any) => [u.periodMonth, u.billedSessions]));
+  /**
+   * 這班的課排到月底（`classes.sessions_through`）。只排今天的課的話，離月底 7 天以上
+   * 會被當成後面還沒排、數不出堂數（`OPEN_ENDED_DAYS`），每月 1–24 號都是空值（#3713）
+   */
+  const scheduledThroughMonthEnd = async <T>(klass: string, run: () => Promise<T>) => {
+    const end = addDaysToDateString(monthOf(addDaysToDateString(monthOf(day), 31)), -1);
+    await q('update classes set sessions_through = $2 where id = $1', [klass, end]);
+    try {
+      return await run();
+    } finally {
+      await q('update classes set sessions_through = null where id = $1', [klass]);
+    }
+  };
   const openedSessions = (e: string) =>
     q<{ period_month: string; billed_sessions: number | null }>(
       `select ii.period_month::text as period_month, ii.billed_sessions from invoice_items ii
@@ -1805,33 +1811,34 @@ run('退班結算（#3300）', () => {
       [e],
     );
 
-  it('billed_sessions：下午退班、選「剩下的不上了」，晚上那堂不算（選上完才算）；當場開的明細記同一個數', async () => {
-    const e = await enroll(fx.math, monthOf(day), 'active', 'monthly');
-    await mark(fx.math, day, 'present', 10);
-    await mark(fx.math, day, 'present', 19);
-    const month = monthOf(day);
-    expect(unbilledSessions(await planAt(e, '12:00'))).toEqual({ [month]: 1 });
-    expect(unbilledSessions(await planAt(e, '12:00', { finishToday: true }))).toEqual({
-      [month]: 2,
-    });
-    const { withdrawWithSettlement } = await import('../lib/withdraw-settlement');
-    expect(
-      await withdrawWithSettlement(pool!, {
-        orgId: ctx.orgId,
-        userId: ctx.userId,
-        enrollmentId: e,
-        today: day,
-        now: '12:00',
-        lastDay: day,
-        reason: '不上了',
-        invoices: [],
-        unbilled: [{ periodMonth: month, billingPeriodId: null, amount: 1000 }],
-        keepNote: null,
-        cancelMeals: [],
-      }),
-    ).toMatchObject({ ok: true, due: 1000 });
-    expect(await openedSessions(e)).toEqual([{ period_month: month, billed_sessions: 1 }]);
-  });
+  it('billed_sessions：下午退班、選「剩下的不上了」，晚上那堂不算（選上完才算）；當場開的明細記同一個數', () =>
+    scheduledThroughMonthEnd(fx.math, async () => {
+      const e = await enroll(fx.math, monthOf(day), 'active', 'monthly');
+      await mark(fx.math, day, 'present', 10);
+      await mark(fx.math, day, 'present', 19);
+      const month = monthOf(day);
+      expect(unbilledSessions(await planAt(e, '12:00'))).toEqual({ [month]: 1 });
+      expect(unbilledSessions(await planAt(e, '12:00', { finishToday: true }))).toEqual({
+        [month]: 2,
+      });
+      const { withdrawWithSettlement } = await import('../lib/withdraw-settlement');
+      expect(
+        await withdrawWithSettlement(pool!, {
+          orgId: ctx.orgId,
+          userId: ctx.userId,
+          enrollmentId: e,
+          today: day,
+          now: '12:00',
+          lastDay: day,
+          reason: '不上了',
+          invoices: [],
+          unbilled: [{ periodMonth: month, billingPeriodId: null, amount: 1000 }],
+          keepNote: null,
+          cancelMeals: [],
+        }),
+      ).toMatchObject({ ok: true, due: 1000 });
+      expect(await openedSessions(e)).toEqual([{ period_month: month, billed_sessions: 1 }]);
+    }));
 
   it('billed_sessions：報名自己的結束日已經過了、又選更晚的最後上課日——只數到原本的結束日（同上了幾堂的上限）', async () => {
     const prev = monthOf(addDaysToDateString(monthOf(day), -1));
@@ -1847,23 +1854,24 @@ run('退班結算（#3300）', () => {
     });
   });
 
-  it('billed_sessions：調課照整批開帳——上個月底那堂調到這個月，算在上個月', async () => {
-    const month = monthOf(day);
-    const prevEnd = addDaysToDateString(month, -1);
-    const prev = monthOf(prevEnd);
-    const e = await enroll(fx.math, prev, 'active', 'monthly');
-    await mark(fx.math, addDaysToDateString(month, -20), 'present', 10);
-    // 原本上個月最後一天的課，調到今天早上 8 點
-    const moved = await mark(fx.math, day, 'present', 8);
-    await q(
-      `insert into schedule_changes (org_id, session_id, change_type, operation_source, original_session_date)
+  it('billed_sessions：調課照整批開帳——上個月底那堂調到這個月，算在上個月', () =>
+    scheduledThroughMonthEnd(fx.math, async () => {
+      const month = monthOf(day);
+      const prevEnd = addDaysToDateString(month, -1);
+      const prev = monthOf(prevEnd);
+      const e = await enroll(fx.math, prev, 'active', 'monthly');
+      await mark(fx.math, addDaysToDateString(month, -20), 'present', 10);
+      // 原本上個月最後一天的課，調到今天早上 8 點
+      const moved = await mark(fx.math, day, 'present', 8);
+      await q(
+        `insert into schedule_changes (org_id, session_id, change_type, operation_source, original_session_date)
        values ($1, $2, 'reschedule', 'single', $3)`,
-      [ctx.orgId, moved, prevEnd],
-    );
-    await mark(fx.math, day, 'present', 10);
-    // 直接數課表日期會是上個月 1、這個月 2
-    expect(unbilledSessions(await planAt(e, '12:00'))).toEqual({ [prev]: 2, [month]: 1 });
-  });
+        [ctx.orgId, moved, prevEnd],
+      );
+      await mark(fx.math, day, 'present', 10);
+      // 直接數課表日期會是上個月 1、這個月 2
+      expect(unbilledSessions(await planAt(e, '12:00'))).toEqual({ [prev]: 2, [month]: 1 });
+    }));
 
   it('billed_sessions：月中才開始收的，那個月開始收之前的課不算（只數開始收之後的）', async () => {
     const prev = monthOf(addDaysToDateString(monthOf(day), -1));
@@ -2108,7 +2116,7 @@ run('退班結算（#3300）', () => {
       expect(await rowOf(e)).toMatchObject({ effectiveTo: null, scheduledWithdrawal: null });
       expect(await schedule(e, { cancelMeals: [d(9)] })).toMatchObject({
         status: 200,
-        data: { shortBilledTo: null },
+        data: { shortBilled: [] },
       });
 
       expect(await rowOf(e)).toEqual({
@@ -2181,17 +2189,19 @@ run('退班結算（#3300）', () => {
       const later = addDaysToDateString(day, 20);
       const sooner = addDaysToDateString(day, 3);
       expect(await schedule(e, { lastDay: sooner })).toMatchObject({
-        data: { shortBilledTo: null },
+        data: { shortBilled: [] },
       });
-      expect(await schedule(e)).toMatchObject({ data: { shortBilledTo: null } });
-      await termBill(e, 1000);
+      expect(await schedule(e)).toMatchObject({ data: { shortBilled: [] } });
       expect(await schedule(e, { lastDay: later })).toMatchObject({
-        data: { shortBilledTo: LAST },
+        data: { shortBilled: [{ periodLabel: '這一期', billedTo: LAST }] },
       });
       expect(await rowOf(e)).toMatchObject({ effectiveTo: later });
-      // 往前改再取消：更早那次預定少開的還是要提醒
+      // 往前改再取消：後面那段還沒講過，那張還是只算到 LAST（#3755）
       await schedule(e, { lastDay: sooner });
-      expect(await cancel(e)).toMatchObject({ status: 200, data: { shortBilledTo: LAST } });
+      expect(await cancel(e)).toMatchObject({
+        status: 200,
+        data: { shortBilled: [{ periodLabel: '這一期', billedTo: LAST }] },
+      });
       expect(await rowOf(e)).toEqual({
         status: 'active',
         effectiveTo: original,
@@ -2208,7 +2218,7 @@ run('退班結算（#3300）', () => {
         `update invoices set voided_at = now(), voided_by = $2, void_reason = '開錯' where id = $1`,
         [wrong, ctx.userId],
       );
-      expect(await cancel(e)).toMatchObject({ status: 200, data: { shortBilledTo: null } });
+      expect(await cancel(e)).toMatchObject({ status: 200, data: { shortBilled: [] } });
     });
 
     it('那天過了：自動退班、通知管得到這間分校的財務管理；再跑一次不重複', async () => {
@@ -2312,8 +2322,8 @@ run('退班結算（#3300）', () => {
       expect(data).toMatchObject({ lastDay: LAST, maxDay: AFTER, scheduled: { due: true } });
       expect(data.invoices.map((i: { id: string; usage: object }) => [i.id, i.usage])).toEqual(
         expect.arrayContaining([
-          [before, { used: 4, total: 5, unit: 'session' }],
-          [during, { used: 4, total: 4, unit: 'session' }],
+          [before, { used: 4, total: 5, unit: 'session', ...NO_PAUSE }],
+          [during, { used: 4, total: 4, unit: 'session', ...NO_PAUSE }],
         ]),
       );
       // 20 天後那堂在預定那天之後：預定期間報名結束日是預定那天，一樣要列出來
@@ -2360,7 +2370,7 @@ run('退班結算（#3300）', () => {
         expect(r.data.invoices).toEqual([
           expect.objectContaining({
             id,
-            usage: { used: 4, total: 5, unit: 'session' },
+            usage: { used: 4, total: 5, unit: 'session', ...NO_PAUSE },
             laterSessions: 0,
           }),
         ]);
@@ -2416,7 +2426,7 @@ run('退班結算（#3300）', () => {
         vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${later}T12:00:00+08:00`) });
         const r = await quote(e, `?lastDay=${later}`);
         expect(r.data.invoices).toEqual([
-          expect.objectContaining({ id, usage: { used: 49, total: 81, unit: 'day' } }),
+          expect.objectContaining({ id, usage: { used: 49, total: 81, unit: 'day', ...NO_PAUSE } }),
         ]);
       } finally {
         await q('update classes set end_date = null where id = $1', [fx.math]);
@@ -2547,7 +2557,7 @@ run('退班結算（#3300）', () => {
       expect((await ask(e)).data.mealsAfter.map((m: any) => m.date)).toEqual([d(1)]);
     });
 
-    it('同一天兩校都有課（#3468）：餐訂在停權那校 → 列；訂在另一校 → 不列', async () => {
+    it('同一天兩校都有課（#3468）：餐訂在停權那校 → 列；訂在另一校 → 不列，那天哪裡都沒課也一樣（#3764）', async () => {
       const e = await term();
       const campus = await one("insert into campuses (org_id, name) values ($1, '停權分校')", [
         ctx.orgId,
@@ -2563,10 +2573,11 @@ run('退班結算（#3300）', () => {
         await mark(far, d(n), 'on_leave');
         await meal(d(n));
       }
-      await q('update meal_records set campus_id = $2 where org_id = $1 and meal_date = $3', [
+      await meal(d(3));
+      await q('update meal_records set campus_id = $2 where org_id = $1 and meal_date = any($3)', [
         ctx.orgId,
         campus,
-        d(2),
+        [d(2), d(3)],
       ]);
       expect((await ask(e)).data.mealsAfter.map((m: any) => m.date)).toEqual([d(1)]);
     });

@@ -23,13 +23,13 @@ export class UserSettingsService {
   private readonly url = `${environment.apiUrl}/api/me/settings`;
   private cached$: Observable<UserSettings> | null = null;
 
-  /** 最後一次讀到／存好的；還沒讀是 null */
+  /** 最後一次讀到／存好的；還沒讀到、讀失敗是 null（跟「讀到了、什麼都沒設」的 `{}` 分得開） */
   readonly settings = signal<UserSettings | null>(null);
 
   get(): Observable<UserSettings> {
     this.cached$ ??= this.http.get<UserSettings>(this.url).pipe(
-      catchError(() => of({} as UserSettings)),
       tap((s) => this.settings.set(s)),
+      catchError(() => of({} as UserSettings)),
       shareReplay(1),
     );
     return this.cached$;

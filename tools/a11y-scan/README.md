@@ -18,3 +18,4 @@ node tools/a11y-scan/scan.mjs [--check | --write-baseline]   # 報告落在 tmp/
 - `meta-viewport`（`maximum-scale=1`）是 #1867 使用者 10-22 裁的取捨，axe 只給 moderate，不擋。
 - `keyboard.mjs`：只用鍵盤走帳戶／分校／手機底部列 ☰（側邊抽屜）／鈴鐺／四個對話框（Enter 開、Esc 關、焦點回觸發鈕）與帳單列的「詳情」；CI 同一個 job，任何一項沒過就紅。
 - 對話框焦點回觸發鈕由 `core/dialog-focus-return.ts` 全域處理（PrimeNG DynamicDialog 關閉後焦點會掉到 body）。
+- `walk-levels.mjs`：不是 axe。普通、高級各把管理端每一頁走一遍（停在哪、看得到的連結進不進得去、API 有沒有被擋），印出貼 PR 的對照表（#3705）。改分級或加頁時跑；不在 CI。用法見檔頭。

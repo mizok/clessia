@@ -102,7 +102,7 @@ const AREAS = [
   {
     name: '分校',
     pages: ['admin/campuses'],
-    routes: ['campuses'],
+    routes: ['campuses', 'campus-attendance-mode'],
     specs: ['admin/system/campuses.md', 'admin/system/campus-classrooms.md'],
   },
   {
@@ -213,7 +213,8 @@ const AREAS = [
     pages: ['admin/meals', 'parent/meals'],
     // 跟「計費」共用 `meals`（同「繳費」那段的先例）：admin/meals 打的就是它。
     // 家長端的 /api/me/meals 掛在 `me` 底下（routes/me.ts），由儀表板認領，不重複算
-    routes: ['meals'],
+    // `meals-today`：今天誰訂了便當的唯讀名單（#3705 D），畫面在儀表板
+    routes: ['meals', 'meals-today'],
     specs: ['admin/finance/meals.md', 'parent/meals.md'],
   },
   {
@@ -232,7 +233,14 @@ const AREAS = [
     // 否則「已掛載 API」會膨脹成「這頁碰過幾張表」，失去「這區接通了沒有」的意義。
     name: '繳費',
     // admin/cancelled-unmade（#3472）：停課沒補課，月繳／期繳的學生退錢或不退 → @core/cancelled-unmade.service
-    pages: ['admin/payments', 'admin/fee-templates', 'parent/payments', 'admin/cancelled-unmade'],
+    // admin/class-settle（#3404）：班結束後少收或照收 → @core/class-settlements.service
+    pages: [
+      'admin/payments',
+      'admin/fee-templates',
+      'parent/payments',
+      'admin/cancelled-unmade',
+      'admin/class-settle',
+    ],
     // leave-streaks（#1732）：連續請假可不收費的提醒，帳單頁與學生檔案帳單章讀它（設計稿在這區）
     routes: [
       'fee-templates',
@@ -241,9 +249,12 @@ const AREAS = [
       'invoices',
       'leave-streaks',
       'cancelled-unmade',
+      'class-settlements',
     ],
     specs: [
       'admin/finance/payments.md',
+      'admin/finance/class-end.md',
+      'admin/finance/cancelled-unmade.md',
       'admin/finance/fee-templates.md',
       'admin/finance/leave-streak-waiver.md',
       'parent/payments.md',

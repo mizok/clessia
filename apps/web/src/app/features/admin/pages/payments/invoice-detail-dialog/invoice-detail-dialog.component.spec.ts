@@ -64,7 +64,10 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
         {
           provide: InvoicesService,
           // 詳情回應跟著狀態走（打開後畫面用的是這一份）
-          useValue: { get: vi.fn(() => of({ data: { ...invoice, ...over } })), voidInvoice },
+          useValue: {
+            get: vi.fn(() => of({ data: { shortBilled: [], ...invoice, ...over } })),
+            voidInvoice,
+          },
         },
         { provide: DialogService, useValue: { open } },
         { provide: DynamicDialogRef, useValue: { close: closeRef } },
@@ -93,6 +96,34 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     mount({ status: 'void', voidedAt: '2026-12-31T16:30:00Z', voidReason: '開錯' });
     const c = TestBed.createComponent(InvoiceDetailDialogComponent).componentInstance as any;
     expect(c.voidedSummary()).toBe('2027-01-01 00:30 作廢 · 理由：開錯');
+  });
+
+  it('開帳時預定退班的學費：明細寫只算到哪天，列印給家長的那份不寫（#3755）', () => {
+    const items = ['a', 'b'].map((id) => ({
+      id,
+      type: 'tuition',
+      amount: 1500,
+      enrollmentId: `e-${id}`,
+      note: null,
+      className: '國三英文',
+      periodMonth: '2026-10-01',
+    }));
+    const { el, fixture } = mount({
+      items: items as never,
+      shortBilled: [{ itemId: 'a', billedTo: '2026-10-15' }],
+    } as never);
+    const line = '開這張帳單時，王小明預定上到 10/15，所以只算到那天。';
+    expect(
+      [...el.querySelectorAll('[data-testid="billed-to"]')].map((x) => x.textContent!.trim()),
+    ).toEqual([line]);
+    const print = el.querySelector('.print-doc')!;
+    expect(print.textContent).toContain('國三英文');
+    expect(print.textContent).not.toContain('預定上到');
+    // 收款回來的整張帳單沒有這欄，那行還在
+    const c = fixture.componentInstance as any;
+    c.invoice.set({ ...invoice, items });
+    fixture.detectChanges();
+    expect(el.textContent).toContain(line);
   });
 
   it('底部列只有「關閉」＋「記錄收款」', () => {
@@ -644,7 +675,10 @@ describe('InvoiceDetailDialog 收費單的訂餐表', () => {
         { provide: MessageService, useValue: { add } },
         {
           provide: InvoicesService,
-          useValue: { get: vi.fn(() => of({ data: { ...invoice, items } })), mealRecords },
+          useValue: {
+            get: vi.fn(() => of({ data: { ...invoice, items, shortBilled: [] } })),
+            mealRecords,
+          },
         },
         { provide: DialogService, useValue: { open: vi.fn() } },
         { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
@@ -786,5 +820,67 @@ describe('InvoiceDetailDialog 明細類型的字', () => {
       (td) => td.textContent?.trim(),
     );
     expect(printed).toEqual(['雜項', '折扣', '補收']);
+  });
+});
+
+// #3696：負號跟學生檔案、家長端同一個「−」，不是鍵盤的「-」
+describe('InvoiceDetailDialog 的負數金額', () => {
+  const item = {
+    id: 'i1',
+    type: 'misc',
+    enrollmentId: null,
+    amount: 3600,
+    billingPeriodId: null,
+    periodMonth: null,
+    note: null,
+  };
+  const items = [item, { ...item, id: 'i2', type: 'adjustment', amount: -3600 }];
+
+  function mount(over: object) {
+    TestBed.configureTestingModule({
+      imports: [InvoiceDetailDialogComponent],
+      providers: [
+        MessageService,
+        { provide: InvoicesService, useValue: {} },
+        { provide: DialogService, useValue: {} },
+        { provide: DynamicDialogRef, useValue: ref },
+        { provide: DynamicDialogConfig, useValue: { data: { invoice: { ...invoice, ...over } } } },
+        { provide: SystemClockService, useValue: { todayTaipei: signal('2026-10-10') } },
+      ],
+    });
+    const fixture = TestBed.createComponent(InvoiceDetailDialogComponent);
+    fixture.detectChanges();
+    return fixture.nativeElement as HTMLElement;
+  }
+  const texts = (el: HTMLElement, selector: string) =>
+    [...el.querySelectorAll(selector)].map((n) => n.textContent!.replace(/\s+/g, ' ').trim());
+
+  it('畫面明細', () => {
+    expect(texts(mount({ items }), 'td[appRtColCell="amount"]')).toEqual(['3,600', '−3,600']);
+  });
+
+  it('列印的收費單', () => {
+    expect(texts(mount({ items }), '.print-doc__table tbody .print-doc__amount')).toEqual([
+      '3,600',
+      '−3,600',
+    ]);
+  });
+
+  // 收費單是給家長看的：溢繳印「尚欠 −300」會被讀成欠錢，字跟畫面一樣
+  it('多退：畫面與列印都寫「多退」，已收是負數', () => {
+    const el = mount({ status: 'overrefunded', netPaid: -1500 });
+    expect(texts(el, 'dl > div')).toEqual(expect.arrayContaining(['已收 −1,500', '多退 1,500']));
+    expect(texts(el, '.print-doc__total')).toContain('已收 −1,500 元 · 多退 1,500 元');
+  });
+
+  it('溢繳：畫面與列印都寫「溢繳」', () => {
+    const el = mount({ status: 'paid', netPaid: 6000 });
+    expect(texts(el, 'dl > div')).toEqual(expect.arrayContaining(['已收 6,000', '溢繳 1,500']));
+    expect(texts(el, '.print-doc__total')).toContain('已收 6,000 元 · 溢繳 1,500 元');
+  });
+
+  it('還沒繳完：列印照舊寫「尚欠」', () => {
+    const el = mount({ status: 'partial', netPaid: 1000 });
+    expect(texts(el, '.print-doc__total')).toContain('已收 1,000 元 · 尚欠 3,500 元');
   });
 });

@@ -7,7 +7,7 @@ import { OverlayContainerService } from '@core/overlay-container.service';
 import { CampusesService } from '@core/campuses.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { ReferenceDataService } from '@core/reference-data.service';
-import { StaffService } from '@core/staff.service';
+import { LEVEL_PERMISSIONS, StaffService } from '@core/staff.service';
 import { SubjectsService } from '@core/subjects.service';
 import type { Staff } from '@core/staff.service';
 import { By } from '@angular/platform-browser';
@@ -21,7 +21,6 @@ import { LoginLinkDialogComponent } from '@shared/components/login-link-dialog/l
 import { StaffPage } from './staff.page';
 import { KioskFormDialogComponent } from './kiosk-form-dialog/kiosk-form-dialog.component';
 import { StaffFormDialogComponent } from './staff-form-dialog.component';
-import { PermissionDialogComponent } from './permission-dialog/permission-dialog.component';
 
 describe('StaffPage', () => {
   let component: StaffPage;
@@ -123,16 +122,16 @@ describe('StaffPage', () => {
       })
       .compileComponents();
 
-    TestBed.inject(AuthService)['_permissions'].set(['view_reports']); // 看得到操作紀錄（#3394）
+    TestBed.inject(AuthService)['_permissions'].set(['*']); // 擁有者：每一列都動得了
     fixture = TestBed.createComponent(StaffPage);
     component = fixture.componentInstance;
     await fixture.whenStable();
   });
 
-  describe('空狀態的第一個動作依權限（interaction-conventions 四-3）', () => {
+  describe('空狀態的第一個動作', () => {
     const make = async (perms: string[]) => {
-      vi.spyOn(TestBed.inject(AuthService), 'hasPermission').mockImplementation((p) =>
-        perms.includes(p),
+      vi.spyOn(TestBed.inject(AuthService), 'hasPermission').mockImplementation(
+        (p) => perms.includes(p) || perms.includes('*'),
       );
       const f = TestBed.createComponent(StaffPage);
       await f.whenStable();
@@ -141,8 +140,8 @@ describe('StaffPage', () => {
     };
     afterEach(() => vi.restoreAllMocks());
 
-    it('有「帳號管理」：主鈕〔新增人員〕開的是同一個新增', async () => {
-      const { f, empty } = await make(['manage_staff']);
+    it('擁有者：主鈕〔新增人員〕開的是同一個新增', async () => {
+      const { f, empty } = await make(['*']);
       expect(empty.textContent).toContain('還沒有人員');
       expect(
         (empty as HTMLElement)
@@ -154,12 +153,9 @@ describe('StaffPage', () => {
       expect(open).toHaveBeenCalledTimes(1);
     });
 
-    it('沒有「帳號管理」：不放鈕，寫誰可以做', async () => {
-      const { empty } = await make([]);
-      expect(empty.querySelector('button')).toBeNull();
-      expect(empty.querySelector('[data-testid="empty-who"]')!.textContent).toContain(
-        '需要「帳號管理」權限的管理員才能新增人員',
-      );
+    it('不是擁有者只開得了老師：鈕寫「新增老師」（#3705）', async () => {
+      const { empty } = await make(['manage_staff']);
+      expect(empty.querySelector('button')!.textContent).toContain('新增老師');
     });
   });
 
@@ -388,7 +384,7 @@ describe('StaffPage', () => {
     });
 
     // #3651 手機（jsdom 量不到排版，守的是手機那幾個 class）：沒科目不寫「—」、狀態跟電話隔 8px、
-    // 「權限 N 項」與電話、分校連結的 44px 點擊範圍不撐高那一行
+    // 權限級別與電話、分校連結的 44px 點擊範圍不撐高那一行
     it('手機排版：沒科目只在電腦版寫「—」；狀態與電話隔開；點擊範圍不撐高行距（#3651）', () => {
       show(
         [
@@ -411,7 +407,7 @@ describe('StaffPage', () => {
       expect(phone.parentElement!.classList).toContain('max-wide:gap-x-2');
       for (const el of [
         phone,
-        row('沒科目').querySelector('[data-testid^="permission-count-"]')!,
+        row('沒科目').querySelector('[data-testid^="staff-level-"]')!,
         row('沒科目').querySelector('a[href*="settings/campuses"], a[ng-reflect-router-link]') ??
           row('沒科目').querySelector('small a')!,
       ]) {
@@ -500,7 +496,7 @@ describe('StaffPage', () => {
       expect(chapterHeads()).toEqual(['老師 1 位', '已停用 1 位']);
 
       show([person('k', { roles: ['kiosk'] })], { kiosk: 1 });
-      expect(chapterHeads()).toEqual(['掃碼機台 1 位']);
+      expect(chapterHeads()).toEqual(['到班機台 1 位']);
     });
 
     it('開場副行：N 位管理員 · N 位老師（N 位身兼兩者），0 位身兼時不寫括號', () => {
@@ -622,8 +618,8 @@ describe('StaffPage', () => {
     });
   });
 
-  // #1127：分校門口的掃碼機台。建立／編輯走自己的 dialog（不是人員表單），QR 給平板掃
-  describe('掃碼機台', () => {
+  // #1127：分校門口的到班機台。建立／編輯走自己的 dialog（不是人員表單），QR 給平板掃
+  describe('到班機台', () => {
     const kiosk = {
       id: 'k1',
       userId: 'uk',
@@ -647,11 +643,19 @@ describe('StaffPage', () => {
         { data: Record<string, unknown> },
       ];
 
-    it('列尾「⋯」：管理員有「權限設定」、開權限對話框；機台沒有（#1314 ST2，A6 staff.html:189）', () => {
+    it('不是擁有者（#3705）：管理員那列只剩授課紀錄，老師、機台照舊全有；擁有者都有', () => {
+      const labels = (s: Staff) =>
+        (menuFor(s) as Array<{ label?: string }>).map((i) => i.label).filter(Boolean);
       const admin = { ...kiosk, id: 'a1', roles: ['admin'], permissions: [] } as unknown as Staff;
-      menuFor(admin).find((i) => i.label === '權限設定')!.command!();
-      expect(lastDialog()[0]).toBe(PermissionDialogComponent);
-      expect(menuFor(kiosk).some((i) => i.label === '權限設定')).toBe(false);
+      const teacher = { ...admin, roles: ['teacher'] } as unknown as Staff;
+      const all = ['編輯', '授課紀錄', '產生登入連結', '停用帳號', '封存帳號'];
+      expect(labels(admin)).toEqual(all);
+
+      TestBed.inject(AuthService)['_permissions'].set(['manage_staff']);
+      component = TestBed.createComponent(StaffPage).componentInstance;
+      expect(labels(admin)).toEqual(['授課紀錄']);
+      expect(labels(teacher)).toEqual(all);
+      expect(labels(kiosk)).toEqual(['編輯', '產生登入連結', '停用帳號', '封存帳號']);
     });
 
     it('機構擁有者的「⋯」：沒有停用、封存，改成一行停用的說明（12-05）', () => {
@@ -663,6 +667,10 @@ describe('StaffPage', () => {
         isOwner: true,
         campusUnassigned: false,
       } as unknown as Staff;
+      // 只有本人動得了自己那一列；別人看到的只剩授課紀錄
+      expect(menuFor(owner).map((i) => i.label)).toEqual(['授課紀錄']);
+      vi.spyOn(TestBed.inject(AuthService), 'user').mockReturnValue({ id: owner.userId } as never);
+      component = TestBed.createComponent(StaffPage).componentInstance;
       const items = menuFor(owner) as Array<{ label?: string; disabled?: boolean }>;
       const labels = items.map((i) => i.label);
 
@@ -674,15 +682,15 @@ describe('StaffPage', () => {
       expect(menuFor(admin).map((i) => i.label)).toContain('封存帳號');
     });
 
-    it('「新增掃碼機台」開機台 dialog；建好後用機台措辭開 QR', () => {
+    it('「新增到班機台」開機台 dialog；建好後用機台措辭開 QR', () => {
       dialogServiceMock.open.mockReturnValueOnce({
         onClose: of({ data: kiosk, loginUrl: 'https://x/link' }),
       } as never);
-      // A6 沒畫「新增掃碼機台」：收進頁面的「⋯」選單
+      // A6 沒畫「新增到班機台」：收進頁面的「⋯」選單
       (
         component as unknown as { pageMenuItems: { label: string; command: () => void }[] }
       ).pageMenuItems
-        .find((i) => i.label === '新增掃碼機台')!
+        .find((i) => i.label === '新增到班機台')!
         .command();
 
       expect((dialogServiceMock.open.mock.calls as unknown as unknown[][])[0]?.[0]).toBe(
@@ -709,8 +717,8 @@ describe('StaffPage', () => {
       expect(lastDialog()[0]).toBe(StaffFormDialogComponent);
     });
 
-    it('角色標籤寫「掃碼機台」', () => {
-      expect(component.getRoleLabel('kiosk')).toBe('掃碼機台');
+    it('角色標籤寫「到班機台」', () => {
+      expect(component.getRoleLabel('kiosk')).toBe('到班機台');
     });
   });
 
@@ -1002,33 +1010,35 @@ describe('StaffPage', () => {
       expect(lastList()['status']).toBe('archived');
     });
 
-    it('管理員列有「權限 N 項」，老師沒有；點下去開權限設定（#1314 ST2）', () => {
+    it('管理員列寫普通、高級或還沒選，老師沒有；擁有者點下去開編輯（#3705）', () => {
       respond([
-        person('boss', { roles: ['admin'], permissions: ['manage_courses', 'view_reports'] }),
+        person('b', { roles: ['admin'], permissions: ['basic_operations', 'all_campuses'] }),
+        person('a', { roles: ['admin'], permissions: [...LEVEL_PERMISSIONS.advanced] }),
+        person('x', { roles: ['admin'], permissions: ['manage_courses'] }),
         person('t', {}),
       ]);
-      expect(root().querySelector('[data-testid="permission-count-boss"]')!.textContent).toContain(
-        '權限 2 項',
+      const level = (id: string) =>
+        root().querySelector<HTMLElement>(`[data-testid="staff-level-${id}"]`);
+      expect(['b', 'a', 'x'].map((id) => level(id)!.textContent!.trim())).toEqual([
+        '普通',
+        '高級',
+        '還沒選權限',
+      ]);
+      expect(level('t')).toBeNull();
+      level('b')!.click();
+      expect((dialogServiceMock.open.mock.calls as unknown as unknown[][]).at(-1)![0]).toBe(
+        StaffFormDialogComponent,
       );
-      expect(root().querySelector('[data-testid="permission-count-t"]')).toBeNull();
-
-      (root().querySelector('[data-testid="permission-count-boss"]') as HTMLElement).click();
-      const [dialog, config] = dialogServiceMock.open.mock.calls.at(-1) as unknown as [
-        unknown,
-        { data: Record<string, unknown> },
-      ];
-      expect(dialog).toBe(PermissionDialogComponent);
-      expect((config.data['staff'] as { id: string }).id).toBe('boss');
     });
 
-    it('機構擁有者那列：chip「機構擁有者」取代權限鈕，不寫「全部權限」（12-05）', () => {
+    it('機構擁有者那列：chip「機構擁有者」取代權限級別，不寫「全部權限」（12-05）', () => {
       respond([
         person('owner', { roles: ['admin'], permissions: ['*'], isOwner: true }),
         person('boss', { roles: ['admin'], permissions: ['manage_courses'] }),
       ]);
       const el = root();
       expect(el.querySelector('[data-testid="staff-owner-owner"]')!.textContent).toBe('機構擁有者');
-      expect(el.querySelector('[data-testid="permission-count-owner"]')).toBeNull();
+      expect(el.querySelector('[data-testid="staff-level-owner"]')).toBeNull();
       expect(el.querySelector('[data-testid="staff-owner-boss"]')).toBeNull();
       expect(el.textContent).not.toContain('全部權限');
     });
@@ -1135,7 +1145,7 @@ describe('StaffPage', () => {
         expect(q('filter-bar-conditions')).toBeNull();
       });
 
-      it('手機「⋯」在搜尋那一行：新增人員（#3155 從底部欄折進來）、新增掃碼機台、操作紀錄；各開各的', () => {
+      it('手機「⋯」在搜尋那一行：新增人員（#3155 從底部欄折進來）、新增到班機台、操作紀錄；各開各的', () => {
         respond([person('t', {})]);
         const mobile = root().querySelector('[data-testid="staff-page-menu-mobile"]')!;
         expect(mobile.closest('.filter-bar__search')).not.toBeNull();
@@ -1143,17 +1153,17 @@ describe('StaffPage', () => {
           label: string;
           command: () => void;
         }[];
-        expect(items.map((i) => i.label)).toEqual(['新增人員', '新增掃碼機台', '操作紀錄']);
+        expect(items.map((i) => i.label)).toEqual(['新增人員', '新增到班機台', '操作紀錄']);
         const create = vi.spyOn(component, 'openCreateDialog').mockImplementation(() => undefined);
         items[0].command();
         expect(create).toHaveBeenCalled();
         const open = vi.spyOn(component, 'openAuditLog').mockImplementation(() => undefined);
         items[2].command();
         expect(open).toHaveBeenCalled();
-        // 桌機 ⋯ 不變：只有新增掃碼機台（新增人員在標頭、操作紀錄是時鐘鈕）
+        // 桌機 ⋯ 不變：只有新增到班機台（新增人員在標頭、操作紀錄是時鐘鈕）
         expect(
           ((component as any).pageMenuItems as { label: string }[]).map((i) => i.label),
-        ).toEqual(['新增掃碼機台']);
+        ).toEqual(['新增到班機台']);
       });
 
       it('教學科目從工具列改值會帶 subjectId，選回「全部」不帶', () => {

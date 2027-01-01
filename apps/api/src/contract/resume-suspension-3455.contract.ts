@@ -941,6 +941,233 @@ run('恢復停權（#3455）', () => {
     });
   });
 
+  describe('退班視窗分開寫停權沒來的堂（#3580）', () => {
+    /** 退班試算，照畫面拿到的那份 */
+    const quote = async (e: string, lastDay = d(-3)) => {
+      const res = await app.request(`/api/enrollments/${e}/withdrawal?lastDay=${lastDay}`, {}, env);
+      const body = (await res.json()) as Record<string, any>;
+      expect(res.status, JSON.stringify(body)).toBe(200);
+      return body['data'];
+    };
+    const quit = (
+      e: string,
+      plan: Record<string, any>,
+      waive: number | null,
+      unbilled: number[] = [],
+    ) =>
+      send(`/api/enrollments/${e}/withdrawal`, {
+        lastDay: plan['lastDay'],
+        reason: '搬家',
+        invoices: plan['invoices'].map((i: any) => ({
+          id: i.id,
+          waive,
+          total: i.amount + i.othersAmount,
+          netPaid: i.netPaid,
+        })),
+        unbilled: plan['unbilled'].map((u: any, n: number) => ({
+          periodMonth: u.periodMonth,
+          billingPeriodId: u.billingPeriodId,
+          amount: unbilled[n],
+        })),
+        keepNote: '契約',
+        cancelMeals: [],
+      });
+    const usage = (used: number, total: number, suspended = 0, handled = 0, unit = 'session') => ({
+      used,
+      total,
+      unit,
+      suspended,
+      handled,
+    });
+    const byDays = async (fn: () => Promise<void>) => {
+      const set = (basis: string) =>
+        q('update organizations set proration_basis = $2 where id = $1', [ctx.orgId, basis]);
+      await set('days');
+      try {
+        await fn();
+      } finally {
+        await set('sessions');
+      }
+    };
+
+    it('先開帳後停權：上了 4、停權沒來 4、共 8；少收存得進去，不寫「不收」紀錄', async () => {
+      const { e } = await setup();
+      const inv = await bill(e, fx.p1, { paid: 3000 });
+      await suspend(e);
+      const plan = await quote(e);
+      expect(plan.invoices).toMatchObject([{ usage: usage(4, 8, 4), laterSessions: 0 }]);
+      expect((await quit(e, plan, 1200)).status).toBe(200);
+      expect(await total(inv)).toBe(1800);
+      expect(await q('select 1 from session_waivers where enrollment_id = $1', [e])).toHaveLength(
+        0,
+      );
+    });
+
+    it('照收：帳單不變，要寫原因', async () => {
+      const { e } = await setup();
+      const inv = await bill(e, fx.p1);
+      await suspend(e);
+      const plan = await quote(e);
+      expect((await quit(e, plan, null)).status).toBe(200);
+      expect(await total(inv)).toBe(3000);
+      expect(await q('select note from refund_actions where enrollment_id = $1', [e])).toEqual([
+        { note: '契約' },
+      ]);
+    });
+
+    it('按天計價：天數不動，停權沒來的另外寫，可以少收', async () => {
+      await byDays(async () => {
+        const { e } = await setup();
+        const inv = await bill(e, fx.p1);
+        await suspend(e);
+        const plan = await quote(e);
+        expect(plan.invoices[0].usage).toMatchObject({ unit: 'day', suspended: 4, handled: 0 });
+        expect(plan.invoices[0].usage.used).toBe(plan.invoices[0].usage.total);
+        expect((await quit(e, plan, 500)).status).toBe(200);
+        expect(await total(inv)).toBe(2500);
+      });
+    });
+
+    it.each([
+      ['照收', null, 3000],
+      ['少收 1,000', 1000, 2000],
+    ] as const)('恢復時選過%s再退班：寫之前處理過，不再問', async (_n, amount, left) => {
+      const { e } = await onlyFirst();
+      const inv = await bill(e, fx.p1);
+      await suspend(e);
+      expect((await resume(e, [[inv, amount]])).status).toBe(200);
+      const plan = await quote(e, day);
+      const mine = plan.invoices.find((i: any) => i.id === inv);
+      expect(mine).toMatchObject({ usage: usage(8, 8, 0, 4), laterSessions: 0 });
+      // 沒有可少收的：填了會擋
+      const sent = await send(`/api/enrollments/${e}/withdrawal`, {
+        lastDay: day,
+        reason: '搬家',
+        invoices: plan.invoices.map((i: any) => ({
+          id: i.id,
+          waive: i.id === inv ? 100 : null,
+          total: i.amount + i.othersAmount,
+          netPaid: i.netPaid,
+        })),
+        unbilled: [],
+        keepNote: '契約',
+        cancelMeals: [],
+      });
+      expect(sent.status).toBe(400);
+      expect(await total(inv)).toBe(left);
+    });
+
+    it('停權期間有一堂真的來：算上過；沒停過、繳費前沒來的不算停權', async () => {
+      const { e, first, student } = await setup();
+      await bill(e, fx.p1);
+      expect((await quote(e)).invoices[0].usage).toEqual(usage(8, 8));
+      // 繳費前那段不算停權
+      await q(
+        `insert into enrollment_pauses (org_id, enrollment_id, kind, started_at, ended_at)
+         values ($1, $2, 'unpaid', $3, $4)`,
+        [ctx.orgId, e, `${d(-42)}T00:00:00+08:00`, `${d(-30)}T00:00:00+08:00`],
+      );
+      expect((await quote(e)).invoices[0].usage).toEqual(usage(8, 8));
+      await suspend(e);
+      await present(first[5]!, student);
+      expect((await quote(e)).invoices[0].usage).toEqual(usage(5, 8, 3));
+    });
+
+    it('還沒開帳：上了 4、停權沒來 4、共 8；開的單記下那 4 堂，退費不預設勾', async () => {
+      const { e, first } = await setup();
+      await suspend(e);
+      const plan = await quote(e);
+      expect(plan.unbilled).toEqual([
+        {
+          periodMonth: null,
+          billingPeriodId: fx.p1,
+          periodName: '第一期',
+          usage: usage(4, 8, 4),
+          billedSessions: 8,
+        },
+      ]);
+      expect(plan.pausedPeriods).toEqual([]);
+      expect((await quit(e, plan, null, [1500])).status).toBe(200);
+      const [opened] = await billsIn(e, fx.p1);
+      const [item] = await q<{ ids: string[]; billed: number }>(
+        `select suspended_session_ids as ids, billed_sessions as billed from invoice_items
+          where invoice_id = $1`,
+        [opened!.id],
+      );
+      expect([...item!.ids].sort()).toEqual(first.slice(4).sort());
+      expect(item!.billed).toBe(8);
+      const seen = await marks(opened!.id, e);
+      expect(Object.keys(seen.marked).filter((k) => seen.marked[k] === 'deducted')).toEqual(MISSED);
+      expect(seen.on.filter((date: string) => MISSED.includes(date))).toEqual([]);
+    });
+
+    it('插班加停權：共幾堂用整班的 8 堂，跟整批開帳同一個分母', async () => {
+      const { e } = await setup();
+      await q('update enrollments set effective_from = $2 where id = $1', [e, d(-30)]);
+      await suspend(e);
+      expect((await quote(e)).unbilled[0]).toMatchObject({
+        usage: usage(1, 8, 4),
+        billedSessions: 5,
+      });
+    });
+
+    it('按天、插班：已開帳的分母只算他那段（錢折過了），還沒開帳的是班這期本來有上的天數', async () => {
+      await byDays(async () => {
+        const { e } = await setup();
+        await q('update enrollments set effective_from = $2 where id = $1', [e, d(-30)]);
+        expect((await quote(e)).unbilled[0].usage).toEqual(usage(28, 40, 0, 0, 'day'));
+        await bill(e, fx.p1);
+        const after = await quote(e);
+        expect(after.unbilled).toEqual([]);
+        expect(after.invoices[0].usage).toEqual(usage(28, 28, 0, 0, 'day'));
+      });
+    });
+
+    it('按天計價加停權：天數跟整批開帳同一組，另外寫停權沒來幾堂', async () => {
+      await byDays(async () => {
+        const { e } = await setup();
+        await q('update enrollments set effective_from = $2 where id = $1', [e, d(-30)]);
+        await suspend(e);
+        // 這期 40 天；他從 30 天前讀到期末＝28 天
+        expect((await quote(e)).unbilled[0]).toMatchObject({ usage: usage(28, 40, 4, 0, 'day') });
+      });
+    });
+
+    it('後面的課還沒產生、有固定課表：共幾堂照課表數進去', async () => {
+      const { e, klass } = await setup();
+      await q('update classes set sessions_through = $2 where id = $1', [klass, d(-12)]);
+      await q('delete from sessions where class_id = $1 and session_date > $2', [klass, d(-12)]);
+      // 每週一堂：這期剩下的只有 5 天前那堂
+      await q(
+        `insert into schedules (class_id, weekday, start_time, end_time, effective_from)
+         values ($1, extract(isodow from $2::date), '10:00', '11:00', $3)`,
+        [klass, d(-5), d(-42)],
+      );
+      await suspend(e);
+      expect((await quote(e, d(-10))).unbilled[0]).toMatchObject({ usage: usage(4, 9, 4) });
+    });
+
+    it('後面的課還沒排：寫上了幾堂，共幾堂是 0（看不出）', async () => {
+      const { e, klass } = await setup();
+      await q('update classes set sessions_through = $2 where id = $1', [klass, d(-12)]);
+      await q('delete from sessions where class_id = $1 and session_date > $2', [klass, d(-12)]);
+      await suspend(e);
+      expect((await quote(e)).unbilled[0]).toMatchObject({ usage: usage(4, 0, 4) });
+    });
+
+    it('整期都停權：不開單，回一行是哪一期；只停一部分的那期照列', async () => {
+      const { e } = await setup();
+      await suspend(e);
+      const plan = await quote(e, day);
+      expect(plan.unbilled.map((u: any) => u.periodName)).toEqual(['第一期']);
+      expect(plan.pausedPeriods).toEqual([
+        { periodMonth: null, billingPeriodId: fx.p2, periodName: '第二期' },
+      ]);
+      expect((await quit(e, plan, null, [1500])).status).toBe(200);
+      expect(await billsIn(e, fx.p2)).toEqual([]);
+    });
+  });
+
   describe('擋下來的什麼都不寫', () => {
     const ready = async (opts: Parameters<typeof bill>[2] = {}) => {
       const made = await onlyFirst();
@@ -1918,8 +2145,6 @@ run('恢復停權（#3455）', () => {
     expect((await send(`/api/enrollments/${e}/resume/preview`)).status).toBe(404);
     expect((await resume(e)).status).toBe(404);
     ctx.scope = null;
-    const patch = await send(`/api/enrollments/${e}/status`, { status: 'active' }, 'PATCH');
-    expect(patch.status).toBe(400);
     expect(await statusOf(e)).toBe('suspended');
     expect(await total(inv)).toBe(3000);
   });

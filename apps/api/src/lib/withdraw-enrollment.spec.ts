@@ -40,6 +40,7 @@ describe('最後一天算到幾點（#3277）', () => {
     effectiveTo: '2026-12-01',
     lastDayUntil: '17:00:00',
     pauses: [],
+    classEnd: null,
   };
   it.each([
     ['2026-12-01', '10:00', true],

@@ -77,7 +77,7 @@ export interface Enrollment {
   /** 停權／退班／作廢的原因；不再寫進 notes */
   statusReason?: string | null;
   /** 預定退班（#3405）：上到哪天、原因。已經退班還有值＝帳還沒算 */
-  scheduledWithdrawal?: { lastDay: string; reason: string } | null;
+  scheduledWithdrawal?: { lastDay: string; reason: string | null } | null;
   /** 跟著班結束的（收班或上到結束日，#3476）：班結束前的狀態；自己辦退班的、還沒結束的是 null */
   statusBeforeClassEnd?: EnrollmentStatus | null;
   /** 停權過幾次就幾段，舊到新（#3402）。`to`＝恢復那天，null＝沒恢復；沒有財務管理權限的拿不到 */
@@ -373,14 +373,24 @@ export interface ResumeInput {
 }
 
 /** 退班時一張帳單的錢（#3300；#3477 起少收多少由財務填） */
+/** 上了幾堂／幾天；`total` 0＝看不出共幾堂 */
+export interface WithdrawalUsage {
+  used: number;
+  total: number;
+  unit: 'session' | 'day';
+  /** 停權沒來、還沒決定過的堂（#3580），不算在 `used` 裡 */
+  suspended: number;
+  /** 停權沒來、之前處理過的堂：算在 `used` 裡，不再問 */
+  handled: number;
+}
+
 export interface WithdrawalPlanInvoice {
   id: string;
   invoiceNo: string | null;
   type: 'tuition' | 'session_pack';
   periodName: string | null;
   periodMonth: string | null;
-  /** 上了幾堂／幾天；`total` 0＝看不出涵蓋哪一段，全部都要收 */
-  usage: { used: number; total: number; unit: 'session' | 'day' };
+  usage: WithdrawalUsage;
   /** 這班在這張帳單上的錢 */
   amount: number;
   /** 同一張帳單上別班、餐費的錢 */
@@ -397,7 +407,7 @@ export interface WithdrawalUnbilled {
   periodMonth: string | null;
   billingPeriodId: string | null;
   periodName: string | null;
-  usage: { used: number; total: number; unit: 'session' | 'day' };
+  usage: WithdrawalUsage;
   /** 這段到最後上課日要上幾堂（#3501 billed_sessions） */
   billedSessions: number | null;
 }
@@ -422,6 +432,8 @@ export interface WithdrawalPlan {
   /** 這班的帳單，沒繳清、已繳清都列：每張填少收或全部照收 */
   invoices: WithdrawalPlanInvoice[];
   unbilled: WithdrawalUnbilled[];
+  /** 還沒開帳、整段都在停權的月或期：不用開單，寫一行就好 */
+  pausedPeriods: Pick<WithdrawalUnbilled, 'periodMonth' | 'billingPeriodId' | 'periodName'>[];
   /** `invoiceId`：已經開進哪一張；還沒開是 null */
   meals: { date: string; unitPrice: number; invoiceId: string | null }[];
   /** 吃過、還沒開進帳單的餐：照收，算進總額 */
@@ -450,6 +462,11 @@ export interface WithdrawInput {
   /** 照收、少收、不收的原因（家長看不到）；跟退班原因分開 */
   keepNote: string | null;
   cancelMeals: string[];
+}
+
+/** 預定退班期間開的學費少收的一期；`hint`＝提醒的那句，跟財務收到的通知同一種寫法 */
+export interface ShortBilledPeriod {
+  readonly hint: string;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -553,19 +570,21 @@ export class EnrollmentsService {
     );
   }
 
-  /** 預定退班、改日期：帳單先不動，那天過了再算（#3405）。`shortBilledTo`：預定期間開過只算到這天的學費，要補收 */
+  /** 預定退班、改日期：帳單先不動，那天過了再算（#3405）。`shortBilled`：預定期間開的學費少收了哪幾期（#3755） */
   scheduleWithdrawal(
     id: string,
     input: Pick<WithdrawInput, 'lastDay' | 'reason' | 'cancelMeals'>,
-  ): Observable<{ data: { shortBilledTo: string | null } }> {
-    return this.http.put<{ data: { shortBilledTo: string | null } }>(
+  ): Observable<{ data: { shortBilled: ShortBilledPeriod[] } }> {
+    return this.http.put<{ data: { shortBilled: ShortBilledPeriod[] } }>(
       `${this.base}/${id}/scheduled-withdrawal`,
       input,
     );
   }
 
-  cancelScheduledWithdrawal(id: string): Observable<{ data: { shortBilledTo: string | null } }> {
-    return this.http.delete<{ data: { shortBilledTo: string | null } }>(
+  cancelScheduledWithdrawal(
+    id: string,
+  ): Observable<{ data: { shortBilled: ShortBilledPeriod[] } }> {
+    return this.http.delete<{ data: { shortBilled: ShortBilledPeriod[] } }>(
       `${this.base}/${id}/scheduled-withdrawal`,
     );
   }

@@ -26,6 +26,10 @@ import {
 } from '@shared/components/leave-form-dialog/leave-form-dialog.component';
 import { AuditLogDialogComponent } from '@shared/components/audit-log-dialog/audit-log-dialog.component';
 import { accessibleName, studentInput } from '../../../../../testing/accessible-name';
+import {
+  STUDENT_SEARCH_FAILED,
+  failStudentSearch,
+} from '../../../../../testing/fail-student-search';
 
 describe('LeavePage', () => {
   let permissions: string[];
@@ -152,6 +156,18 @@ describe('LeavePage', () => {
     component['setTab']('all');
     fixture.detectChanges();
     expect(accessibleName(studentInput(fixture.nativeElement))).toBe('學生');
+  });
+
+  it('搜尋學生沒搜成：欄位下方寫出原因（#3734）', async () => {
+    component['setTab']('all');
+    fixture.detectChanges();
+    expect(await failStudentSearch(fixture)).toBe(STUDENT_SEARCH_FAILED);
+    // 清除篩選：打的字沒了，原因也要跟著收
+    fixture.componentInstance['clearFilters']();
+    fixture.detectChanges();
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('[data-part="student-search-error"]'),
+    ).toBeNull();
   });
 
   it('日常頁：頂欄沒有「全部分校」（#1607）', () => {

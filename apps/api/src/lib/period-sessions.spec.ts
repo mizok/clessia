@@ -49,6 +49,8 @@ const who = (over: Partial<PayableEnrollment> = {}): PayableEnrollment => ({
   lastDayUntil: null,
   createdAt: '2026-08-20T02:00:00.000Z',
   classEndDate: null,
+  classEnd: null,
+  others: [],
   ...over,
 });
 const fee = (rows: PeriodSession[], e: PayableEnrollment, opts = {}) => {
@@ -427,5 +429,65 @@ describe('periodSessions：收班取消看是哪一批取消的', () => {
       row({ session_date: '2027-01-15', first_original: '2027-01-27', class_end_cancelled: false }),
     );
     expect(got).toMatchObject({ originalDate: '2027-01-27', state: 'cancelled' });
+  });
+});
+
+describe('跟著班結束的人（#3471）：班後來恢復到 2/28，他停在 1/30', () => {
+  const ming = who({
+    effectiveFrom: '2026-09-01',
+    effectiveTo: '2027-01-30',
+    classEndDate: '2027-02-28',
+    classEnd: { own: '2027-01-30', classBefore: '2027-01-30' },
+  });
+  const moved = (attendeeIds: string[] | null) =>
+    s('m', '2027-01-27', { state: 'moved', actualDate: '2027-02-03', attendeeIds });
+  const pays = (row: PeriodSession, e = ming, period = jan) =>
+    payableSessions([row], e, period)[0]!.payable;
+  const feb = { start: '2027-02-01', end: '2027-02-28' };
+  const extra = (attendeeIds: string[] | null) => s('x', '2027-02-06', { attendeeIds });
+
+  it('1/27 調到 2/3：勾到、沒勾到都照收（沒勾的由停課清單問）；自己排定 1/20 走的不收', () => {
+    expect(pays(moved(['ming']))).toBe(true);
+    expect(pays(moved(['hua']))).toBe(true);
+    const early = {
+      ...ming,
+      effectiveTo: '2027-01-20',
+      classEnd: { own: '2027-01-20', classBefore: '2027-01-30' },
+    };
+    expect(pays(moved(['ming']), early)).toBe(false);
+  });
+
+  it('2/1 重新報名、2/3 那天新的在停權：2/2 調到 2/3 有勾他也不收舊的；1/27 調到 2/3 沒名單他來不了，不收', () => {
+    const again = (stopped: boolean) => ({
+      ...ming,
+      others: [
+        {
+          effectiveFrom: '2027-02-01',
+          effectiveTo: null,
+          pauses: stopped
+            ? [{ kind: 'suspended' as const, from: '2027-02-02T00:00:00+08:00', to: null }]
+            : [],
+          classEnd: null,
+        },
+      ],
+    });
+    const february = s('f', '2027-02-02', {
+      state: 'moved',
+      actualDate: '2027-02-03',
+      attendeeIds: ['ming'],
+    });
+    for (const stopped of [false, true]) {
+      expect(pays(february, again(stopped), feb)).toBe(false);
+      expect(pays(moved(null), again(stopped))).toBe(!stopped);
+    }
+  });
+
+  it('原本就在他結束日之後的課：沒有名單、沒勾他都不收，勾了才收', () => {
+    const quarter = { start: '2027-01-01', end: '2027-06-30' };
+    for (const period of [quarter, feb]) {
+      expect(pays(extra(null), ming, period)).toBe(false);
+      expect(pays(extra(['hua']), ming, period)).toBe(false);
+      expect(pays(extra(['ming']), ming, period)).toBe(true);
+    }
   });
 });

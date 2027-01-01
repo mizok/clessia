@@ -55,7 +55,7 @@ describe('CampusesPage', () => {
       ],
     }).compileComponents();
 
-    TestBed.inject(AuthService)['_permissions'].set(['view_reports']); // 看得到操作紀錄（#3394）
+    TestBed.inject(AuthService)['_permissions'].set(['view_reports', 'all_campuses']); // 操作紀錄（#3394）、新增分校
     fixture = TestBed.createComponent(CampusesPage);
     component = fixture.componentInstance;
     await fixture.whenStable();
@@ -167,11 +167,21 @@ describe('CampusesPage', () => {
       expect(empty.querySelector('[data-testid="empty-who"]')).toBeNull();
     });
 
+    it('沒有「跨分校」：工具列與手機的 ⋯ 都沒有新增分校（#3705）', async () => {
+      const { f } = await make(['manage_org_settings', 'view_reports']);
+      const c = f.componentInstance as unknown as {
+        primaryAction: unknown;
+        mobileMenuItems: { label: string }[];
+      };
+      expect(c.primaryAction).toBeNull();
+      expect(c.mobileMenuItems.map((i) => i.label)).toEqual(['操作紀錄']);
+    });
+
     it('沒有「跨分校」：不放鈕，寫誰可以做', async () => {
       const { empty } = await make([]);
       expect(empty.querySelector('button')).toBeNull();
       expect(empty.querySelector('[data-testid="empty-who"]')!.textContent).toContain(
-        '需要「跨分校」權限的管理員才能新增分校',
+        '新增分校請找看得到全部分校的人',
       );
     });
   });
@@ -591,7 +601,7 @@ describe('CampusesPage', () => {
   });
 
   it('沒有權限看操作紀錄：工具列沒有那顆鈕，⋯ 裡也沒有（#3394）', () => {
-    TestBed.inject(AuthService)['_permissions'].set([]);
+    TestBed.inject(AuthService)['_permissions'].set(['all_campuses']);
     const f = TestBed.createComponent(CampusesPage);
     f.detectChanges();
     expect((f.nativeElement as HTMLElement).querySelector('[data-testid="audit-log-button"]')).toBe(

@@ -82,6 +82,13 @@
             >看條文</a
           >
         </p>
+        <!-- 不分有沒有清單都要看得到：清單空的時候，行政才不會以為買堂數的班也處理完了 -->
+        <p class="mt-1 mb-0 text-base text-zinc-700" data-testid="unmade-pack-note">
+          目前買堂數的學生不列在這裡：停課那堂沒有扣堂，堂數還在。要補課，到課表按停課那堂的「<strong
+            class="whitespace-nowrap"
+            >加開補課</strong
+          >」。
+        </p>
 
         @if (error(); as e) {
           <p class="mt-6 mb-0 text-base text-red-700" role="alert">{{ e }}</p>

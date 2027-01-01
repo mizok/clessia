@@ -3,6 +3,7 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../index';
 import {
   isEnrolledOn,
+  isListedAfterClassEnd,
   isOnAttendeeList,
   ENROLLMENT_RANGE_COLUMNS,
   toEnrollmentRange,
@@ -354,13 +355,15 @@ app.openapi(
         // 原本那天或現在那天在籍其一就算（調課可能把課調出他的在籍區間）
         // 補課改期時名單跟著那堂走，沒排他的兩天都不看（#3471）
         const was = (ch?.['original_session_date'] as string) ?? null;
+        const list = s['attendee_ids'] as string[] | null;
         return ranges.some((r) => {
           if (r.class_id !== s['class_id']) return false;
           const range = toEnrollmentRange(r);
           return (
-            isOnAttendeeList(s['attendee_ids'] as string[] | null, r.childId) &&
-            (isEnrolledOn(range, s['session_date'] as string) ||
-              (was !== null && isEnrolledOn(range, was)))
+            isListedAfterClassEnd(range, r.childId, s['session_date'] as string, [list]) ||
+            (isOnAttendeeList(list, r.childId) &&
+              (isEnrolledOn(range, s['session_date'] as string) ||
+                (was !== null && isEnrolledOn(range, was))))
           );
         });
       })

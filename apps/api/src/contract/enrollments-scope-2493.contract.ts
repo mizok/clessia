@@ -1,7 +1,6 @@
 // scope-contract: GET /api/enrollments
 // scope-contract: GET /api/enrollments/event-counts
 // scope-contract: PATCH /api/enrollments/:id
-// scope-contract: PATCH /api/enrollments/:id/status
 // scope-contract: DELETE /api/enrollments/:id
 // scope-contract: GET /api/enrollments/:id/removal
 // scope-contract: GET /api/enrollments/:id/withdrawal
@@ -240,9 +239,6 @@ run('#2493 報名改／改狀態／刪／批次比對看分校範圍', () => {
     for (const who of ['c1', 'none'] as const) {
       expect((await call(who, 'POST', `/${fx.eX}/resume/preview`, {})).status).toBe(404);
       expect((await call(who, 'POST', `/${fx.eX}/resume`, back)).status).toBe(404);
-      // 標失效同一條
-      const voided = { status: 'void', notes: '契約' };
-      expect((await call(who, 'PATCH', `/${fx.eX}/status`, voided)).status).toBe(404);
     }
     expect((await row(fx.eX))!.status).toBe('suspended');
     const own = await resumeDefault(

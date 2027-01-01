@@ -16,6 +16,9 @@ import { hasPermission, isOwner } from './permissions';
  * 登入連結，拿到自己原本沒有的權限。只有持有全部權限者（`*`）能開任何權限。
  * 這條**也約束不受分校限制的管理員** —— 它跟分校無關。
  *
+ * 第四條（擁有者 2027-01-01，#3705）：**`manage_roles` 不給任何人**，擁有者送也擋。管理員的事只有他本人做。
+ * 原本就有的人不受影響，也拿得掉。
+ *
  * 見 kb/wiki/architecture/authorization-scope.md 洞 3。
  */
 export interface RoleAssignmentInput {
@@ -46,7 +49,7 @@ export type RoleAssignmentVerdict =
   | { readonly ok: true }
   | {
       readonly ok: false;
-      readonly reason: 'self' | 'missing-permission' | 'exceeds-own';
+      readonly reason: 'self' | 'missing-permission' | 'exceeds-own' | 'owner-only';
       readonly message: string;
     };
 
@@ -66,6 +69,10 @@ export function checkRoleAssignment(input: RoleAssignmentInput): RoleAssignmentV
       reason: 'missing-permission',
       message: '需要「管理角色權限」才能指定角色或權限',
     };
+  }
+
+  if (input.grantedPermissions?.includes('manage_roles')) {
+    return { ok: false, reason: 'owner-only', message: '管理員的帳號只有擁有者能管，不能交給別人' };
   }
 
   const beyondOwn = (input.grantedPermissions ?? []).filter(
@@ -127,4 +134,39 @@ function checkSelfAssignment(input: RoleAssignmentInput): RoleAssignmentVerdict 
 /** 新清單裡、對方原本沒有的權限 —— 「發出去」的只有這些 */
 export function addedPermissions(prior: readonly string[], next: readonly string[]): string[] {
   return next.filter((permission) => !prior.includes(permission));
+}
+
+/**
+ * **動到一位人員**（改資料、停用、啟用、封存、刪除；登入連結另見 `login-links/permission.ts`）
+ * 要多什麼（#3705）。mount 那層的 `manage_staff` 只夠管老師與機台：
+ *
+ * - 對象有管理員角色 → 要 `manage_roles`。管理員帳號是擁有者在管的事。
+ * - 對象是擁有者 → 只有本人。
+ *
+ * `target` 用 `loadRoleAssignment` 讀到的那組（admin／teacher 角色＋admin 權限）。
+ */
+export type StaffTargetVerdict =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly code: 'OWNER_SELF_ONLY' | 'FORBIDDEN';
+      readonly message: string;
+    };
+
+export function checkStaffTarget(input: {
+  readonly permissions: readonly string[];
+  readonly requesterUserId: string;
+  readonly targetUserId: string;
+  readonly target: { readonly roles: readonly string[]; readonly permissions: readonly string[] };
+}): StaffTargetVerdict {
+  const self = input.targetUserId === input.requesterUserId;
+  if (isOwner(input.target.roles, input.target.permissions) && !self) {
+    return { ok: false, code: 'OWNER_SELF_ONLY', message: '機構擁有者的資料只有本人能改' };
+  }
+  if (input.target.roles.includes('admin') && !self) {
+    if (!hasPermission(input.permissions, 'manage_roles')) {
+      return { ok: false, code: 'FORBIDDEN', message: '需要「管理角色權限」才能處理管理員帳號' };
+    }
+  }
+  return { ok: true };
 }

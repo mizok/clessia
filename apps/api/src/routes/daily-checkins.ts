@@ -2,7 +2,13 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { waitUntilFrom } from '../lib/wait-until';
 import type { AppEnv } from '../index';
-import { enrolledClassIdsOn, isInSession } from '../lib/enrolled-events';
+import {
+  enrolledClassIdsOn,
+  hasMakeupAfterClassEnd,
+  isInSession,
+  type ScopedEnrollment,
+} from '../lib/enrolled-events';
+import { ENROLLMENT_RANGE_COLUMNS } from '../lib/session-roster';
 import { isCancelledSession } from '../lib/cancelled-session';
 import { removeDailyCheckin, writeDailyCheckin } from '../lib/daily-checkin-write';
 import { queueArrivalCancel, queueArrivalNotice } from '../lib/notify-arrival';
@@ -19,6 +25,7 @@ import { isCardBlockedOn } from '../lib/withdraw-enrollment';
 import { DbUuidSchema } from '../lib/validation';
 import { loadAttendanceModes } from '../lib/attendance-mode';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { findWaivedAttended } from '../lib/waived-attended';
 import { normalizeCardCode } from '../lib/checkin-cards';
 
 const DailyCheckinSchema = z
@@ -57,6 +64,8 @@ const CheckinConfirmationSchema = DailyCheckinSchema.extend({
       attendance: z.enum(['present', 'absent', 'on_leave']).nullable(),
     }),
   ),
+  /** 記成有來、但已經不收的堂（#3475）：只給行政選人登記，掃碼（學生看得到畫面）不帶 */
+  waivedSessionIds: z.array(DbUuidSchema).optional(),
 }).openapi('DailyCheckinConfirmation');
 
 const CreateDailyCheckinSchema = z
@@ -120,7 +129,7 @@ app.use('*', async (c, next) => {
     isKioskOnly(c.get('roles')) &&
     !(c.req.method === 'POST' && c.req.path.endsWith('/daily-checkins'))
   ) {
-    return c.json({ error: '掃碼機台只能打卡', code: 'FORBIDDEN' }, 403);
+    return c.json({ error: '到班機台只能打卡', code: 'FORBIDDEN' }, 403);
   }
   return next();
 });
@@ -167,7 +176,7 @@ app.openapi(
     const scanned = isKioskOnly(c.get('roles')) || rest.source === 'scan';
 
     if (scanned && rest.sessionIds) {
-      return c.json({ error: '掃碼不能指定堂次', code: 'BAD_REQUEST' }, 400);
+      return c.json({ error: '刷卡不能指定堂次', code: 'BAD_REQUEST' }, 400);
     }
 
     // 舊版卡（QR＝學生 id）停用（#2053：#2055 上線 30 天過渡期已過）。同一句話給兩條路：
@@ -275,7 +284,7 @@ app.openapi(
       const campusIds = body.campusId ? [body.campusId] : getCampusScope(c);
       const { data: enrolled, error: enrolledError } = await supabase
         .from('enrollments')
-        .select('status, effective_from, effective_to, last_day_until, classes!inner(campus_id)')
+        .select(`class_id, ${ENROLLMENT_RANGE_COLUMNS}, classes!inner(campus_id)`)
         .eq('org_id', orgId)
         .eq('student_id', studentId);
       if (enrolledError) {
@@ -307,7 +316,17 @@ app.openapi(
         const hasTrial = trials.data.some(
           (t) => !isCancelledSession(t) && (!campusIds || campusIds.includes(t.campusId ?? '')),
         );
-        if (!hasTrial) {
+        // 班結束後的補課有勾他，也收（#3471）
+        const makeup = hasTrial
+          ? { data: false, error: null }
+          : await hasMakeupAfterClassEnd(supabase, orgId, studentId, body.checkinDate, {
+              enrollments: (enrolled ?? []) as unknown as ScopedEnrollment[],
+              campusIds,
+            });
+        if (makeup.error) {
+          return c.json({ error: '讀取補課失敗', message: makeup.error.message }, 500);
+        }
+        if (!hasTrial && !makeup.data) {
           return c.json({ error: '這張卡目前不能刷，請洽櫃檯', code: 'CARD_BLOCKED' }, 403);
         }
       }
@@ -326,6 +345,20 @@ app.openapi(
     }
 
     // 1–2. 打卡紀錄＋日到班的課堂出勤（共用 lib：老師「他到了」也走它，#1314 TS3）
+    // 行政的「這堂已經不收」只提示這次才記成有來的（#3475）：先記下本來就是出席的。
+    // 不能看打卡那步寫了幾筆：當天才建 event 的課，出席是建 event 時先補的
+    const tellsWaived = body.source !== 'scan' && !isKioskOnly(c.get('roles'));
+    const { data: before } = tellsWaived
+      ? await supabase
+          .from('attendance_records')
+          .select('event_id, events!inner(event_date)')
+          .eq('org_id', orgId)
+          .eq('student_id', body.studentId)
+          .eq('status', 'present')
+          .eq('events.event_date', body.checkinDate)
+      : { data: [] };
+    const presentBefore = new Set((before ?? []).map((r) => r.event_id as string));
+
     const written = await writeDailyCheckin(supabase, {
       orgId,
       userId,
@@ -478,8 +511,25 @@ app.openapi(
           ? 'daily_checkin'
           : 'per_session';
 
+    // 通知在寫出勤那裡發過了；這裡只給行政的提示。讀不到就不提示，卡與出勤已經寫好
+    const waived = tellsWaived
+      ? await findWaivedAttended(
+          supabase,
+          orgId,
+          sessionEventIds
+            .filter((eventId) => !presentBefore.has(eventId))
+            .map((eventId) => ({ eventId, studentId: body.studentId! })),
+        ).catch((err: unknown) => {
+          console.error('[daily-checkins] 讀不收的堂失敗:', err);
+          return [];
+        })
+      : [];
+
     return c.json(
       {
+        ...(waived.length > 0 && {
+          waivedSessionIds: [...new Set(waived.map((w) => w.sessionId))],
+        }),
         student: { name: ((student as { name?: string } | null)?.name as string) ?? '' },
         alreadyCheckedIn,
         upgradedFromManual,

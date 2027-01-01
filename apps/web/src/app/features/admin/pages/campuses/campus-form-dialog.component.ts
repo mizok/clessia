@@ -19,17 +19,17 @@ import {
   type CreateCampusInput,
   type UpdateCampusInput,
 } from '@core/campuses.service';
+import type { AttendanceMode } from '@core/org-settings.service';
 import { AuthService } from '@core/auth.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { ImageUploadFieldComponent } from '@shared/components/image-upload-field/image-upload-field.component';
 import {
-  SelectFieldComponent,
-  type SelectFieldOption,
-} from '@shared/components/select-field/select-field.component';
+  AttendanceModeFieldComponent,
+  MODE_OPTIONS,
+  MODE_OPTION_CLASS,
+} from './attendance-mode-field.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import { leaveOverlay } from '@shared/utils/overlay-enter.util';
-
-type Mode = 'per_session' | 'daily_checkin';
 
 /**
  * 新增／編輯分校（A6 settings.html#campuses 的 `campusForm`，#1314 SE3 全採）。
@@ -39,7 +39,7 @@ type Mode = 'per_session' | 'daily_checkin';
  *   維持一個多行欄位，標籤用稿的「收款帳戶」語氣。
  * - **點名方式、帳戶只在有權限時出現**（新增、編輯都是）：點名方式要 `manage_org_settings`（#1112）、
  *   帳戶要 `manage_finance`（#1073）—— 沒權限的人帶了這個 key，API 403，整張表單（改名、改電話）一起存不了。
- *   點名方式只有分校一層（擁有者 12-05 裁定拿掉機構層）：必選，沒有「沿用機構預設」（同稿）。
+ *   點名方式只有分校一層（擁有者 12-05 裁定拿掉機構層）：新增時必選；編輯時是另一個動作，不跟表單一起存（#3493）。
  *
  * 原生 `<dialog>`（同教室對話框）。
  */
@@ -47,11 +47,11 @@ type Mode = 'per_session' | 'daily_checkin';
   selector: 'app-campus-form-dialog',
   standalone: true,
   imports: [
+    AttendanceModeFieldComponent,
     BackdropCloseDirective,
     DialogFrameComponent,
     FormsModule,
     ImageUploadFieldComponent,
-    SelectFieldComponent,
   ],
   template: `
     <dialog
@@ -176,26 +176,40 @@ type Mode = 'per_session' | 'daily_checkin';
             </div>
             @if (canEditAttendanceMode()) {
               <div class="col-span-full min-w-0">
-                <app-select-field
-                  label="點名方式"
-                  labelSize="md"
-                  [required]="true"
-                  [options]="modeOptions"
-                  [value]="attendanceMode()"
-                  (valueChange)="setMode($event)"
-                  [appendTo]="dialog"
-                  [disabled]="modeLocked() !== false"
-                />
-                @if (modeLocked()) {
-                  <p class="m-0 mt-1 text-sm font-semibold text-zinc-900" data-part="mode-locked">
-                    這個月已有出勤紀錄，下個月 1 日起才能切換
-                  </p>
+                @if (campus(); as c) {
+                  <app-attendance-mode-field [campus]="c" (changed)="outsideChanged = true" />
+                } @else {
+                  <span
+                    class="mb-1 block text-md font-semibold text-zinc-700"
+                    id="campus-new-mode-label"
+                    >點名方式 <span class="text-error-700" aria-hidden="true">*</span></span
+                  >
+                  <div
+                    class="flex flex-col gap-2"
+                    role="radiogroup"
+                    aria-labelledby="campus-new-mode-label"
+                    aria-required="true"
+                  >
+                    @for (opt of modeOptions; track opt.value) {
+                      <label [class]="modeOptionClass">
+                        <input
+                          type="radio"
+                          name="campus-new-mode"
+                          class="m-0 mt-1 flex-none accent-zinc-900"
+                          [value]="opt.value"
+                          [checked]="attendanceMode() === opt.value"
+                          (change)="attendanceMode.set(opt.value)"
+                        />
+                        <span class="min-w-0">
+                          {{ opt.label }}
+                          <small class="block text-sm font-normal text-zinc-700">{{
+                            opt.help
+                          }}</small>
+                        </span>
+                      </label>
+                    }
+                  </div>
                 }
-                <!-- 選這個會怎樣（易用性第 5 線，#2991）：兩個都寫，選哪個都看得到另一個的後果 -->
-                <p class="m-0 mt-1 text-sm text-zinc-600" data-part="mode-help">
-                  日到班：學生在門口刷一次卡，當天所有的課都算到，不逐堂點名。<br />
-                  隨堂點名：每堂課逐一點名，由老師或行政點（看「一般」分頁的「誰負責點名」）。
-                </p>
               </div>
             }
             @if (canEditPaymentInfo()) {
@@ -267,10 +281,8 @@ export class CampusFormDialogComponent {
     { label: '啟用', value: true },
     { label: '停用', value: false },
   ] as const;
-  protected readonly modeOptions: SelectFieldOption<Mode>[] = [
-    { label: '日到班', value: 'daily_checkin' },
-    { label: '隨堂點名', value: 'per_session' },
-  ];
+  protected readonly modeOptions = MODE_OPTIONS;
+  protected readonly modeOptionClass = MODE_OPTION_CLASS;
 
   protected readonly isOpen = signal(false);
   /** null = 新增 */
@@ -281,16 +293,14 @@ export class CampusFormDialogComponent {
   protected readonly name = signal('');
   protected readonly isActive = signal(true);
   /** 點名方式只在分校（12-05），一定有值；新增時預設日到班（同 DB 預設，#976） */
-  protected readonly attendanceMode = signal<Mode>('daily_checkin');
-  /** 這個月有出勤就不能切點名方式（#3246）；null＝還在讀，先不給切 */
-  protected readonly modeLocked = signal<boolean | null>(false);
+  protected readonly attendanceMode = signal<AttendanceMode>('daily_checkin');
   protected phone = '';
   protected businessHours = '';
   protected address = '';
   protected paymentInfo = '';
   private saved: Campus | null = null;
-  /** 傳過／移除過照片：就算按取消也要把更新後的分校交出去，列表重讀（圖片不等表單送出） */
-  private photoChanged = false;
+  /** 換過照片或點名方式：這兩個不等表單送出，就算按取消也要讓列表重讀 */
+  protected outsideChanged = false;
 
   /** 點名方式：要 manage_org_settings（同 API） */
   protected readonly canEditAttendanceMode = computed(() =>
@@ -309,12 +319,11 @@ export class CampusFormDialogComponent {
     this.address = campus?.address ?? '';
     this.paymentInfo = campus?.paymentInfo ?? '';
     this.isActive.set(campus?.isActive ?? true);
-    this.attendanceMode.set(campus?.attendanceMode ?? 'daily_checkin');
-    this.loadModeLock(campus);
+    this.attendanceMode.set('daily_checkin');
     this.error.set(null);
     this.loading.set(false);
     this.saved = null;
-    this.photoChanged = false;
+    this.outsideChanged = false;
     // 稿：桌機聚焦第一個欄位、手機不聚焦（不要一開就彈鍵盤）—— 交給 showModal 的 autofocus
     this.autofocus.set(matchMedia('(min-width: 861px)').matches);
     this.isOpen.set(true);
@@ -333,28 +342,7 @@ export class CampusFormDialogComponent {
    */
   protected onClosed(): void {
     this.isOpen.set(false);
-    this.closed.emit(this.saved ?? (this.photoChanged ? this.campus() : null));
-  }
-
-  /** 新增沒有出勤、沒權限的看不到欄位，都不用查。讀不到就放行：存的時候 API 會再擋一次（409） */
-  private loadModeLock(campus: Campus | null): void {
-    if (!campus || !this.canEditAttendanceMode()) {
-      this.modeLocked.set(false);
-      return;
-    }
-    this.modeLocked.set(null);
-    const settle = (locked: boolean) => {
-      if (this.campus()?.id === campus.id) this.modeLocked.set(locked);
-    };
-    this.campusesService.get(campus.id).subscribe({
-      next: (res) => settle(res.data.attendanceModeLocked),
-      error: () => settle(false),
-    });
-  }
-
-  /** 必選：清空（null）不收，維持原值 */
-  protected setMode(mode: Mode | null): void {
-    if (mode) this.attendanceMode.set(mode);
+    this.closed.emit(this.saved ?? (this.outsideChanged ? this.campus() : null));
   }
 
   protected photoEndpoint(id: string): string {
@@ -363,7 +351,7 @@ export class CampusFormDialogComponent {
 
   protected onPhotoChanged(photoUrl: string | null): void {
     this.campus.update((c) => (c ? { ...c, photoUrl } : c));
-    this.photoChanged = true;
+    this.outsideChanged = true;
   }
 
   protected save(): void {
@@ -376,15 +364,17 @@ export class CampusFormDialogComponent {
       businessHours: this.businessHours.trim() || null,
       isActive: this.isActive(),
     };
+    const editing = this.campus();
     const input: CreateCampusInput & UpdateCampusInput = {
       ...base,
       // 沒權限就不帶這個 key —— 帶了 API 會 403，整張表單一起存不了
-      ...(this.canEditAttendanceMode() ? { attendanceMode: this.attendanceMode() } : {}),
+      ...(!editing && this.canEditAttendanceMode()
+        ? { attendanceMode: this.attendanceMode() }
+        : {}),
       ...(this.canEditPaymentInfo()
         ? { paymentInfo: this.paymentInfo.trim() ? this.paymentInfo : null }
         : {}),
     };
-    const editing = this.campus();
     const request$: Observable<{ data: Campus }> = editing
       ? this.campusesService.update(editing.id, input)
       : this.campusesService.create(input);

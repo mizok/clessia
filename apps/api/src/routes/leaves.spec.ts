@@ -134,6 +134,9 @@ describe('buildLeaveAttendanceUpserts', () => {
           last_day_until: null,
           status: 'active',
           enrollment_pauses: [],
+          enrollment_end_snapshots: null,
+          own_class: null,
+          enrollment_withdrawal_plans: [],
         },
       ],
     });
@@ -172,6 +175,9 @@ describe('buildLeaveAttendanceUpserts', () => {
           last_day_until: null,
           status: 'active',
           enrollment_pauses: [],
+          enrollment_end_snapshots: null,
+          own_class: null,
+          enrollment_withdrawal_plans: [],
         },
       ],
     });
@@ -210,6 +216,9 @@ describe('buildLeaveAttendanceUpserts', () => {
           last_day_until: null,
           status: 'active',
           enrollment_pauses: [],
+          enrollment_end_snapshots: null,
+          own_class: null,
+          enrollment_withdrawal_plans: [],
         },
       ],
     });
@@ -239,6 +248,9 @@ describe('buildLeaveAttendanceUpserts', () => {
           last_day_until: null,
           status: 'active',
           enrollment_pauses: [],
+          enrollment_end_snapshots: null,
+          own_class: null,
+          enrollment_withdrawal_plans: [],
         },
       ],
     });
@@ -268,6 +280,9 @@ describe('buildLeaveAttendanceUpserts', () => {
           last_day_until: null,
           status: 'active',
           enrollment_pauses: [],
+          enrollment_end_snapshots: null,
+          own_class: null,
+          enrollment_withdrawal_plans: [],
         },
       ],
     });
@@ -300,6 +315,9 @@ describe('buildLeaveAttendanceUpserts', () => {
           last_day_until: null,
           status: 'active',
           enrollment_pauses: [],
+          enrollment_end_snapshots: null,
+          own_class: null,
+          enrollment_withdrawal_plans: [],
         },
       ],
     });
@@ -1140,7 +1158,13 @@ describe('PATCH /api/leaves/:id', () => {
     expect(eventReads[0]?.gte).toEqual(['event_date', '2026-04-06']);
     expect(eventReads[0]?.lte).toEqual(['event_date', '2026-04-10']);
     // 撤銷從這位學生的 on_leave 出發（#2231），事件條件在 embed 裡
-    const reads = queries.filter((q) => q.table === 'attendance_records' && q.op === 'select');
+    // 撤完另外讀一次「現在是不是出席」給不收的堂用（#3475），不算在內
+    const reads = queries.filter(
+      (q) =>
+        q.table === 'attendance_records' &&
+        q.op === 'select' &&
+        !q.eqs.some(([column, value]) => column === 'status' && value === 'present'),
+    );
     expect(reads).toHaveLength(1);
     expect(reads[0]?.eqs).toContainEqual(['student_id', 'stu-1']);
     expect(reads[0]?.eqs).toContainEqual(['status', 'on_leave']);

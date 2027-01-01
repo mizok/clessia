@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { AutoCompleteModule, type AutoCompleteCompleteEvent } from 'primeng/autocomplete';
+import { AutoCompleteModule } from 'primeng/autocomplete';
 import { DynamicDialogRef, DynamicDialogConfig } from 'primeng/dynamicdialog';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import {
@@ -28,12 +28,28 @@ import {
   type GradeLevel,
   type Student,
 } from '@core/students.service';
+import { injectPersonSearch } from '@shared/utils/person-search.util';
 import { AuthService } from '@core/auth.service';
 import type { BatchPlan } from '@core/enrollments.service';
 import { SchoolsService, type School } from '@core/schools.service';
 import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
 import { SystemClockService } from '@core/system-clock.service';
 import { BatchPlanFieldsComponent } from '../../enrollments/batch-plan-fields/batch-plan-fields.component';
+
+/**
+ * 編輯存檔時 Email 或電話改不了（#3705）：伺服器只回通用的一句，這裡講清楚為什麼、找誰。
+ * 擋下時什麼都沒存，填的內容留在畫面上，所以也講剩下的怎麼存。
+ */
+const EDIT_BLOCKED: Record<string, string> = {
+  OUT_OF_SCOPE:
+    '這位家長也有別的分校的資料，Email 要請看得到所有相關分校的管理員來改。你改的其他資料還在，把 Email 改回原本的就可以存。',
+  FORBIDDEN:
+    '這位家長也是管理員，他的 Email 和電話要請機構擁有者來改。你改的其他資料還在，把這兩格改回原本的就可以存。',
+  EXCEEDS_OWN:
+    '這位家長也是管理員，權限比你多，Email 要請機構擁有者來改。你改的其他資料還在，把 Email 改回原本的就可以存。',
+  OWNER_SELF_ONLY:
+    '這位家長就是機構擁有者，Email 和電話只有他本人能改。你改的其他資料還在，把這兩格改回原本的就可以存。',
+};
 
 /**
  * 新增模式的預填（#1245：從公開申請建立家長；#2899 一鍵轉入）。**不是 `parent`** —— 有 `parent` 就是編輯模式。
@@ -180,18 +196,12 @@ export class ParentFormDialogComponent {
   }
 
   protected readonly selectedStudents = signal<Student[]>([]);
-  protected readonly studentSuggestions = signal<Student[]>([]);
-
-  protected searchStudents(event: AutoCompleteCompleteEvent): void {
-    const picked = new Set(this.selectedStudents().map((s) => s.id));
-    this.studentsService
-      .list({ search: event.query, pageSize: 10 })
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (res) => this.studentSuggestions.set(res.data.filter((s) => !picked.has(s.id))),
-        error: () => this.studentSuggestions.set([]),
-      });
-  }
+  /** 搜尋既有學生：已經在名單上的不再列 */
+  protected readonly studentSearch = injectPersonSearch(
+    '學生',
+    (search) => this.studentsService.list({ search, pageSize: 10 }),
+    (student) => this.selectedStudents().some((s) => s.id === student.id),
+  );
 
   protected updateNewStudent(patch: Partial<ReturnType<typeof this.newStudent>>): void {
     this.newStudent.update((n) => ({ ...n, ...patch }));
@@ -313,6 +323,7 @@ export class ParentFormDialogComponent {
     let message = '請稍後再試';
     if (code === 'DUPLICATE_EMAIL') message = '此 Email 已被使用';
     else if (code === 'DUPLICATE_PHONE') message = '此手機號碼已被使用';
+    else if (this.isEditMode() && code && EDIT_BLOCKED[code]) message = EDIT_BLOCKED[code];
     else if (code === 'CREATE_PARENT_FAILED') message = '建立帳號失敗，請稍後再試';
     // 其餘（PARENT_ALREADY_EXISTS、STAFF_NOT_ACTIVE、SELF_LINK_FORBIDDEN…）後端的訊息就是給人看的
     else if (err.error?.error) message = err.error.error;

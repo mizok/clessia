@@ -6,7 +6,9 @@ import { By } from '@angular/platform-browser';
 import { AutoComplete } from 'primeng/autocomplete';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
-import { vi } from 'vitest';
+import { afterEach, vi } from 'vitest';
+
+import { typeSearch } from '../../../../../../testing/type-search';
 
 import { ParentsService } from '@core/parents.service';
 import { StudentsService, type Student } from '@core/students.service';
@@ -106,6 +108,50 @@ describe('ParentFormDialogComponent', () => {
       expect.objectContaining({ name: '王小明', phone: '0912345678' }),
     );
     expect(closeMock).toHaveBeenCalled();
+  });
+
+  /** 沒搜成寫成「找不到」，使用者會再建一位重複的學生（#3726） */
+  describe('搜尋學生：找不到跟沒搜成要分開寫', () => {
+    const INPUT = '#parent-kids';
+    const alert = () =>
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-part="student-search-error"]')
+        ?.textContent?.trim();
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => {
+      vi.useRealTimers();
+      fixture.destroy();
+      vi.unstubAllGlobals(); // 清單收起時也會問 matchMedia，要在拆掉畫面之後
+    });
+
+    it.each([
+      ['沒有權限', 403, '你沒有搜尋學生的權限，請找有權限的管理員。'],
+      ['連不上', 0, '連不上伺服器，搜尋學生沒有完成。檢查網路後再試一次。'],
+      ['伺服器出錯', 500, '系統出了點問題，還不知道有沒有這位學生。請稍後再搜尋一次。'],
+    ])('%s（%i）：寫原因，不寫找不到', async (_name, status, text) => {
+      studentsServiceMock.list.mockReturnValueOnce(throwError(() => ({ status })) as never);
+      await typeSearch(fixture, INPUT, '王');
+      expect(alert()).toBe(text);
+      expect(document.body.textContent).not.toContain('找不到這位學生');
+    });
+
+    it('搜尋成功、0 筆：才寫找不到，沒有錯誤', async () => {
+      await typeSearch(fixture, INPUT, '王');
+      expect(document.body.textContent).toContain('找不到這位學生');
+      expect(alert()).toBeUndefined();
+    });
+
+    it('搜到的都已經選了：寫已經在名單上，不寫找不到', async () => {
+      (component as any).selectedStudents.set([{ id: 's1', name: '王小明' }]);
+      studentsServiceMock.list.mockReturnValueOnce(
+        of({ data: [{ id: 's1', name: '王小明' }] }) as never,
+      );
+      await typeSearch(fixture, INPUT, '王');
+      expect(document.body.textContent).toContain(
+        '搜到的學生都已經在名單上了。要找別人，請多打幾個字。',
+      );
+      expect(document.body.textContent).not.toContain('找不到這位學生');
+    });
   });
 
   // #1008：驗證其實是「姓名必填、Email／手機二擇一」—— 星號只能標姓名。
@@ -618,5 +664,57 @@ describe('ParentFormDialogComponent', () => {
       expect.objectContaining({ name: '王媽媽', phone: '0912345678', notes: '公開申請：母親' }),
     );
     TestBed.inject(DynamicDialogConfig).data = { parent: null };
+  });
+
+  describe('編輯存檔時 Email 或電話改不了（#3705）', () => {
+    afterEach(() => {
+      configMock.data = { parent: null };
+    });
+
+    it.each([
+      ['OUT_OF_SCOPE', '這位家長也有別的分校的資料', '看得到所有相關分校的管理員'],
+      ['FORBIDDEN', '這位家長也是管理員', '請機構擁有者來改'],
+      ['EXCEEDS_OWN', '權限比你多', '請機構擁有者來改'],
+      ['OWNER_SELF_ONLY', '這位家長就是機構擁有者', '只有他本人能改'],
+    ])('%s：講原因與找誰，視窗不關、填的都還在，改回去能再存', (code, why, who) => {
+      configMock.data = {
+        parent: { id: 'p1', name: '王媽媽', email: 'old@example.com', phone: null, notes: null },
+      };
+      fixture = TestBed.createComponent(ParentFormDialogComponent);
+      const c = fixture.componentInstance as unknown as {
+        updateForm: (field: string, value: string) => void;
+        formData: () => { name: string; email: string; notes: string };
+        save: () => void;
+      };
+      parentsServiceMock.update.mockClear();
+      parentsServiceMock.update.mockReturnValueOnce(
+        throwError(() => ({ status: 403, error: { error: '伺服器那句', code } })) as never,
+      );
+      c.updateForm('name', '王美麗');
+      c.updateForm('email', 'new@example.com');
+      c.updateForm('notes', '週三才有空');
+      c.save();
+      fixture.detectChanges();
+
+      const text = (fixture.nativeElement as HTMLElement).textContent!;
+      expect(text).toContain(why);
+      expect(text).toContain(who);
+      expect(text).toContain('你改的其他資料還在');
+      expect(text).not.toContain('伺服器那句');
+      expect(closeMock).not.toHaveBeenCalled();
+      expect(c.formData()).toMatchObject({
+        name: '王美麗',
+        email: 'new@example.com',
+        notes: '週三才有空',
+      });
+
+      c.updateForm('email', 'old@example.com');
+      c.save();
+      expect(parentsServiceMock.update).toHaveBeenLastCalledWith(
+        'p1',
+        expect.objectContaining({ name: '王美麗', email: 'old@example.com', notes: '週三才有空' }),
+      );
+      expect(closeMock).toHaveBeenCalledTimes(1);
+    });
   });
 });

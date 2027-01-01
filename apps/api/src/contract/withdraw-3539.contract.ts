@@ -185,6 +185,9 @@ run('繳過錢、還沒開始上的人（#3539）', () => {
   };
 
   beforeAll(async () => {
+    // 時鐘停在今天中午：23:58 的課才永遠「還沒開始」，深夜跑也一樣（#3711）。
+    // 只換 Date，計時器照走（連線要用）
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${today}T12:00:00+08:00`) });
     const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = await one("insert into organizations (name) values ('#3539 契約：開始前退班')", []);
@@ -223,6 +226,7 @@ run('繳過錢、還沒開始上的人（#3539）', () => {
   });
 
   afterAll(async () => {
+    vi.useRealTimers();
     if (!ctx.orgId) return;
     await clear();
     for (const table of [
@@ -263,7 +267,7 @@ run('繳過錢、還沒開始上的人（#3539）', () => {
     const { enrollment } = await enrolled();
     const res = await leave(enrollment, 3000);
     expect([res.status, res.body.error]).toEqual([200, undefined]);
-    expect(res.body.data).toEqual({ lastDay: YESTERDAY, due: 0, refund: 3000 });
+    expect(res.body.data).toEqual({ lastDay: YESTERDAY, due: 0, refund: 3000, arrivalsToMark: [] });
     expect(await stateOf(enrollment)).toEqual({ status: 'withdrawal', effective_to: YESTERDAY });
     const waivers = await q<{ amount: number }>(
       'select amount::int as amount from session_waivers where enrollment_id = $1',

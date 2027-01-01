@@ -9,6 +9,11 @@ vi.mock('../lib/taipei-date', async (importOriginal) => ({
 import { createMultiOrgDb } from '../test-utils/multi-org-db';
 import invoicesRoute from './invoices';
 
+// 單張帳單會查預定退班（#3755）；這支只看家長聯絡方式，一律查不到
+vi.mock('../lib/get-auth', () => ({
+  getAuth: () => ({ pool: { query: async () => ({ rows: [] }) } }),
+}));
+
 /**
  * #1625 快速聯絡家長：**單張**帳單帶這位學生的家長聯絡方式與匯款資料。
  * 授權跟著帳單走 —— 帳單過了 `findScopedInvoice`（org＋分校範圍）才讀家長；範圍外 404，什麼都不給。
@@ -70,21 +75,21 @@ function seed() {
         student_id: SA,
         relation: '母親',
         is_primary: true,
-        parents: { id: id(401), name: '王媽媽', user_id: 'u-mom' },
+        parents: { id: id(401), name: '王媽媽', user_id: 'u-mom', org_id: ORG },
       },
       {
         id: id(302),
         student_id: SA,
         relation: '父親',
         is_primary: false,
-        parents: { id: id(402), name: '王爸爸', user_id: 'u-dad' },
+        parents: { id: id(402), name: '王爸爸', user_id: 'u-dad', org_id: ORG },
       },
       {
         id: id(303),
         student_id: SB,
         relation: '母親',
         is_primary: true,
-        parents: { id: id(403), name: '李媽媽', user_id: 'u-lee' },
+        parents: { id: id(403), name: '李媽媽', user_id: 'u-lee', org_id: ORG },
       },
     ],
     ba_user: [

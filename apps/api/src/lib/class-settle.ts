@@ -2,11 +2,17 @@ import type { CampusScope } from './campus-scope';
 import { OPEN_CLASS_END_ROW } from './cancelled-unmade';
 import { classDays } from './class-days';
 import type { Queryable } from './identity-sql';
+import { makeupLeaves } from './makeup-leave';
 import { forStudent, payableSessions, periodSessions, type PeriodSession } from './period-sessions';
 import { notOpenYet, type ClassDays } from './proration';
 import { SESSIONS_THROUGH_SQL } from './schedule-effective';
 import { packsLeft } from './session-pack-sql';
-import { ON_ATTENDEE_LIST_SQL, pausedOnSessionSql, SUSPENSIONS_SQL } from './session-roster';
+import {
+  ON_ATTENDEE_LIST_SQL,
+  pausedOnSessionSql,
+  SUSPENSIONS_SQL,
+  ENDED_WITH_CLASS_BEFORE_SQL,
+} from './session-roster';
 import { classFeeLeft } from './session-waivers';
 import {
   asBilled,
@@ -16,14 +22,16 @@ import {
   NOT_TRIAL,
   readEnrollment,
   readInvoiceItems,
+  packConsumption,
   readUnbilled,
   type EnrollmentRow,
   type ItemRow,
+  type PlannedUnbilled,
 } from './withdraw-settlement';
 
 /**
  * 班結束後要處理的名單（R49，#3404；設計 issuecomment-8119184912）。一筆報名一列，每次現算，只有「處理過」存在
- * `enrollment_end_snapshots.settled_at`。這支只讀；決定、改決定在後續那張。
+ * `enrollment_end_snapshots.settled_at`。這支只讀；決定、改決定在 `class-settle-decide.ts`，用 `classSettleForm` 同一份算法。
  *
  * 誰會上名單：有收班快照、快照原狀態不是退班、**他自己的結束日**已過（不看班的：班重開、他沒回來的還要列）。
  * - 要決定：收了錢沒上到的課（含停權沒來的、數不出幾堂的）、上過還沒開帳而且整批開帳不會開的、堂數還有剩、一直沒繳
@@ -50,6 +58,29 @@ export interface ClassSettleInvoice {
   readonly suspended: readonly string[];
   /** 帳單涵蓋到結束日以後，但那段的課沒排過，數不出幾堂 */
   readonly uncounted: boolean;
+  /** 這張剩的堂數；少收這張＝連剩的堂一起收回。不是堂數包＝0 */
+  readonly packLeft: number;
+  /** 要填少收或照收的；false＝只是還欠錢，列出來看 */
+  readonly asked: boolean;
+}
+
+/** 收了錢沒上到的一堂；`classEnd`＝收班取消的，決定了要記每堂紀錄 */
+interface MissedSession {
+  readonly id: string;
+  readonly classEnd: boolean;
+}
+
+/** 這次收班之後做過、還有效的決定（一張帳單一筆） */
+export interface PreviousDecision {
+  readonly actionId: string;
+  /** 還少收多少（扣掉之後補收的）；null＝照收 */
+  readonly waive: number | null;
+  readonly note: string | null;
+}
+
+export interface SettleFormInvoice extends ClassSettleInvoice {
+  readonly sessions: readonly MissedSession[];
+  readonly previous: PreviousDecision | null;
 }
 
 export interface ClassSettleRow {
@@ -84,6 +115,8 @@ export interface ClassSettleRow {
   }>;
   /** 有看不到那一校的帳單或班：只能看，請總管理者處理 */
   readonly otherCampus: boolean;
+  /** 班與這幾張帳單的分校：頂欄選了分校、通知找收件人用 */
+  readonly campusIds: readonly string[];
 }
 
 interface Candidate {
@@ -98,13 +131,35 @@ interface Candidate {
   readonly was: string;
   readonly end_date: string;
   readonly settled: boolean;
+  readonly settled_at: string | null;
   readonly free: boolean;
   /** 收班紀錄：提早收的（不是上到原本結束日）、什麼時候收的 */
   readonly early: boolean;
   readonly run_at: string;
+  /** 他的結束日與班最後一堂有名單、沒停的課，取晚的：過了才問錢（擁有者 12-26，#3471） */
+  readonly closes_on: string;
   /** 課排到哪天；固定課表從結束日隔天起涵蓋到哪天（沒有終點＝infinity） */
   readonly through: string | null;
 }
+
+/**
+ * 班真的上完那天（SQL）：結束日與最後一堂有名單、沒停的課，取晚的（擁有者 12-26，#3471）。
+ * 隔天通知（`class-settle-notice.ts`）用同一份，名單才會跟通知同一天出現。`waitsFor`＝哪些課要等（`cs`＝那堂）
+ */
+export const closesOnSql = (
+  classId: string,
+  endDate: string,
+  waitsFor: string,
+) => `greatest(${endDate}, (
+  select max(cs.session_date) from public.sessions cs
+   where cs.class_id = ${classId} and cs.attendee_ids is not null and cs.status <> 'cancelled'
+     and (${waitsFor})))`;
+/** 班恢復之後照常在上，別人的課不用等，只等有勾他的 */
+const CLOSES_ON = closesOnSql(
+  'e.class_id',
+  'e.effective_to',
+  'r.reopened_at is null or e.student_id = any(cs.attendee_ids)',
+);
 
 /**
  * 可能要處理的人。上完也繳清的 `settled_at` 永遠是空的，先在這裡篩掉，不然每次都重算所有結束過的班。
@@ -115,17 +170,20 @@ async function candidates(
   db: Queryable,
   input: { orgId: string; classId?: string | null; today: string },
   days: ReadonlyMap<string, ClassDays>,
+  /** 只要這一位：不篩，處理過的也給（改決定） */
+  enrollmentId: string | null = null,
 ): Promise<Candidate[]> {
   const opening = [...days].flatMap(([id, d]) => (d.opensOn ? [[id, d.opensOn] as const] : []));
   const { rows } = await db.query(
     `select e.id, e.student_id, st.name as student_name, e.class_id, c.name as class_name, c.course_id,
             c.campus_id, e.status::text as status, x.status::text as was, e.effective_to::text as end_date,
-            x.settled_at is not null as settled, coalesce(e.agreed_amount = 0, false) as free,
+            x.settled_at is not null as settled, x.settled_at::text as settled_at, coalesce(e.agreed_amount = 0, false) as free,
             r.class_end_date_before is distinct from r.end_date as early, r.created_at::text as run_at,
             greatest(${SESSIONS_THROUGH_SQL}, (
               select max(coalesce(sch.effective_to, 'infinity'::date)) from public.schedules sch
                where sch.class_id = c.id
-                 and (sch.effective_to is null or sch.effective_to > e.effective_to)))::text as through
+                 and (sch.effective_to is null or sch.effective_to > e.effective_to)))::text as through,
+            ${CLOSES_ON}::text as closes_on
        from public.enrollment_end_snapshots x
        join public.class_end_runs r on r.id = x.run_id
        join public.enrollments e on e.id = x.enrollment_id
@@ -133,11 +191,18 @@ async function candidates(
        join public.students st on st.id = e.student_id
       where x.org_id = $1::uuid and x.status <> 'withdrawal' and e.status <> 'void'
         and ($2::uuid is null or e.class_id = $2::uuid)
+        and ($6::uuid is null or e.id = $6::uuid)
         and (
-          exists (select 1 from public.meal_records m
+          $6::uuid is not null
+          or exists (select 1 from public.meal_records m
                    where m.org_id = $1::uuid and m.student_id = e.student_id and m.ordered and m.chargeable
-                     and m.invoice_item_id is not null and m.meal_date > greatest($3::date, e.effective_to))
-          or (x.settled_at is null and e.effective_to < $3::date and (
+                     and m.invoice_item_id is not null and m.meal_date > greatest($3::date, e.effective_to)
+                     -- 那天的補課有勾他：會來吃
+                     and not exists (select 1 from public.sessions s
+                                      where s.class_id = e.class_id and s.session_date = m.meal_date
+                                        and s.status <> 'cancelled' and e.student_id = any(s.attendee_ids)
+                                        and ${ENDED_WITH_CLASS_BEFORE_SQL}))
+          or (x.settled_at is null and ${CLOSES_ON} < $3::date and (
             e.status = 'pending_payment' or x.status = 'suspended'
             or exists (select 1 from public.session_packs sp
                         where sp.enrollment_id = e.id and sp.purchased_count > sp.released_count
@@ -164,6 +229,7 @@ async function candidates(
       input.today,
       opening.map(([id]) => id),
       opening.map(([, day]) => day),
+      enrollmentId,
     ],
   );
   return rows as Candidate[];
@@ -182,13 +248,19 @@ function missedOf(
   item: ItemRow,
   cover: NonNullable<ReturnType<typeof itemCover>>,
   { end_date: end, early }: Pick<Candidate, 'end_date' | 'early'>,
+  leaves: Awaited<ReturnType<typeof makeupLeaves>>,
 ): {
   readonly missed: PeriodSession[];
   readonly taken: PeriodSession[];
 } {
-  // 補課沒排他的，對他就是停課沒補（#3471）
+  // 補課沒排他的、排了但上課前就請假的，對他就是停課沒補（#3471）。
+  // 只還原現在這一側：開帳時還不知道他會請假（同退班結算的「分母不變」）
+  const mine = enrollment.student_id;
   const original = new Map(
-    sessions.map((s) => [s.sessionId, forStudent(s, enrollment.student_id)]),
+    sessions.map((s) => [
+      s.sessionId,
+      forStudent(s, leaves.has(`${s.sessionId}|${mine}`) ? null : mine),
+    ]),
   );
   const charged = payableSessions(
     asBilled(sessions, item, enrollment.student_id),
@@ -205,14 +277,23 @@ function missedOf(
       lastDayUntil: enrollment.last_day_until,
       createdAt: new Date(enrollment.created_at).toISOString(),
       classEndDate: enrollment.class_end,
+      classEnd: enrollment.classEnd,
+      others: enrollment.others,
       billedAt: item.issued,
     },
     cover.period,
   );
   // 提早收的班，結束日以後又單獨復課的：`payableSessions` 對讀到班結束的人不看日期，這裡要自己看。
-  // 上到原本結束日、只是調到後面的照收，不算
+  // 班後來恢復到他結束日之後的不用，那時已經看實際日期（重新報名的人上得到，不能又列來退）。
+  // 有名單的已經照名單判過（#3471）；上到原本結束日、只是調到後面的照收，不算
   const revived = (s: PeriodSession) =>
-    early && s.state !== 'cancelled' && dayOf(s) > end && s.originalDate <= cover.range.end;
+    early &&
+    enrollment.class_end !== null &&
+    enrollment.class_end <= end &&
+    s.state !== 'cancelled' &&
+    s.attendeeIds === null &&
+    dayOf(s) > end &&
+    s.originalDate <= cover.range.end;
   const gone = charged.map((s, i) => !now[i]!.payable || revived(s));
   const missed = charged.filter((_, i) => gone[i]);
   // 要付又停課的在停課清單，不是上到：補課沒排他的，`takenSessionId` 還指著別人補的那堂
@@ -220,15 +301,54 @@ function missedOf(
   return { missed, taken };
 }
 
-/** 決定過的堂：有不收紀錄、又不是「還沒決定的 0 元列」 */
-async function decidedSessions(db: Queryable, orgId: string, enrollmentId: string) {
+/** 這次收班（快照）之後寫的決定；`$2`＝報名，`at` 是要比的時間欄 */
+const THIS_CLASS_END = (at: string) => `${at} >= (
+  select x.created_at from public.enrollment_end_snapshots x where x.enrollment_id = $2::uuid)`;
+
+/** 決定過的堂：有不收紀錄、又不是「還沒決定的 0 元列」。改決定時，這次收班自己寫的當成還沒決定 */
+async function decidedSessions(db: Queryable, orgId: string, enrollmentId: string, redo: boolean) {
   const { rows } = await db.query(
     `select w.session_id from public.session_waivers w
       where w.org_id = $1::uuid and w.enrollment_id = $2::uuid and w.session_id is not null
-        and not (${OPEN_CLASS_END_ROW})`,
-    [orgId, enrollmentId],
+        and not (${OPEN_CLASS_END_ROW})
+        and not ($3::boolean and w.source = 'class_end' and w.decided_at is not null
+                 and ${THIS_CLASS_END('w.decided_at')})`,
+    [orgId, enrollmentId, redo],
   );
   return new Set((rows as Array<{ session_id: string }>).map((r) => r.session_id));
+}
+
+/** 這次收班之後做過、還有效的決定，照帳單；帳單作廢的不算 */
+async function previousDecisions(
+  db: Queryable,
+  orgId: string,
+  enrollmentId: string,
+): Promise<Map<string, PreviousDecision & { readonly packs: number }>> {
+  const { rows } = await db.query(
+    `select a.id, a.invoice_id, a.note,
+            (select coalesce(-sum(ii.amount), 0)::int from public.invoice_items ii
+              where ii.refund_action_id = a.id) as left,
+            (select coalesce(sum(w.pack_count), 0)::int from public.session_waivers w
+              where w.refund_action_id = a.id and w.session_pack_id is not null) as packs
+       from public.refund_actions a join public.invoices i on i.id = a.invoice_id and i.voided_at is null
+      where a.org_id = $1::uuid and a.enrollment_id = $2::uuid and a.reason = 'class_end_settle'
+        and a.revoked_at is null and ${THIS_CLASS_END('a.created_at')}`,
+    [orgId, enrollmentId],
+  );
+  return new Map(
+    (
+      rows as Array<{
+        id: string;
+        invoice_id: string;
+        note: string | null;
+        left: number;
+        packs: number;
+      }>
+    ).map((r) => [
+      r.invoice_id,
+      { actionId: r.id, waive: r.left > 0 ? r.left : null, note: r.note, packs: r.packs },
+    ]),
+  );
 }
 
 /** 停權到班結束的人：這幾堂裡，落在還沒恢復的那段停權、而且沒有出席的 */
@@ -262,9 +382,9 @@ async function attendedUnbilled(
   input: { orgId: string; enrollmentId: string; today: string },
   row: Candidate,
   enrollment: EnrollmentRow,
-): Promise<ClassSettleRow['unbilled']> {
+): Promise<PlannedUnbilled[]> {
   if (row.free || (row.status !== 'pending_payment' && row.was === 'active')) return [];
-  const periods = await readUnbilled(
+  const { unbilled: periods } = await readUnbilled(
     db,
     { ...input, now: '23:59' },
     enrollment,
@@ -272,7 +392,7 @@ async function attendedUnbilled(
     enrollment.last_day_until,
   );
   const out = [];
-  for (const { periodMonth, billingPeriodId, periodName } of periods) {
+  for (const u of periods) {
     const { rows } = await db.query(
       `select 1 from public.sessions s
          join public.enrollments e on e.id = $2::uuid and e.class_id = s.class_id
@@ -286,9 +406,9 @@ async function attendedUnbilled(
                or ($5::boolean and ${ON_ATTENDEE_LIST_SQL}
                    and not ${pausedOnSessionSql(SUSPENSIONS_SQL)}))
         limit 1`,
-      [input.orgId, input.enrollmentId, periodMonth, billingPeriodId, row.was === 'suspended'],
+      [input.orgId, input.enrollmentId, u.periodMonth, u.billingPeriodId, row.was === 'suspended'],
     );
-    if (rows.length > 0) out.push({ periodMonth, billingPeriodId, periodName });
+    if (rows.length > 0) out.push(u);
   }
   return out;
 }
@@ -296,13 +416,15 @@ async function attendedUnbilled(
 /** 這班的帳單，逐筆學費明細找沒上到的堂；一張帳單可能有同一班兩個月 */
 async function settleInvoices(
   db: Queryable,
-  input: { orgId: string; enrollmentId: string },
+  input: { orgId: string; enrollmentId: string; today: string },
   row: Candidate,
   enrollment: EnrollmentRow,
   /** 同班同期的堂只查一次 */
   counted: Map<string, readonly PeriodSession[]>,
   cls: ClassDays | null,
-): Promise<ClassSettleInvoice[]> {
+  /** 改決定：這次收班已經決定的當成還沒決定，金額也先加回來算 */
+  redo: boolean,
+): Promise<SettleFormInvoice[]> {
   const { orgId, enrollmentId } = input;
   const byInvoice = new Map<string, ItemRow[]>();
   for (const i of await readInvoiceItems(db, input, enrollment)) {
@@ -320,7 +442,13 @@ async function settleInvoices(
   const head = new Map(
     (heads as Array<{ id: string; campus_id: string; waived: number }>).map((h) => [h.id, h]),
   );
-  const decided = await decidedSessions(db, orgId, enrollmentId);
+  const decided = await decidedSessions(db, orgId, enrollmentId, redo);
+  const before = redo ? await previousDecisions(db, orgId, enrollmentId) : new Map();
+  const packLeft = new Map<string, number>();
+  for (const p of await packConsumption(db, input, enrollment, input.today, null)) {
+    if (!p.invoice_item_id) continue;
+    packLeft.set(p.invoice_item_id, (packLeft.get(p.invoice_item_id) ?? 0) + p.usable - p.used);
+  }
   const periods = [...byInvoice.values()].flat().flatMap((i) => {
     const mine = i.type === 'tuition' && i.enrollment_id === enrollmentId && !i.written;
     const cover = mine ? itemCover(enrollment, i, cls?.start ?? null) : null;
@@ -333,9 +461,15 @@ async function settleInvoices(
       Number(periods.some((p) => p.start <= starts && starts <= p.end)) >
     1;
   const seen = new Set<string>();
-  const out: ClassSettleInvoice[] = [];
+  const out: SettleFormInvoice[] = [];
   for (const [id, items] of byInvoice) {
-    const feeLeft = Math.max(0, await classFeeLeft(db, { orgId, invoiceId: id, enrollmentId }));
+    const prev: (PreviousDecision & { packs: number }) | undefined = before.get(id);
+    const undo = prev?.waive ?? 0;
+    const feeLeft = Math.max(
+      0,
+      (await classFeeLeft(db, { orgId, invoiceId: id, enrollmentId })) + undo,
+    );
+    const found: MissedSession[] = [];
     const missed: string[] = [];
     const suspended: string[] = [];
     let uncounted = false;
@@ -361,7 +495,11 @@ async function settleInvoices(
         ) ??
         [];
       counted.set(key, sessions);
-      const found = missedOf(sessions, enrollment, item, cover, row);
+      const leaves = await makeupLeaves(db, {
+        orgId,
+        sessionIds: sessions.flatMap((s) => (s.attendeeIds !== null ? [s.sessionId] : [])),
+      });
+      const split = missedOf(sessions, enrollment, item, cover, row, leaves);
       // 同一期開了兩張：那幾堂算在先列的那張（同 #3530）。
       // 開這筆時已因停權扣掉的（#3455）沒收過錢，不問；找完才拿掉，不然全扣過的會變成數不出幾堂
       const fresh = (list: readonly PeriodSession[]) =>
@@ -374,20 +512,24 @@ async function settleInvoices(
       // 班延期、學費還掛在開課前那期（#3529）：那期沒有人上過（有出席的話開課日會往前算），留著幾堂都要問。
       // 上到原本結束日的，繳一期也上了一期就不問；開課那期另外又收了一筆的是多收，要問（計畫席 12-30）
       if (notOpenYet(cls, cover.period) && (cutShort || overbilled)) uncounted = true;
-      const gone = fresh(found.missed);
+      const gone = fresh(split.missed);
       const paused =
         row.was === 'suspended'
-          ? await suspendedMisses(db, orgId, enrollmentId, fresh(found.taken))
+          ? await suspendedMisses(db, orgId, enrollmentId, fresh(split.taken))
           : [];
-      for (const s of [...gone, ...paused]) seen.add(s.sessionId);
+      for (const s of [...gone, ...paused]) {
+        seen.add(s.sessionId);
+        found.push({ id: s.sessionId, classEnd: s.state === 'class_ended' });
+      }
       missed.push(...gone.map(dayOf));
       suspended.push(...paused.map(dayOf));
       // 涵蓋到結束日以後，那段卻沒有堂、課也沒排到那裡：不能當成沒事
-      if (beyond && found.missed.length === 0 && (row.through ?? '') < cover.range.end) {
+      if (beyond && split.missed.length === 0 && (row.through ?? '') < cover.range.end) {
         uncounted = true;
       }
     }
     const h = head.get(id)!;
+    const left = items.reduce((n, i) => n + (packLeft.get(i.id) ?? 0), 0) + (prev?.packs ?? 0);
     out.push({
       id,
       invoiceNo: items[0]!.invoice_no,
@@ -397,10 +539,19 @@ async function settleInvoices(
       total: items.reduce((n, i) => n + i.amount, 0),
       netPaid: items[0]!.net_paid,
       feeLeft,
-      waived: h.waived,
+      waived: h.waived - undo,
       missed: missed.sort(),
       suspended: suspended.sort(),
       uncounted,
+      packLeft: left,
+      asked:
+        found.length > 0 ||
+        uncounted ||
+        left > 0 ||
+        prev !== undefined ||
+        row.status === 'pending_payment',
+      sessions: found,
+      previous: prev ? { actionId: prev.actionId, waive: prev.waive, note: prev.note } : null,
     });
   }
   return out;
@@ -420,16 +571,114 @@ async function campusesOf(
   return (rows as Array<{ campus_id: string }>).map((r) => r.campus_id);
 }
 
+interface SettleScope {
+  readonly orgId: string;
+  readonly campusIds: CampusScope;
+  readonly today: string;
+}
+
+/** 表單與送出時用的一位：比名單多了每堂的 id、上次的決定、沒開帳那幾期的堂數 */
+export interface ClassSettleForm extends Omit<ClassSettleRow, 'invoices' | 'unbilled'> {
+  readonly invoices: readonly SettleFormInvoice[];
+  readonly unbilled: readonly PlannedUnbilled[];
+  /** 什麼時候處理的（原文）；送出時比對，不同＝別人先處理了 */
+  readonly settledAt: string | null;
+}
+
+/** 一位的內容；都沒有要列的、或兩邊都看不到是 null */
+async function buildRow(
+  db: Queryable,
+  { orgId, campusIds, today }: SettleScope,
+  row: Candidate,
+  shared: {
+    readonly days: ReadonlyMap<string, ClassDays>;
+    readonly packs: ReadonlyMap<string, number>;
+    readonly counted: Map<string, readonly PeriodSession[]>;
+    readonly mealSeen: Set<string>;
+  },
+  redo = false,
+): Promise<ClassSettleForm | null> {
+  const inScope = (campusId: string) => campusIds === null || campusIds.includes(campusId);
+  const scope = { orgId, enrollmentId: row.id, today };
+  const enrollment = (await readEnrollment(db, orgId, row.id))!;
+  const settling = (!row.settled || redo) && row.closes_on < today;
+  const cls = shared.days.get(row.class_id) ?? null;
+  const all = settling
+    ? await settleInvoices(db, scope, row, enrollment, shared.counted, cls, redo)
+    : [];
+  const unbilled = settling ? await attendedUnbilled(db, scope, row, enrollment) : [];
+  // 上次收回的堂，改決定時算還剩
+  const released = redo
+    ? [...(await previousDecisions(db, orgId, row.id)).values()].reduce((n, d) => n + d.packs, 0)
+    : 0;
+  // `packsLeft` 用超過會回負數
+  const packLeft = Math.max(0, (shared.packs.get(row.id) ?? 0) + released) || null;
+  const pending = settling && row.status === 'pending_payment';
+  const toDecide = (i: ClassSettleInvoice) =>
+    i.missed.length > 0 || i.suspended.length > 0 || i.uncounted;
+  const needsDecision = pending || packLeft !== null || unbilled.length > 0 || all.some(toDecide);
+  // 繳清又沒有要決定的舊帳單不列；剩堂要看得到是哪張買的
+  const invoices = all.filter(
+    (i) =>
+      toDecide(i) ||
+      i.previous !== null ||
+      i.total > i.netPaid ||
+      (packLeft !== null && i.months.length === 0 && i.periodNames.length === 0),
+  );
+  const meals = (
+    await mealsAfterLeaving(db, { ...scope, keepMakeupDays: true }, enrollment, row.end_date)
+  ).flatMap((m) =>
+    m.invoiceId !== null && m.unitPrice > 0 && m.date > today && m.date > row.end_date
+      ? [
+          {
+            date: m.date,
+            amount: m.unitPrice,
+            invoiceId: m.invoiceId,
+            campusNames: m.campusNames,
+          },
+        ]
+      : [],
+  );
+  const freshMeals = meals.filter((m) => !shared.mealSeen.has(`${row.student_id}|${m.date}`));
+  const campuses = [
+    row.campus_id,
+    ...invoices.map((i) => i.campusId),
+    ...(await campusesOf(
+      db,
+      orgId,
+      freshMeals.map((m) => m.invoiceId),
+    )),
+  ];
+  if (!campuses.some(inScope)) return null;
+  for (const m of freshMeals) shared.mealSeen.add(`${row.student_id}|${m.date}`);
+  if (!redo && !needsDecision && invoices.length === 0 && freshMeals.length === 0) return null;
+  return {
+    enrollmentId: row.id,
+    studentId: row.student_id,
+    studentName: row.student_name,
+    classId: row.class_id,
+    className: row.class_name,
+    courseId: row.course_id,
+    campusId: row.campus_id,
+    endDate: row.end_date,
+    needsDecision,
+    pending,
+    suspended: settling && row.was === 'suspended',
+    packLeft,
+    invoices,
+    unbilled,
+    meals: freshMeals,
+    otherCampus: !campuses.every(inScope),
+    campusIds: [...new Set(campuses)],
+    settledAt: row.settled_at,
+  };
+}
+
 export async function classSettleList(
   db: Queryable,
-  input: {
-    readonly orgId: string;
-    readonly campusIds: CampusScope;
-    readonly classId?: string | null;
-    readonly today: string;
-  },
+  input: SettleScope & { readonly classId?: string | null },
 ): Promise<ClassSettleRow[]> {
-  const { orgId, today, campusIds } = input;
+  const { orgId, today } = input;
   const { rows: ended } = await db.query(
     `select distinct e.class_id from public.enrollment_end_snapshots x
        join public.enrollments e on e.id = x.enrollment_id
@@ -442,78 +691,102 @@ export async function classSettleList(
     classIds: (ended as Array<{ class_id: string }>).map((r) => r.class_id),
   });
   const found = await candidates(db, input, days);
-  // 還沒過他的結束日、或已經處理過的，只看餐
-  const open = found.filter((r) => !r.settled && r.end_date < today);
+  // 還沒結束（含還有補課沒上）、或已經處理過的，只看餐
+  const open = found.filter((r) => !r.settled && r.closes_on < today);
   const packs = await packsLeft(db, { orgId, enrollmentIds: open.map((r) => r.id), today });
-  const inScope = (campusId: string) => campusIds === null || campusIds.includes(campusId);
   const out: ClassSettleRow[] = [];
   // 兩班同時結束的學生，同一份餐只列一次
-  const mealSeen = new Set<string>();
-  const counted = new Map<string, readonly PeriodSession[]>();
+  const shared = { days, packs, counted: new Map(), mealSeen: new Set<string>() };
   for (const row of found) {
-    const scope = { orgId, enrollmentId: row.id, today };
-    const enrollment = (await readEnrollment(db, orgId, row.id))!;
-    const settling = !row.settled && row.end_date < today;
-    const all = settling
-      ? await settleInvoices(db, scope, row, enrollment, counted, days.get(row.class_id) ?? null)
-      : [];
-    const unbilled = settling ? await attendedUnbilled(db, scope, row, enrollment) : [];
-    const left = packs.get(row.id) ?? 0;
-    const packLeft = left > 0 ? left : null;
-    const pending = settling && row.status === 'pending_payment';
-    const toDecide = (i: ClassSettleInvoice) =>
-      i.missed.length > 0 || i.suspended.length > 0 || i.uncounted;
-    const needsDecision = pending || packLeft !== null || unbilled.length > 0 || all.some(toDecide);
-    // 繳清又沒有要決定的舊帳單不列；剩堂要看得到是哪張買的
-    const invoices = all.filter(
-      (i) =>
-        toDecide(i) ||
-        i.total > i.netPaid ||
-        (packLeft !== null && i.months.length === 0 && i.periodNames.length === 0),
-    );
-    const meals = (await mealsAfterLeaving(db, scope, enrollment, row.end_date)).flatMap((m) =>
-      m.invoiceId !== null && m.unitPrice > 0 && m.date > today && m.date > row.end_date
-        ? [
-            {
-              date: m.date,
-              amount: m.unitPrice,
-              invoiceId: m.invoiceId,
-              campusNames: m.campusNames,
-            },
-          ]
-        : [],
-    );
-    const freshMeals = meals.filter((m) => !mealSeen.has(`${row.student_id}|${m.date}`));
-    const campuses = [
-      row.campus_id,
-      ...invoices.map((i) => i.campusId),
-      ...(await campusesOf(
-        db,
-        orgId,
-        freshMeals.map((m) => m.invoiceId),
-      )),
-    ];
-    if (!campuses.some(inScope)) continue;
-    for (const m of freshMeals) mealSeen.add(`${row.student_id}|${m.date}`);
-    if (!needsDecision && invoices.length === 0 && freshMeals.length === 0) continue;
+    const built = await buildRow(db, input, row, shared);
+    if (!built) continue;
+    const { settledAt: _settledAt, ...rest } = built;
     out.push({
-      enrollmentId: row.id,
-      studentId: row.student_id,
-      studentName: row.student_name,
-      classId: row.class_id,
-      className: row.class_name,
-      courseId: row.course_id,
-      campusId: row.campus_id,
-      endDate: row.end_date,
-      needsDecision,
-      pending,
-      suspended: settling && row.was === 'suspended',
-      packLeft,
-      invoices,
-      unbilled,
-      meals: freshMeals,
-      otherCampus: !campuses.every(inScope),
+      ...rest,
+      invoices: built.invoices.map(({ sessions: _s, previous: _p, ...i }) => i),
+      unbilled: built.unbilled.map(({ periodMonth, billingPeriodId, periodName }) => ({
+        periodMonth,
+        billingPeriodId,
+        periodName,
+      })),
     });
   }
   return out;
+}
+
+/**
+ * 一位的表單：還沒決定的跟名單同一份；決定過的（`settledAt` 有值）當成還沒決定重算、帶出上次填的。
+ * 結束日還沒過（或還有補課沒上）、沒有收班快照、收班前就自己退班的是 null
+ */
+export async function classSettleForm(
+  db: Queryable,
+  input: SettleScope & { readonly enrollmentId: string },
+): Promise<ClassSettleForm | null> {
+  const { orgId, today, enrollmentId } = input;
+  const { rows } = await db.query(
+    'select class_id from public.enrollments where org_id = $1::uuid and id = $2::uuid',
+    [orgId, enrollmentId],
+  );
+  const classId = (rows[0] as { class_id: string } | undefined)?.class_id;
+  if (!classId) return null;
+  const days = await classDays(db, { orgId, classIds: [classId] });
+  const row = (await candidates(db, { orgId, today }, days, enrollmentId))[0];
+  if (!row || row.closes_on >= today) return null;
+  const packs = await packsLeft(db, { orgId, enrollmentIds: [enrollmentId], today });
+  return buildRow(
+    db,
+    input,
+    row,
+    { days, packs, counted: new Map(), mealSeen: new Set() },
+    row.settled,
+  );
+}
+
+export interface SettledRow {
+  readonly enrollmentId: string;
+  readonly studentId: string;
+  readonly studentName: string;
+  readonly classId: string;
+  readonly className: string;
+  readonly endDate: string;
+  readonly settledAt: string;
+  /** 這次決定現在還少收多少（扣掉之後補收的）；0＝都照收 */
+  readonly waived: number;
+}
+
+/**
+ * 處理過的，最近的在前；要改就用 `classSettleForm` 開。
+ * ponytail: 只給最近 200 位，要更早的用 `classId` 指定班；真的不夠再分頁
+ */
+export async function settledList(
+  db: Queryable,
+  input: {
+    readonly orgId: string;
+    readonly campusIds: CampusScope;
+    readonly classId?: string | null;
+  },
+): Promise<SettledRow[]> {
+  const { rows } = await db.query(
+    `select e.id as "enrollmentId", e.student_id as "studentId", st.name as "studentName",
+            e.class_id as "classId", c.name as "className", e.effective_to::text as "endDate",
+            x.settled_at::text as "settledAt",
+            coalesce((select -sum(ii.amount) from public.refund_actions a
+                        join public.invoice_items ii on ii.refund_action_id = a.id
+                        join public.invoices i on i.id = ii.invoice_id and i.voided_at is null
+                       where a.enrollment_id = e.id and a.reason = 'class_end_settle'
+                         and a.revoked_at is null and a.created_at >= x.created_at), 0)::int as waived
+       from public.enrollment_end_snapshots x
+       join public.enrollments e on e.id = x.enrollment_id
+       join public.classes c on c.id = e.class_id
+       join public.students st on st.id = e.student_id
+      where x.org_id = $1::uuid and x.settled_at is not null and e.status <> 'void'
+        and ($2::uuid is null or e.class_id = $2::uuid)
+        and ($3::uuid[] is null or c.campus_id = any($3::uuid[])
+             or exists (select 1 from public.invoice_items ii
+                          join public.invoices i on i.id = ii.invoice_id and i.voided_at is null
+                         where ii.enrollment_id = e.id and i.campus_id = any($3::uuid[])))
+      order by x.settled_at desc, e.id limit 200`,
+    [input.orgId, input.classId ?? null, input.campusIds],
+  );
+  return rows as SettledRow[];
 }
