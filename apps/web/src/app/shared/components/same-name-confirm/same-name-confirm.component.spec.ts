@@ -90,7 +90,7 @@ describe('同名確認（#3762）', () => {
   it('只有別的分校有同名：不列人，請總管理者確認，還是可以照樣新增', () => {
     const { el, buttons } = render({ students: [], hiddenElsewhere: true });
     expect(el.querySelector('h3')!.textContent).toContain('別的分校有叫「王小明」的學生。');
-    expect(el.textContent).toContain('請先請總管理者確認是不是同一位；不是的話，可以照樣新增。');
+    expect(el.textContent).toContain('請先問總管理者，這是不是同一位學生。不是的話，可以照樣新增。');
     expect(el.textContent).not.toContain('系統裡已經有叫');
     expect(buttons().map((b) => b.textContent?.trim())).toEqual(['是另一位，照樣新增']);
   });

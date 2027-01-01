@@ -99,7 +99,7 @@ export function sameNameMeta(s: SameNameStudent): string {
           {{
             list().students.length
               ? '別的分校也有同名的學生，請先請總管理者確認是不是同一位。'
-              : '請先請總管理者確認是不是同一位；不是的話，可以照樣新增。'
+              : '請先問總管理者，這是不是同一位學生。不是的話，可以照樣新增。'
           }}
         </p>
       }
