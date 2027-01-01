@@ -722,6 +722,10 @@ describe('ParentFormDialogComponent', () => {
       expect(text()).toContain('已停用');
       expect(text()).toContain('加入以後，這位家長會看得到他的出缺席、成績和帳單。');
       expect(text()).not.toContain('請稍後再試');
+      // 選擇都在清單裡：底部不再有「建立家長」
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector('button[type="submit"]'),
+      ).toBeNull();
     });
 
     it('「就是這位」：帶 studentId 再送；之後設為家長那次也還帶著', () => {
@@ -755,7 +759,9 @@ describe('ParentFormDialogComponent', () => {
       );
       c.updateNewStudent({ name: '王小華' });
       c.save();
-      expect((parentsServiceMock.create.mock.lastCall as unknown[])[0]).not.toHaveProperty('sameName');
+      expect((parentsServiceMock.create.mock.lastCall as unknown[])[0]).not.toHaveProperty(
+        'sameName',
+      );
     });
 
     it('他已經在那班：告訴人這次沒有重複報名、沒有開帳單', () => {

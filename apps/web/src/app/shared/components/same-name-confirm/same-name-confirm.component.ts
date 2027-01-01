@@ -29,6 +29,8 @@ export function sameNameMeta(s: SameNameStudent): string {
 @Component({
   selector: 'app-same-name-confirm',
   standalone: true,
+  // 表單是兩欄格線：整塊橫跨
+  host: { class: 'col-span-full block' },
   template: `
     <div
       class="col-span-full flex flex-col gap-3 rounded-md bg-zinc-100 p-4"
@@ -50,7 +52,7 @@ export function sameNameMeta(s: SameNameStudent): string {
                   {{ s.name }}
                   @if (!s.isActive) {
                     <span
-                      class="ml-1 rounded-sm bg-zinc-200 px-1.5 py-0.5 text-sm font-normal text-zinc-700"
+                      class="ml-1 rounded-sm whitespace-nowrap bg-zinc-200 px-1.5 py-0.5 text-sm font-normal text-zinc-700"
                       >已停用</span
                     >
                   }

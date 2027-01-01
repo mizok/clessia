@@ -420,6 +420,8 @@ describe('StudentFormDialogComponent', () => {
         '是另一位，照樣新增',
       ]);
       expect(c.loading()).toBe(false);
+      // 選擇都在清單裡：底部不再有第二顆主要按鈕
+      expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('建立學生');
     });
 
     it('「是另一位」：同一份資料帶 sameName: new 再送', async () => {

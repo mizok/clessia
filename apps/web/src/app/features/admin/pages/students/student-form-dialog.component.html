@@ -295,12 +295,15 @@
       [disabled]="loading()"
       (onClick)="cancel()"
     />
-    <p-button
-      [label]="isCreateMode() ? '建立學生' : '儲存'"
-      [icon]="loading() ? 'pi pi-spinner pi-spin' : 'pi pi-check'"
-      [loading]="loading()"
-      (onClick)="save()"
-      [disabled]="loading()"
-    />
+    <!-- #3762：同名清單開著時選擇都在清單裡，不放第二顆主要按鈕 -->
+    @if (!sameName()) {
+      <p-button
+        [label]="isCreateMode() ? '建立學生' : '儲存'"
+        [icon]="loading() ? 'pi pi-spinner pi-spin' : 'pi pi-check'"
+        [loading]="loading()"
+        (onClick)="save()"
+        [disabled]="loading()"
+      />
+    }
   </ng-container>
 </app-dialog-frame>
