@@ -660,6 +660,52 @@ run('批次停用班級（#3454）', () => {
     },
   );
 
+  it.each([false, true])(
+    '早就退掉本校那班、分校那班還在上，兩班一起停（#3764，先輪到本校＝%s）：本校選照留的餐不列、不動',
+    async (homeFirst) => {
+      const { home, far } = await homeAndFar(homeFirst, homeFirst ? '早退先' : '早退後');
+      const kid = await student('早退');
+      await q(
+        "update enrollments set status = 'withdrawal', effective_to = $2, status_changed_at = $2 where id = $1",
+        [await enroll(home, kid), plus(-10)],
+      );
+      await enroll(far, kid);
+      for (const cls of [home, far]) await addSession(cls, plus(6));
+      const ids: string[] = [];
+      for (const [n, campus] of [
+        [0, fx.campus],
+        [6, fx.campus],
+        [7, fx.other],
+      ] as const) {
+        ids.push(
+          await one(
+            `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price)
+             values ($1, $2, $3, $4, 80)`,
+            [ctx.orgId, campus, kid, plus(n)],
+          ),
+        );
+      }
+      const { data } = (await (await post('batch-end-preview', [home, far])).json()) as {
+        data: Record<string, unknown>;
+      };
+      expect(data).toMatchObject({
+        meals: [{ studentId: kid, count: 1 }],
+        todayMeals: [],
+        elsewhereMeals: [],
+      });
+      expect((await post('batch-end', [home, far])).status).toBe(200);
+      const rows = await q<{ id: string; ordered: boolean }>(
+        'select id, ordered from meal_records where id = any($1)',
+        [ids],
+      );
+      expect(Object.fromEntries(rows.map((r) => [r.id, r.ordered]))).toEqual({
+        [ids[0]!]: true,
+        [ids[1]!]: true,
+        [ids[2]!]: false,
+      });
+    },
+  );
+
   /** 已繳的餐：帳單與餐都在那校 */
   const paidMeal = async (kid: string, campus: string, date: string) => {
     const inv = await one(

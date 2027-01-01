@@ -1590,6 +1590,8 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     expect(cells(el)).toEqual(['選單', '儀表板', '學生', '通知']);
     expect(bar(el).firstElementChild).toBe(toggle(el));
     expect(bar(el).classList).toContain('wide:hidden');
+    // 提示浮在它上面，不蓋住選單（#3750）
+    expect(bar(el).hasAttribute('data-toast-dock')).toBe(true);
     expect(Array.from(bar(el).querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual([
       '/admin/dashboard',
       '/admin/students',

@@ -50,6 +50,8 @@ export interface ClassEndInput {
   readonly deactivate: boolean;
   /** 一次結束好幾班（#3454、#3463）：整批的班，各自的結束日。單班不給 */
   readonly batch?: readonly ClassEndBatchItem[];
+  /** 同一批前面幾班剛收掉的報名：餐訂在那幾校的，也等這位學生的最後一班才處理。單班不給 */
+  readonly batchEnded?: readonly string[];
 }
 
 interface ClassEndItem {
@@ -155,7 +157,7 @@ async function resolveEnd(
 
 const nextDay = (d: string) => addDaysToDateString(d, 1);
 
-/** $1 org、$2 class、$3 結束日、$4 今天、$5 現在、$6 停用、$7 同一批的班、$8 每班的日子（`BATCH`） */
+/** $1 org、$2 class、$3 結束日、$4 今天、$5 現在、$6 停用、$7 同一批前面幾班收掉的報名、$8 每班的日子（`BATCH`） */
 const params = (i: ClassEndInput) => [
   i.orgId,
   i.classId,
@@ -163,7 +165,7 @@ const params = (i: ClassEndInput) => [
   i.today,
   i.now,
   i.deactivate,
-  (i.batch ?? [i]).map((b) => b.classId),
+  i.batchEnded ?? [],
   JSON.stringify(
     (i.batch ?? [{ ...i, later: false }]).map((b) => ({
       id: b.classId,
@@ -188,12 +190,14 @@ const LEAVING = {
          where b.id = s.class_id and s.session_date > b.last_day)`,
 };
 
-/** 「要離開的那校」＝這批裡他報過的班的分校（單班就是那一校）。外層要有 `m`（餐） */
+/**
+ * 「要離開的那校」＝這班，加上他在同一批前面幾班**這次才收掉**的報名的分校。外層要有 `m`（餐）。
+ * 早就退掉的班不算（#3764）：那校的餐當時已經問過。看名單不看狀態 —— 輪到後面的班時，前面的都已經改成退班了
+ */
 const LEAVING_CAMPUSES = `select lc.campus_id from public.classes lc
-           where lc.org_id = $1::uuid and (lc.id = $2::uuid
-             or lc.id = any($7::uuid[]) and exists (
-               select 1 from public.enrollments le
-                where le.class_id = lc.id and le.student_id = m.student_id and le.status <> 'void'))`;
+           where lc.org_id = $1::uuid and (lc.id = $2::uuid or lc.id in (
+             select le.class_id from public.enrollments le
+              where le.id = any($7::uuid[]) and le.student_id = m.student_id))`;
 
 const BASE = `
   cls as (
@@ -250,7 +254,7 @@ const BASE = `
     select * from after_meals where invoice_item_id is null and cardinality(elsewhere) > 0
   ),
   -- 當天的不自動動（同 R48），停用時列給行政勾；這班今天有課留著（已開始或上完）就不列。
-  -- 只看餐訂在的那校（餐訂在這批以外的分校才看任何一校），同 hasOtherClassSql：
+  -- 只看餐訂在的那校，同 hasOtherClassSql：
   -- 批次的前幾班在那裡判，最後這班在這裡判，問不問才不隨班的順序變
   today_meals as (
     select m.* from free_meals m
@@ -258,7 +262,7 @@ const BASE = `
        and not exists (
          select 1 from public.sessions s, cls
           where s.org_id = $1::uuid and s.class_id = $2::uuid and s.session_date = $4::date
-            and (cls.campus_id = m.campus_id or m.campus_id not in (${LEAVING_CAMPUSES}))
+            and cls.campus_id = m.campus_id
             and s.status <> 'cancelled' and s.id not in (select id from target_sessions)
             -- 沒排他的補課不算有課（#3471）
             and (s.attendee_ids is null or m.student_id = any(s.attendee_ids))
@@ -793,6 +797,7 @@ export async function endEach(
       ...ctx,
       ...item,
       batch: order.map((x, j) => ({ ...x, later: j > i })),
+      batchEnded: classes.flatMap((x) => x.preview.ending.map((e) => e.enrollmentId)),
     });
     // 班剛剛鎖住、日期也比過了；真的發生要丟例外整批退回，不能 return（會 COMMIT 前面幾班）
     if (typeof done === 'string') throw new Error(`class ${item.classId}: ${done}`);

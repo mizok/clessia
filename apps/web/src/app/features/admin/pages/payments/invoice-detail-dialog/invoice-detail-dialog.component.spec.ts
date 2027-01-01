@@ -64,7 +64,10 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
         {
           provide: InvoicesService,
           // 詳情回應跟著狀態走（打開後畫面用的是這一份）
-          useValue: { get: vi.fn(() => of({ data: { ...invoice, ...over } })), voidInvoice },
+          useValue: {
+            get: vi.fn(() => of({ data: { shortBilled: [], ...invoice, ...over } })),
+            voidInvoice,
+          },
         },
         { provide: DialogService, useValue: { open } },
         { provide: DynamicDialogRef, useValue: { close: closeRef } },
@@ -93,6 +96,34 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     mount({ status: 'void', voidedAt: '2026-12-31T16:30:00Z', voidReason: '開錯' });
     const c = TestBed.createComponent(InvoiceDetailDialogComponent).componentInstance as any;
     expect(c.voidedSummary()).toBe('2027-01-01 00:30 作廢 · 理由：開錯');
+  });
+
+  it('開帳時預定退班的學費：明細寫只算到哪天，列印給家長的那份不寫（#3755）', () => {
+    const items = ['a', 'b'].map((id) => ({
+      id,
+      type: 'tuition',
+      amount: 1500,
+      enrollmentId: `e-${id}`,
+      note: null,
+      className: '國三英文',
+      periodMonth: '2026-10-01',
+    }));
+    const { el, fixture } = mount({
+      items: items as never,
+      shortBilled: [{ itemId: 'a', billedTo: '2026-10-15' }],
+    } as never);
+    const line = '開這張帳單時，王小明預定上到 10/15，所以只算到那天。';
+    expect(
+      [...el.querySelectorAll('[data-testid="billed-to"]')].map((x) => x.textContent!.trim()),
+    ).toEqual([line]);
+    const print = el.querySelector('.print-doc')!;
+    expect(print.textContent).toContain('國三英文');
+    expect(print.textContent).not.toContain('預定上到');
+    // 收款回來的整張帳單沒有這欄，那行還在
+    const c = fixture.componentInstance as any;
+    c.invoice.set({ ...invoice, items });
+    fixture.detectChanges();
+    expect(el.textContent).toContain(line);
   });
 
   it('底部列只有「關閉」＋「記錄收款」', () => {
@@ -644,7 +675,10 @@ describe('InvoiceDetailDialog 收費單的訂餐表', () => {
         { provide: MessageService, useValue: { add } },
         {
           provide: InvoicesService,
-          useValue: { get: vi.fn(() => of({ data: { ...invoice, items } })), mealRecords },
+          useValue: {
+            get: vi.fn(() => of({ data: { ...invoice, items, shortBilled: [] } })),
+            mealRecords,
+          },
         },
         { provide: DialogService, useValue: { open: vi.fn() } },
         { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
