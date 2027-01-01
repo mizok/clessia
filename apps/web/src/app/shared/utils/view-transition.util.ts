@@ -1,7 +1,7 @@
 import { ApplicationRef, inject } from '@angular/core';
 import { launchCoverUp } from '@core/route-transition';
 
-/** 頁內 VT 進行中時掛在 `<html>` 上；styles.css 用它決定 `.vt-seg` 的名字生不生效 */
+/** 頁內 VT 進行中時掛在 `<html>` 上；styles.css 用它決定 `.vt-still` 的名字生不生效 */
 export const IN_PAGE_VT_ATTR = 'data-vt';
 
 /** 最後一次頁內 VT 的序號。被下一個 VT 截掉的那個，結束時不能拿掉後一個剛寫上的屬性 */
@@ -29,7 +29,8 @@ let running: Promise<void> | null = null;
  * 不是點擊。包錯地方的話，VT 只拍到點擊當下幾乎沒變的畫面，內容還是瞬間跳。
  *
  * 動畫本身不在這裡：內容區（`route-content`）沿用換頁的同層淡入淡出（styles.css）。
- * 分段鈕選中的那一顆加 `vt-seg` class 並給一個唯一的 `view-transition-name`，就會平移到新位置；
+ * 分頁用 `SelectedIndicatorDirective`：那一排留在原地不淡，只有底線滑過去。
+ * 整塊底色的分段鈕加 `vt-still` 與唯一的 `view-transition-name`：留在原地、底色直接換。
  * 那個名字只在頁內 VT 期間生效（`<html data-vt>`），換頁時它不會脫離內容區單獨動。
  * 列表的 `.vt-row` 只在 `{ rows: true }`（`data-vt="rows"`）時生效。
  *

@@ -36,14 +36,15 @@
       <nav
         class="flex flex-wrap items-center gap-x-4 gap-y-2 max-[640.02px]:w-full"
         aria-label="考試"
+        [appSelectedIndicator]="tab()"
+        indicatorKind="tab"
+        indicatorFor="[aria-current]"
       >
         <button
           type="button"
-          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base leading-normal font-medium text-zinc-600 hover:text-zinc-900 wide:min-h-0"
-          [class.border-zinc-900]="tab() === 'pending'"
+          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent bg-transparent px-0 py-0.5 text-base leading-normal font-medium text-zinc-600 hover:text-zinc-900 wide:min-h-0"
           [class.font-semibold]="tab() === 'pending'"
           [class.text-zinc-900]="tab() === 'pending'"
-          [class.border-transparent]="tab() !== 'pending'"
           [attr.aria-current]="tab() === 'pending' ? 'true' : null"
           (click)="setTab('pending')"
         >
@@ -54,11 +55,9 @@
         </button>
         <button
           type="button"
-          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base leading-normal font-medium text-zinc-600 hover:text-zinc-900 wide:min-h-0"
-          [class.border-zinc-900]="tab() === 'all'"
+          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent bg-transparent px-0 py-0.5 text-base leading-normal font-medium text-zinc-600 hover:text-zinc-900 wide:min-h-0"
           [class.font-semibold]="tab() === 'all'"
           [class.text-zinc-900]="tab() === 'all'"
-          [class.border-transparent]="tab() !== 'all'"
           [attr.aria-current]="tab() === 'all' ? 'true' : null"
           (click)="setTab('all')"
         >
@@ -84,8 +83,7 @@
           @for (opt of examTypeOptions; track opt.value) {
             <button
               type="button"
-              class="vt-seg min-h-11 cursor-pointer rounded-sm wide:min-h-8 border-0 bg-transparent px-3 text-md leading-normal font-semibold text-zinc-700 aria-pressed:bg-white aria-pressed:text-zinc-900 aria-pressed:shadow-sm"
-              [style.view-transition-name]="examType() === opt.value ? 'seg-exam-type' : null"
+              class="min-h-11 cursor-pointer rounded-sm wide:min-h-8 border-0 bg-transparent px-3 text-md leading-normal font-semibold text-zinc-700 aria-pressed:bg-white aria-pressed:text-zinc-900 aria-pressed:shadow-sm"
               [attr.aria-pressed]="examType() === opt.value"
               (click)="onExamTypeChange(opt.value)"
             >

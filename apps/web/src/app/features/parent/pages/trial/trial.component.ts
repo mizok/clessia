@@ -38,6 +38,7 @@ import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-fra
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { leaveOverlay } from '@shared/utils/overlay-enter.util';
+import { SelectedIndicatorDirective } from '@shared/directives/selected-indicator.directive';
 
 /**
  * 家長端試聽申請（#1727 ④，A6 p-trial，設計稿 kb/wiki/specs/parent/applications.md）。
@@ -82,6 +83,7 @@ const live = (r: ParentTrialRequest): TrialSessionView[] => r.sessions.filter((x
   selector: 'app-trial',
   standalone: true,
   imports: [
+    SelectedIndicatorDirective,
     EmptyStateComponent,
     BackdropCloseDirective,
     DialogFrameComponent,

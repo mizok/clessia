@@ -48,6 +48,7 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { leaveOverlay } from '@shared/utils/overlay-enter.util';
+import { SelectedIndicatorDirective } from '@shared/directives/selected-indicator.directive';
 
 type Tab = 'inbox' | 'publish';
 
@@ -85,6 +86,7 @@ const OTHER_KIND = { label: '系統通知', icon: 'pi-bell', go: '前往' };
 @Component({
   selector: 'app-notifications',
   imports: [
+    SelectedIndicatorDirective,
     MobileMoreComponent,
     EmptyStateComponent,
     BackdropCloseDirective,

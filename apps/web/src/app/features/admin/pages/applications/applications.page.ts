@@ -61,6 +61,7 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { leaveOverlay } from '@shared/utils/overlay-enter.util';
+import { SelectedIndicatorDirective } from '@shared/directives/selected-indicator.directive';
 
 const STATUS_OPTIONS: Array<{ label: string; value: PublicApplicationStatus }> = [
   { label: '新申請', value: 'new' },
@@ -177,6 +178,7 @@ const RELATION_VALUES: Record<string, ParentRelation> = {
 @Component({
   selector: 'app-applications',
   imports: [
+    SelectedIndicatorDirective,
     EmptyStateComponent,
     BackdropCloseDirective,
     SkeletonComponent,

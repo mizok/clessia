@@ -1164,7 +1164,10 @@ describe('MealsComponent', () => {
       expect(tabs).toEqual(['每日名單', '月總覽', '區間查詢', '查學生']);
       expect(q('mode-day').getAttribute('aria-current')).toBe('page');
       expect(q('mode-month').getAttribute('aria-current')).toBeNull();
-      expect(q('mode-day').classList).toContain('border-zinc-900');
+      // 底線是整排共用的一條（#3773），每顆自己不畫
+      const nav = fixture.nativeElement.querySelector('nav[aria-label="餐費"]') as HTMLElement;
+      expect(nav.classList).toContain('selected-indicator--tab');
+      expect(q('mode-day').classList).toContain('border-transparent');
       expect(q('mode-range').classList).toContain('border-transparent');
       expect(fixture.nativeElement.querySelector('p-selectbutton')).toBeNull();
 

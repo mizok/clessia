@@ -170,14 +170,18 @@
   <!-- A6 `.tbar`＋`.tabs`／`.tlink`（同餐費頁）：分頁是 nav 裡的按鈕、aria-current 標目前那頁 -->
   <div class="bg-zinc-100">
     <div class="page-wrap flex min-h-16 flex-wrap items-center gap-x-3 gap-y-3 py-3 wide:gap-x-4">
-      <nav class="flex flex-wrap items-center gap-5" aria-label="班級內容">
+      <nav
+        class="flex flex-wrap items-center gap-5"
+        aria-label="班級內容"
+        [appSelectedIndicator]="tab()"
+        indicatorKind="tab"
+        indicatorFor="[aria-current]"
+      >
         <button
           type="button"
-          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base leading-normal font-medium text-zinc-600 hover:text-zinc-900 wide:min-h-10"
-          [class.border-zinc-900]="tab() === 'roster'"
+          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent bg-transparent px-0 py-0.5 text-base leading-normal font-medium text-zinc-600 hover:text-zinc-900 wide:min-h-10"
           [class.font-semibold]="tab() === 'roster'"
           [class.text-zinc-900]="tab() === 'roster'"
-          [class.border-transparent]="tab() !== 'roster'"
           [attr.aria-current]="tab() === 'roster' ? 'true' : null"
           data-tab="roster"
           (click)="tab.set('roster')"
@@ -186,11 +190,9 @@
         </button>
         <button
           type="button"
-          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base leading-normal font-medium text-zinc-600 hover:text-zinc-900 wide:min-h-10"
-          [class.border-zinc-900]="tab() === 'schedule'"
+          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent bg-transparent px-0 py-0.5 text-base leading-normal font-medium text-zinc-600 hover:text-zinc-900 wide:min-h-10"
           [class.font-semibold]="tab() === 'schedule'"
           [class.text-zinc-900]="tab() === 'schedule'"
-          [class.border-transparent]="tab() !== 'schedule'"
           [attr.aria-current]="tab() === 'schedule' ? 'true' : null"
           data-tab="schedule"
           (click)="tab.set('schedule')"

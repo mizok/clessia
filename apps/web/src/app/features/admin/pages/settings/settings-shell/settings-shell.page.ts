@@ -8,6 +8,7 @@ import { CampusesService, type Campus } from '@core/campuses.service';
 import { SchoolsService } from '@core/schools.service';
 import { RouteObj, RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { SubjectsService } from '@core/subjects.service';
+import { SelectedIndicatorDirective } from '@shared/directives/selected-indicator.directive';
 
 interface SettingsTab {
   readonly value: string;
@@ -34,7 +35,7 @@ interface SettingsTab {
 @Component({
   selector: 'app-settings-shell',
   standalone: true,
-  imports: [RouterOutlet, PageOpenComponent],
+  imports: [SelectedIndicatorDirective, RouterOutlet, PageOpenComponent],
   templateUrl: './settings-shell.page.html',
 })
 export class SettingsShellPage {

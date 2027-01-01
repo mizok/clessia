@@ -72,11 +72,13 @@ import {
   type SuspendResult,
 } from '../../enrollments/suspend-dialog/suspend-dialog.component';
 import { openWithdrawal } from '../../enrollments/withdraw-dialog/open-withdrawal';
+import { SelectedIndicatorDirective } from '@shared/directives/selected-indicator.directive';
 
 @Component({
   selector: 'app-class-detail',
   standalone: true,
   imports: [
+    SelectedIndicatorDirective,
     HeightFollowDirective,
     EmptyStateComponent,
     SkeletonComponent,
