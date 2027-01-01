@@ -24,11 +24,15 @@ import type { Observable } from 'rxjs';
         />
       } @else {
         <span
-          class="flex flex-none items-center justify-center rounded-md border border-dashed border-zinc-300 bg-zinc-50 text-sm text-zinc-600"
+          class="flex flex-none flex-col items-center justify-center gap-1 rounded-md border border-dashed border-zinc-300 bg-zinc-50 text-sm text-zinc-600"
           [class]="aspect() === 'wide' ? 'aspect-video w-40' : 'size-16 text-center'"
           data-part="empty"
-          >還沒有照片</span
         >
+          @if (aspect() === 'wide') {
+            <i class="pi pi-image text-2xl text-zinc-500" aria-hidden="true"></i>
+          }
+          還沒有照片
+        </span>
       }
       <div class="flex flex-wrap gap-2">
         <button

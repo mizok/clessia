@@ -577,7 +577,23 @@ run('預定退班取消或往後改，之前少收的學費（#3755）', () => {
       expect(await texts()).toEqual([JAN_SHORT.replace('後面的課', '1/16 到 1/20 的課')]);
     });
 
-    it('停權中只算到一半：照發，等他回來再看', async () => {
+    // 討論席 1/1：前面那段已經通知過的，停權那則從還沒講的那天寫起，財務才不會收兩次
+    it('停權中，先改過一次日期、那次已經通知過：再取消從 1/21 寫起，通知與畫面同一句', async () => {
+      const id = await halfBilled();
+      await plan('2026-01-06', id, '2026-01-20');
+      await notes();
+      await q("update enrollments set status = 'suspended' where id = $1", [id]);
+      await cancel('2026-01-08', id);
+      expect(hints).toEqual([
+        '1 月學費，沒有算到 1/21 以後的課。等甲回來上課，請您再看看要不要補收。',
+      ]);
+      expect(await texts()).toEqual([
+        '甲不退班了，不過現在停權中。之前開的 1 月學費，沒有算到 1/21 以後的課。等甲回來上課，請您再看看要不要補收。',
+      ]);
+      expect(titles.at(-1)).toBe('甲的 1 月學費沒有算到 1/21 以後');
+    });
+
+    it('停權中，前面沒有通知過、只算到一半：照舊寫只算到 1/15', async () => {
       const id = await halfBilled();
       on('2026-01-06');
       await q(
@@ -586,6 +602,7 @@ run('預定退班取消或往後改，之前少收的學費（#3755）', () => {
       );
       await stamp('2026-01-06');
       await cancel('2026-01-08', id);
+      expect(hints).toEqual(['1 月學費只算到 1/15。等甲回來上課，請您再看看要不要補收。']);
       expect(await texts()).toEqual([
         '甲不退班了，不過現在停權中。之前開的 1 月學費只算到 1/15。等甲回來上課，請您再看看要不要補收。',
       ]);
