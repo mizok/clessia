@@ -15,7 +15,7 @@ updated: 2027-01-01
 **路由**：`/admin/sessions`
 **角色**：管理員（`admin`）
 **選單位置**：課務管理 › 課堂管理
-**額外權限**：無
+**額外權限**：`basic_operations`（`permissionGuard` + 選單隱藏）
 
 <!-- generated:route-facts end -->
 

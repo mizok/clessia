@@ -1,4 +1,5 @@
 import type { MenuItem } from 'primeng/api';
+import { injectCanOpen } from '@core/page-access';
 import { MobileMoreComponent } from '@shared/components/mobile-more/mobile-more.component';
 import { DatePipe, Location } from '@angular/common';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
@@ -117,11 +118,16 @@ export class NotificationsComponent {
   /**
    * 兩個分頁（A6）：「收到的」（預設）／「發布公告」。網址 `#publish` 直接開發布分頁；
    * 切分頁只換網址的 hash（`replaceState`），不進上一頁的歷史。
-   * 沒有 `send_announcements` 的管理員一樣看得到兩個分頁，發布分頁對他是唯讀清單（#1692 gate）。
+   * 沒有 `send_announcements` 的管理員只有「收到的」，`#publish` 也落在這裡（#3705，取代 #1692 的唯讀清單）。
    */
   protected readonly tab = signal<Tab>(
-    inject(ActivatedRoute).snapshot.fragment === 'publish' ? 'publish' : 'inbox',
+    this.auth.hasPermission('send_announcements') &&
+      inject(ActivatedRoute).snapshot.fragment === 'publish'
+      ? 'publish'
+      : 'inbox',
   );
+  /** 這則通知的連結進得去才給（#3705） */
+  protected readonly canOpen = injectCanOpen();
 
   protected setTab(tab: Tab): void {
     if (this.tab() === tab) return;
@@ -254,8 +260,8 @@ export class NotificationsComponent {
   }
 
   /**
-   * #1686：發布要「發送通知」權限。沒有的人照樣進得來、看得到已發布的公告（使用者裁定），
-   * 只是看不到發布入口。API 那邊的 POST 也會回 403 —— 這裡只是不讓人填完才被拒。
+   * #1686：發布要 `send_announcements`。沒有的人照樣進得來看收到的通知，「發布公告」整個分頁不出現（#3705）。
+   * API 那邊的 POST 也會回 403。
    */
   protected readonly canSend = computed(() => this.auth.hasPermission('send_announcements'));
 
@@ -424,6 +430,9 @@ export class NotificationsComponent {
   }
 
   constructor() {
+    this.loadInbox();
+    // 以下都是「發布公告」分頁的資料
+    if (!this.canSend()) return;
     this.campusesService
       .list()
       .pipe(takeUntilDestroyed(this.destroyRef))
@@ -438,7 +447,6 @@ export class NotificationsComponent {
       });
 
     this.load();
-    this.loadInbox();
   }
 
   /**

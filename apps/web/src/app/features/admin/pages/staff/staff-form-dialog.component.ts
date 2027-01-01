@@ -16,10 +16,12 @@ import { MessageService } from 'primeng/api';
 import { DynamicDialogRef, DynamicDialogConfig, DialogService } from 'primeng/dynamicdialog';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import {
+  LEVEL_PERMISSIONS,
+  levelOf,
+  WILDCARD_PERMISSION,
   StaffService,
   Staff,
   StaffRole,
-  PERMISSIONS,
   Permission,
   CreateStaffInput,
   UpdateStaffInput,
@@ -30,40 +32,15 @@ import { SubjectManagerComponent } from '@shared/components/subject-manager/subj
 import { IdentityChipComponent } from '../identity-chip/identity-chip.component';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { AuthService } from '@core/auth.service';
-import { roleLock } from './permission-rules';
+import { LEVEL_OPTIONS } from './permission-rules';
 
-/**
- * 中文標籤與說明。**只有這張表是手寫的，值的集合不是** ——
- * 它是 `Record<Permission, …>`，所以**詞彙表多一個值而這裡沒跟上，編譯就會失敗**。
- * 這是 #772 的修法核心：把「別漏掉」從人的責任換成編譯器的責任。
- */
-const PERMISSION_META: Record<Permission, { label: string; description: string }> = {
-  basic_operations: { label: '日常行政', description: '查詢與處理報名、出勤、請假' },
-  manage_courses: { label: '課程管理', description: '課程與排課管理' },
-  manage_students: { label: '學生管理', description: '學生與家長資料管理' },
-  manage_finance: { label: '財務管理', description: '財務與收費管理' },
-  manage_staff: { label: '帳號管理', description: '系統帳號與權限管理' },
-  manage_roles: { label: '角色管理', description: '指派或變更帳號角色與權限' },
-  manage_org_settings: {
-    label: '機構設定',
-    // 實際擋得住的是 `routes/org-settings.ts` 的 UpdateOrgSettingsSchema（扣掉要 manage_finance 的）
-    // 加上分校的點名方式（`routes/campuses.ts`，12-05 起只在分校）。**機構名稱不在裡面 —— 那支端點不給改。**
-    description: '各分校點名方式、點名權責與補登天數等設定',
-  },
-  view_reports: { label: '報表查看', description: '查看營收與統計報表' },
-  all_campuses: {
-    label: '跨分校',
-    description: '不受指派分校限制，看得到全機構的資料',
-  },
-  send_announcements: { label: '發送通知', description: '發布公告給老師與家長' },
-};
-
-export const PERMISSION_OPTIONS: { value: Permission; label: string; description: string }[] =
-  PERMISSIONS.map((value) => ({ value, ...PERMISSION_META[value] }));
 const ROLE_OPTIONS: { value: StaffRole; label: string }[] = [
   { value: 'admin', label: '管理員' },
   { value: 'teacher', label: '老師' },
 ];
+
+const samePermissions = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((p) => b.includes(p));
 
 @Component({
   selector: 'app-staff-form-dialog',
@@ -93,6 +70,13 @@ export class StaffFormDialogComponent {
   }
 
   protected readonly roleOptions = ROLE_OPTIONS;
+  protected readonly levelOptions = LEVEL_OPTIONS;
+  protected readonly scopeOptions = [
+    { value: true, label: '全部分校' },
+    { value: false, label: '只看下面選的分校' },
+  ];
+  /** 指定管理員、選級別、選看哪幾間分校，只有機構擁有者能做（#3705） */
+  protected readonly iAmOwner = this.auth.hasPermission(WILDCARD_PERMISSION);
 
   protected readonly loading = signal(false);
   protected readonly staff = signal<Staff | null>(this.config.data?.staff ?? null);
@@ -112,39 +96,36 @@ export class StaffFormDialogComponent {
     // #666：**不預選任何角色。** 原本預設 `['teacher']`，於是每一個純行政都被
     // 靜默地記成老師 —— 建立者只是沒去取消一個預先勾好的框，而那個人會出現在
     // 排課、代課、鐘點費的候選名單裡。省一次點擊，換一筆要人工才發現的髒資料。
-    roles: this.staff()?.roles ?? ([] as StaffRole[]),
+    // 不是擁有者只開得了老師（#3705），角色那格不出現，直接就是老師。
+    roles: this.staff()?.roles ?? ((this.iAmOwner ? [] : ['teacher']) as StaffRole[]),
+    /** 管理員的級別；null＝還沒選，存檔會擋 */
+    level: levelOf(this.staff()?.permissions ?? []),
+    /** 管理員看全部分校，還是只看下面挑的那幾間 */
+    allCampuses: this.staff()?.permissions.includes('all_campuses') ?? false,
   });
 
   protected readonly isEditing = computed(() => this.staff() !== null);
   protected readonly isAdminRole = computed(() => this.formData().roles.includes('admin'));
   protected readonly isTeacherRole = computed(() => this.formData().roles.includes('teacher'));
+  /** 選級別與分校範圍：對象是管理員、又不是擁有者自己 */
+  protected readonly picksLevel = computed(
+    () => this.iAmOwner && this.isAdminRole() && !this.staff()?.isOwner,
+  );
   /**
-   * 服務分校可以不選（#3651，反方席 12-30）：本來就沒分校、列上是灰字「全部分校」的人（看得到全部分校的管理員）。
-   * 不然擁有者改個電話也存不了，隨便選一間又清不掉。在視窗裡勾了老師就恢復必填（排課要老師有分校）。
+   * 服務分校可以不選（#3651）：看得到全部分校的管理員（擁有者，或選了「全部分校」）。
+   * 兼老師就恢復必填（排課要老師有分校）。
    */
-  protected readonly campusOptional = computed(() => {
-    const st = this.staff();
-    return !!st && st.campusIds.length === 0 && !st.campusUnassigned && !this.isTeacherRole();
-  });
-  /**
-   * 角色勾選框為什麼不能改（#1314 ST3／ST8，判準同 API `checkSelfAssignment`、`manage_roles`）。
-   * 只管編輯 —— 新增本來就要 `manage_roles`（API 擋），沒有的人存檔會收到那句錯誤。
-   */
+  protected readonly campusOptional = computed(
+    () =>
+      !this.isTeacherRole() &&
+      (!!this.staff()?.isOwner || (this.picksLevel() && this.formData().allCampuses)),
+  );
+  /** 機構擁有者的管理員角色誰都不能拿掉，包括他自己；老師角色他可以自己加減（計畫席 12-05） */
   protected roleBlock(role: StaffRole): string | null {
-    const staff = this.staff();
-    if (!staff) return null;
-    return roleLock(
-      { isSelf: this.auth.user()?.id === staff.userId, has: (p) => this.auth.hasPermission(p) },
-      role as 'admin' | 'teacher',
-      staff.isOwner,
-    );
+    return role === 'admin' && this.staff()?.isOwner ? '機構擁有者一定是管理員，不能拿掉' : null;
   }
 
-  /** 角色旁那一行：停用的原因（同一個原因只寫一次） */
-  protected readonly roleNote = computed(() => {
-    const notes = ROLE_OPTIONS.map((r) => this.roleBlock(r.value)).filter(Boolean);
-    return [...new Set(notes)].join('；') || null;
-  });
+  protected readonly roleNote = computed(() => this.roleBlock('admin'));
 
   protected readonly campusOptions = computed(() =>
     this.campuses().map((c) => ({ label: c.name, value: c.id })),
@@ -177,6 +158,7 @@ export class StaffFormDialogComponent {
       !this.isEditing() && !f.email.trim() && 'Email',
       !this.isEditing() && !f.phone.trim() && '電話',
       f.roles.length === 0 && '角色',
+      this.picksLevel() && !f.level && '權限',
       f.campusIds.length === 0 && !this.campusOptional() && '服務分校',
       f.roles.includes('teacher') && f.subjectIds.length === 0 && '教學科目',
     ].filter(Boolean);
@@ -213,6 +195,7 @@ export class StaffFormDialogComponent {
       found['campusIds'] = '請選擇服務分校';
     }
     if (form.roles.length === 0) found['roles'] = '請選擇角色';
+    if (this.picksLevel() && !form.level) found['level'] = '請選普通或高級';
     // **這個條件本來就跟角色綁**（#663 的 ② 查證後不是「沒有綁」）——
     // 不教書的人根本看不到這個欄位，因為整個區塊在 `@if (isTeacherRole())` 裡。
     if (form.roles.includes('teacher') && form.subjectIds.length === 0) {
@@ -248,6 +231,13 @@ export class StaffFormDialogComponent {
 
     this.loading.set(true);
 
+    const permissions: Permission[] | null =
+      this.picksLevel() && form.level
+        ? [
+            ...LEVEL_PERMISSIONS[form.level],
+            ...(form.allCampuses ? (['all_campuses'] as const) : []),
+          ]
+        : null;
     const commonInput = {
       displayName: form.displayName.trim(),
       // 空字串＝清掉；API 端同一條 NicknameSchema 也會 trim
@@ -260,17 +250,19 @@ export class StaffFormDialogComponent {
     };
 
     if (this.isEditing()) {
-      // 權限改在「權限設定」（ST2），這裡不帶 → API 不動；角色沒變也不帶，
-      // 沒有 manage_roles 的人才改得了別人的姓名、分校（API 只要動到角色就要 manage_roles）
+      // 角色、權限沒變就不帶：帶了 API 會當成在指定角色，不是擁有者的人就改不了老師的電話
       const before = this.staff()!.roles;
       const rolesChanged =
         before.length !== form.roles.length || form.roles.some((r) => !before.includes(r));
-      // 可不選又沒選：不送 campusIds（API 不動他的分校，#3651）
+      // 擁有者沒選分校：不送 campusIds（API 不動，#3651）。選了「全部分校」的管理員照送，空的＝不綁分校
       const { campusIds, ...rest } = commonInput;
       const input: UpdateStaffInput = {
         ...rest,
-        ...(campusIds.length > 0 || !this.campusOptional() ? { campusIds } : {}),
+        ...(campusIds.length > 0 || !this.staff()!.isOwner ? { campusIds } : {}),
         ...(rolesChanged && { roles: form.roles }),
+        ...(permissions && !samePermissions(permissions, this.staff()!.permissions)
+          ? { permissions }
+          : {}),
       };
 
       this.staffService.update(this.staff()!.id, input).subscribe({
@@ -292,11 +284,10 @@ export class StaffFormDialogComponent {
         },
       });
     } else {
-      // 新增管理員預設只給「日常行政」，要多的建完再開權限設定（A6 `staff.html:232`，計畫席 11-05 裁 (a)）
       const input: CreateStaffInput = {
         ...commonInput,
         roles: form.roles,
-        permissions: form.roles.includes('admin') ? ['basic_operations'] : [],
+        ...(permissions && { permissions }),
         email: form.email.trim(),
       };
 

@@ -80,7 +80,7 @@ describe('ScoreEntryComponent', () => {
   async function setup(
     type: string,
     id: string,
-    opts: { teacher?: boolean; userId?: string; today?: string } = {},
+    opts: { teacher?: boolean; userId?: string; today?: string; basic?: boolean } = {},
   ) {
     TestBed.resetTestingModule();
 
@@ -93,7 +93,13 @@ describe('ScoreEntryComponent', () => {
         provideRouter([]),
         provideNoopAnimations(),
         { provide: ReferenceDataService, useValue: refDataStub },
-        { provide: AuthService, useValue: { user: signal({ id: opts.userId ?? 'u-admin' }) } },
+        {
+          provide: AuthService,
+          useValue: {
+            user: signal({ id: opts.userId ?? 'u-admin' }),
+            hasPermission: (p: string) => !opts.basic || p === 'basic_operations',
+          },
+        },
         ...(opts.today
           ? [{ provide: SystemClockService, useValue: { todayTaipei: signal(opts.today) } }]
           : []),
@@ -523,6 +529,21 @@ describe('ScoreEntryComponent', () => {
       expect(link.textContent!.trim()).toBe('數學A班');
       expect(link.getAttribute('href')).toBe('/admin/courses/course-9/classes/cls-1');
       expect(el().querySelector('app-page-open')!.textContent).toContain('4/1（三）');
+    });
+
+    it('進不了班級頁的人：班名是字，不是連結（#3705）', async () => {
+      await setup('academy', 'a1', { basic: true });
+      flushAcademyRequests({
+        ...mockAcademyDetail,
+        classes: [{ classId: 'cls-1', className: '數學A班' }],
+      } as typeof mockAcademyDetail);
+      http
+        .expectOne(`${environment.apiUrl}/api/classes/cls-1`)
+        .flush({ data: { id: 'cls-1', courseId: 'course-9' } });
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(el().querySelector('app-page-open')!.textContent).toContain('數學A班');
+      expect(el().querySelector('a[href*="/classes/"]')).toBeNull();
     });
   });
 
