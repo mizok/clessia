@@ -689,6 +689,7 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
           waiverRole: x['waiver_role'] ?? null,
           refundActionId: null,
           refundedItemId: null,
+          refundReason: null,
         })),
         waived: [],
       }));

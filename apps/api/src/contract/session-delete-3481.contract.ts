@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { changeBilling } from '../lib/change-billing';
+import { previewClassEnd } from '../lib/class-end';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { splitSchedule } from '../lib/schedule-split';
@@ -1053,6 +1054,63 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       const m = await midway({ from: '2027-03-16', amount: 3000, billed: [5, 5] });
       expect((await check(at(m, '2027-03-23'))).fix.rows).toEqual([
         expect.objectContaining({ suggested: 167, reason: null }),
+      ]);
+    });
+
+    it('兩班同一張、都繳清，刪甲班一堂少收 469：家長頁與提早結束預覽的已繳都是甲 2,531、乙 3,000（課表更正扣自己那班、不是退教材，#3756）', async () => {
+      const m = await midway({ amount: 3000, paid: 6000 });
+      const b = await klass(NINE);
+      const other = await one(
+        `insert into enrollments (org_id, class_id, student_id, status, effective_from, billing_mode, agreed_amount)
+         values ($1, $2, $3, 'active', '2027-01-01', 'monthly', 3000)`,
+        [ctx.orgId, b.id, m.studentId],
+      );
+      await q(
+        `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month, billed_sessions, billed_total_sessions)
+         values ($1, 'tuition', $2, 3000, '2027-03-01', 9, 9)`,
+        [m.invoice, other],
+      );
+      // 3000 ×（1 − 3/8 ÷ 4/9）＝ 468.75
+      expect((await check(at(m, '2027-03-23'))).fix.rows).toEqual([
+        expect.objectContaining({ enrollmentId: m.enrollment, suggested: 469 }),
+      ]);
+      expect(await take(at(m, '2027-03-23'))).toMatchObject({ status: 'done' });
+      const fees = await q<{ id: string; enrollment_id: string }>(
+        "select id, enrollment_id from invoice_items where invoice_id = $1 and type = 'tuition'",
+        [m.invoice],
+      );
+      const idOf = (enrollmentId: string) => fees.find((f) => f.enrollment_id === enrollmentId)!.id;
+      // 家長繳費頁的已繳（/api/me/billing 用的就是 childDb.paidByItem）
+      const supabase = createServiceClientFromEnv({
+        SUPABASE_URL: URL!,
+        SUPABASE_SECRET_KEY: KEY!,
+      } as never);
+      const parent = await createChildDb(
+        supabase as never,
+        [m.studentId],
+        ctx.orgId,
+        pool!,
+      ).paidByItem(m.studentId, [m.invoice]);
+      expect(parent.error).toBeNull();
+      expect([parent.rows.get(idOf(m.enrollment)), parent.rows.get(idOf(other))]).toEqual([
+        2531, 3000,
+      ]);
+      // 提早結束班級的預覽（3/1 就結束：3 月整筆都在結束日之後）
+      const previewOf = async (classId: string, enrollmentId: string) => {
+        const p = await previewClassEnd(pool!, {
+          orgId: ctx.orgId,
+          classId,
+          endDate: '2027-03-01',
+          today: '2027-03-01',
+          now: '00:00:00',
+          deactivate: false,
+        });
+        if (typeof p === 'string') throw new Error(p);
+        return p.paidAfter.filter((x) => x.enrollmentId === enrollmentId).map((x) => x.paid);
+      };
+      expect([await previewOf(m.id, m.enrollment), await previewOf(b.id, other)]).toEqual([
+        [2531],
+        [3000],
       ]);
     });
 

@@ -17,6 +17,7 @@ const item = (
   waiverRole: null,
   refundActionId: null,
   refundedItemId: null,
+  refundReason: null,
   ...over,
 });
 const pack = (amount = 6000) => item('pack', 'session_pack', amount);
@@ -57,6 +58,20 @@ describe('paidByItem：一張帳單的錢，各項算繳了多少（#3754 定案
 
   it('先少收 750 又加回來：6,000，不是 5,333', () => {
     expect(paid(6000, [pack(), waive(750), recharge(750)])).toEqual({ pack: 6000 });
+  });
+
+  it('刪課的課表更正（waiver_role 空、有退費動作、沒指名哪一項）扣自己那班：甲 3,000 少收 375、乙 3,000、繳清 5,625 → 甲 2,625、乙 3,000（#3481）', () => {
+    const fix = item('fix', 'adjustment', -375, {
+      refundActionId: 'r',
+      refundReason: 'schedule_fix',
+    });
+    expect(
+      paid(5625, [
+        item('a', 'tuition', 3000),
+        item('b', 'tuition', 3000, { enrollmentId: 'B' }),
+        fix,
+      ]),
+    ).toEqual({ a: 2625, b: 3000 });
   });
 
   it('只繳一部分：照比例', () => {
