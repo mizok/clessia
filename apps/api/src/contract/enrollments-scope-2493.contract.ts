@@ -143,6 +143,8 @@ run('#2493 報名改／改狀態／刪／批次比對看分校範圍', () => {
       'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
       'delete from invoices where org_id = $1',
       'delete from enrollments where org_id = $1',
+      'delete from parent_student_relations where student_id in (select id from students where org_id = $1)',
+      'delete from parents where org_id = $1',
       'delete from students where org_id = $1',
       'delete from schools where org_id = $1',
       'delete from classes where org_id = $1',
@@ -279,7 +281,7 @@ run('#2493 報名改／改狀態／刪／批次比對看分校範圍', () => {
     expect((await row(fx.eX2))!.status).toBe('void');
   });
 
-  it('POST /batch-match：受限 C1 指名 C2 的班 → 404；候選只有範圍內的「王同名」，不吐 C2 那位', async () => {
+  it('POST /batch-match：受限 C1 指名 C2 的班 → 404；候選只有範圍內的「王同名」，C2 那位只說別的分校有、不吐是誰', async () => {
     const items = [{ name: '王同名', school: 'S 國中' }];
     expect((await call('c1', 'POST', '/batch-match', { classId: fx.x, items })).status).toBe(404);
     expect((await call('none', 'POST', '/batch-match', { classId: fx.b, items })).status).toBe(404);
@@ -287,7 +289,18 @@ run('#2493 報名改／改狀態／刪／批次比對看分校範圍', () => {
     const scoped = await call('c1', 'POST', '/batch-match', { classId: fx.b, items });
     expect(scoped.status).toBe(200);
     const body = await scoped.json();
-    expect(body).toEqual({ results: [{ index: 0, status: 'matched', studentId: fx.w1 }] });
+    // #3762：別的分校也有同名同校的 → 不自動配，逐列選；只列範圍內那位，別校那位只說「有」
+    expect(body).toEqual({
+      results: [
+        {
+          index: 0,
+          status: 'ambiguous',
+          candidates: [expect.objectContaining({ id: fx.w1 })],
+          reasons: ['same_name'],
+          elsewhere: true,
+        },
+      ],
+    });
     expect(JSON.stringify(body)).not.toContain(fx.w2);
 
     // 計畫席 11-13 裁 b：同名同校的人只在 C2 → out_of_scope，只有 index＋狀態（不是 not_found，
@@ -308,5 +321,88 @@ run('#2493 報名改／改狀態／刪／批次比對看分校範圍', () => {
     ).json()) as MatchBody;
     expect(all.results[0].status).toBe('ambiguous');
     expect(all.results[0].candidates).toHaveLength(2);
+  });
+
+  it('POST /batch-match（#3762）：同名同校全列出來（含停用、已在班、姓名有空白），帶年級與家長；檔案兩列同名都要選；年級不同要選', async () => {
+    const [{ id: school }] = await q<{ id: string }>(
+      "select id from schools where org_id = $1 and name = 'S 國中'",
+      [ctx.orgId],
+    );
+    const kid = async (name: string, classId: string, active = true) => {
+      const id = await one(
+        "insert into students (org_id, name, grade, school_id, is_active) values ($1, $2, 'J2', $3, $4)",
+        [ctx.orgId, name, school, active],
+      );
+      await q(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+         values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01')`,
+        [ctx.orgId, classId, id],
+      );
+      return id;
+    };
+    const inB = await kid('周子芸', fx.b);
+    const spaced = await kid('周 子芸', fx.a);
+    const stopped = await kid('周子芸', fx.a, false);
+    const only = await kid('趙唯一', fx.a);
+    const parent = await one(
+      "insert into parents (org_id, user_id, name, status) values ($1, $2, '趙媽媽', 'active')",
+      [ctx.orgId, ctx.userId],
+    );
+    await q(
+      "insert into parent_student_relations (parent_id, student_id, relation, is_primary) values ($1, $2, '母', true)",
+      [parent, only],
+    );
+    const match = async (items: unknown[]) => {
+      const res = await call('c1', 'POST', '/batch-match', { classId: fx.b, items });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { results: unknown[] }).results;
+    };
+
+    // 一位已在班、一位名字中間有空白、一位停用：三位都列，那列要逐列選
+    expect(await match([{ name: '周子芸', school: 'S 國中' }])).toEqual([
+      {
+        index: 0,
+        status: 'ambiguous',
+        candidates: expect.arrayContaining([
+          expect.objectContaining({ id: inB, enrolled: true, isActive: true }),
+          expect.objectContaining({ id: spaced, enrolled: false, isActive: true }),
+          expect.objectContaining({ id: stopped, enrolled: false, isActive: false }),
+        ]),
+        reasons: ['same_name', 'inactive'],
+        elsewhere: false,
+      },
+    ]);
+
+    // 沒疑問的一位：配上，並寫出年級、學校、家長
+    expect(await match([{ name: '趙唯一', school: 'S 國中', grade: 'J2' }])).toEqual([
+      {
+        index: 0,
+        status: 'matched',
+        student: {
+          id: only,
+          name: '趙唯一',
+          grade: 'J2',
+          school: 'S 國中',
+          birthday: null,
+          parentNames: ['趙媽媽'],
+          isActive: true,
+          enrolled: false,
+        },
+      },
+    ]);
+    // 年級寫錯：不自動配
+    expect(await match([{ name: '趙唯一', school: 'S 國中', grade: 'J1' }])).toEqual([
+      expect.objectContaining({ status: 'ambiguous', reasons: ['grade_mismatch'] }),
+    ]);
+    // 檔案裡同名兩列（一列有全形空白）：兩列都要選，不會配到同一位
+    expect(
+      await match([
+        { name: '趙唯一', school: 'S 國中' },
+        { name: '趙\u3000唯一', school: 'S 國中' },
+      ]),
+    ).toEqual([
+      expect.objectContaining({ index: 0, status: 'ambiguous', reasons: ['duplicate_rows'] }),
+      expect.objectContaining({ index: 1, status: 'ambiguous', reasons: ['duplicate_rows'] }),
+    ]);
   });
 });

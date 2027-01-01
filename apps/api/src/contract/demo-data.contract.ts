@@ -85,7 +85,7 @@ run('seed-demo 展示資料：逐頁狀態表的關鍵筆數', () => {
     day = row?.d ?? '';
   });
 
-  it('兩個分校、一間停辦；六位老師；40 位學生（停用 1）', async () => {
+  it('兩個分校、一間停辦；六位老師；44 位學生（含同名驗收 4 位，#3762；停用 1）', async () => {
     expect(await n(`select count(*) n from campuses where org_id = $1 and is_active`, [ORG])).toBe(
       2,
     );
@@ -99,7 +99,7 @@ run('seed-demo 展示資料：逐頁狀態表的關鍵筆數', () => {
         [ORG],
       ),
     ).toBe(6);
-    expect(await n(`select count(*) n from students where org_id = $1`, [ORG])).toBe(40);
+    expect(await n(`select count(*) n from students where org_id = $1`, [ORG])).toBe(44);
     expect(
       await n(`select count(*) n from students where org_id = $1 and not is_active`, [ORG]),
     ).toBe(1);
