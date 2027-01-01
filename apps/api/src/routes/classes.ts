@@ -3346,6 +3346,7 @@ const classEndPublic = (p: ClassEndPreview, permissions: readonly string[]) => (
   meals: p.meals.map(({ enrollmentId, name, count }) => ({ enrollmentId, name, count })),
   todayMeals: [...p.todayMeals],
   elsewhereMeals: p.elsewhereMeals.map((m) => ({ ...m, campusNames: [...m.campusNames] })),
+  trialMeals: p.trialMeals.map((m) => ({ ...m, campusNames: [...m.campusNames] })),
   trials: p.trials.map((t) => ({ ...t, dates: [...t.dates] })),
   requests: hasPermission(permissions, 'manage_students') ? [...p.requests] : [],
   requestCount: p.requests.length,
