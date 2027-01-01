@@ -14,6 +14,10 @@ import { FeeTemplatesService } from '@core/fee-templates.service';
 import { StudentsService } from '@core/students.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { DirectEnrollDialogComponent } from './direct-enroll-dialog.component';
+import {
+  STUDENT_SEARCH_FAILED,
+  failStudentSearch,
+} from '../../../../../testing/fail-student-search';
 
 const SRC_TEXT = '依設定：按堂數折算（算不出堂數時按天數）';
 const SRC_LINK = `${SRC_TEXT} · 改設定`;
@@ -151,6 +155,14 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
     const input = el.querySelector('input#direct-enroll-student');
     expect(label?.textContent).toContain('學生');
     expect(input?.tagName).toBe('INPUT');
+  });
+
+  it('搜尋學生沒搜成：欄位下方寫出原因（#3734）', async () => {
+    const { fixture, cmp } = setup();
+    expect(await failStudentSearch(fixture)).toBe(STUDENT_SEARCH_FAILED);
+    // 關掉重開：上次的原因不留著
+    cmp.open();
+    expect(cmp.studentSearch.error()).toBeNull();
   });
 
   it('必填沒填：寫還差什麼、不送', () => {

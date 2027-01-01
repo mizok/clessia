@@ -8,6 +8,11 @@ import { AcademyExamsService, type AcademyExamDetail } from '@core/academy-exams
 import { StudentsService, type Student } from '@core/students.service';
 import { AcademyScoreEditorComponent } from './academy-score-editor.component';
 import { accessibleName, studentInput } from '../../../../../testing/accessible-name';
+import { typeSearch } from '../../../../../testing/type-search';
+import {
+  STUDENT_SEARCH_FAILED,
+  failStudentSearch,
+} from '../../../../../testing/fail-student-search';
 
 describe('AcademyScoreEditorComponent', () => {
   let fixture: ComponentFixture<AcademyScoreEditorComponent>;
@@ -483,17 +488,52 @@ describe('AcademyScoreEditorComponent', () => {
       expect(component['rows']().map((r) => !!r.added)).toEqual([false, false, true]);
     });
 
-    it('連打查詢時舊查詢慢回來不會蓋掉新結果（switchMap）', () => {
+    it('搜尋學生沒搜成：欄位下方寫出原因（#3734）', async () => {
+      component.addingStudent.set(true);
+      fixture.detectChanges();
+      expect(await failStudentSearch(fixture)).toBe(STUDENT_SEARCH_FAILED);
+      // 關掉再打開：輸入框是空的，舊的原因也不能留著
+      component.addingStudent.set(false);
+      fixture.detectChanges();
+      component.addingStudent.set(true);
+      fixture.detectChanges();
+      const host = fixture.nativeElement as HTMLElement;
+      expect(host.querySelector('app-student-autocomplete input')).not.toBeNull();
+      expect(host.querySelector('[data-part="student-search-error"]')).toBeNull();
+    });
+
+    it('已在名單裡的人照樣搜得到、點得到，點了說「已經在名單裡」（#3734）', async () => {
+      component.addingStudent.set(true);
+      fixture.detectChanges();
+      studentsServiceMock.list.mockReturnValueOnce(
+        of({ data: [{ ...outsider, id: 'stu-1', name: '王小明' } as Student] }),
+      );
+      vi.useFakeTimers();
+      try {
+        await typeSearch(fixture, 'app-student-autocomplete input', '王');
+      } finally {
+        vi.useRealTimers();
+      }
+      const option = document.body.querySelector<HTMLElement>('[role="option"]')!;
+      expect(option.textContent).toContain('王小明');
+      option.click();
+      expect(messageServiceMock.add).toHaveBeenCalledWith(
+        expect.objectContaining({ summary: '王小明 已經在名單裡' }),
+      );
+      expect(component['rows']()).toHaveLength(2);
+    });
+
+    it('連打查詢時舊查詢慢回來不會蓋掉新結果', () => {
       const slow = new Subject<{ data: Student[] }>();
       const fast = new Subject<{ data: Student[] }>();
       studentsServiceMock.list
         .mockReturnValueOnce(slow as never)
         .mockReturnValueOnce(fast as never);
-      component['onStudentQuery']('陳');
-      component['onStudentQuery']('陳插');
+      component['studentSearch'].search('陳');
+      component['studentSearch'].search('陳插');
       fast.next({ data: [outsider] });
       slow.next({ data: [{ ...outsider, id: 'old', name: '舊結果' } as Student] });
-      expect(component['studentSuggestions']().map((x) => x.name)).toEqual(['陳插班']);
+      expect(component['studentSearch'].suggestions().map((x) => x.name)).toEqual(['陳插班']);
     });
 
     // 觸發鈕在外殼的灰帶工具列（#1925），這裡只驗 addingStudent 開面板
