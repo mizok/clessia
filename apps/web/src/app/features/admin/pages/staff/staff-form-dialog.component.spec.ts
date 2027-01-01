@@ -532,6 +532,17 @@ describe('StaffFormDialogComponent —— 編輯', () => {
       expect(sent()!['campusIds']).toEqual([]);
     });
 
+    it('勾過別間、再勾全部、再加老師：回到原本存的那間，不送分校', () => {
+      const r = setup({}, { roles: ['admin'], campusIds: ['wenshan'], subjectIds: ['s'] });
+      click(r.fixture, box(r.fixture, 'jingmei'));
+      click(r.fixture, allBox(r.fixture));
+      r.c.toggleRole('teacher', true);
+      r.fixture.detectChanges();
+      expect(picked(r.fixture)).toEqual(['wenshan']);
+      save(r);
+      expect(sent()).not.toHaveProperty('campusIds');
+    });
+
     it('擁有者拿掉老師：照舊不送分校', () => {
       const r = setup(
         { id: 'user-boss' },
