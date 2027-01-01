@@ -667,6 +667,31 @@ run('作廢帳單（#898、#3296）', () => {
     ).toEqual([]);
   });
 
+  it('他不報了、只離開這校的班（#3764）：別校的餐不列、不動，那天哪裡都沒課也一樣', async () => {
+    const campus = await one("insert into campuses (org_id, name) values ($1, '只有餐的分校')", [
+      ctx.orgId,
+    ]);
+    const id = await bill([['tuition', 3000, await enroll(fx.math)]]);
+    const at = (n: number) => addDaysToDateString(day, n);
+    for (const [n, where] of [
+      [7, campus],
+      [8, fx.campus],
+    ] as const) {
+      await q(
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price)
+         values ($1, $2, $3, $4, 80)`,
+        [ctx.orgId, where, fx.student, at(n)],
+      );
+    }
+    expect((await preview(id)) as unknown).toMatchObject({ meals: [{ date: at(8) }] });
+    expect(await voidIt(id, { kind: 'remove' })).toMatchObject({ status: 200 });
+    expect(
+      await q('select meal_date::text as d from meal_records where org_id = $1 and ordered', [
+        ctx.orgId,
+      ]),
+    ).toEqual([{ d: at(7) }]);
+  });
+
   it('他不報了、一次離開兩校的班（#3468）：兩校的餐都看；那天只在另一校有課的留著、照收，哪裡都沒課的取消', async () => {
     const campus = await one("insert into campuses (org_id, name) values ($1, '分校')", [
       ctx.orgId,

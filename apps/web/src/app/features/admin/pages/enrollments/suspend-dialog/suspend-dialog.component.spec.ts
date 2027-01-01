@@ -72,6 +72,9 @@ describe('SuspendDialogComponent（#3403）', () => {
       ['12/25（五）（今天，已經訂了）80 元', false],
     ]);
     expect(text()).toContain('已經繳了的，到帳單記退費');
+    expect(text()).toContain(
+      '這幾天他在這間分校沒有別的課了。打勾的會取消，恢復上課以後也不會自動訂回來；沒有打勾的會照原本的安排，不取消。',
+    );
     expect(button('停權').disabled).toBe(true);
     await write(' 出國 ');
     boxes()[1]!.box.click();

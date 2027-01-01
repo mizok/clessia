@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { createChildDb } from '../lib/child-db';
 import {
   MealsChangedError,
+  mealAuditDetails,
   planSessionMeals,
   writeSessionMeals,
   type SessionDayChange,
@@ -299,7 +300,7 @@ run('停課、調課、恢復上課那天的餐（#3479）', () => {
     expect(plan.restorable.map((x) => [x.date, x.today])).toEqual([[today, true]]);
   });
 
-  it('4 那天還有別的課：同分校的不列、只剩別校的列出並帶校名；餐訂在別校的，哪一校有課都不列', async () => {
+  it('4 那天還有別的課：同分校的不列、只剩別校的列出並帶校名；餐訂在別校的都不列（#3764）', async () => {
     const s = await session(fx.english, D7);
     await session(fx.math, D7, '15:00');
     await session(fx.science, D7, '15:00');
@@ -313,7 +314,6 @@ run('停課、調課、恢復上課那天的餐（#3479）', () => {
       new Map([
         ['小明', []],
         ['小美', ['B 校']],
-        ['小文', []],
       ]),
     );
   });
@@ -460,22 +460,41 @@ run('停課、調課、恢復上課那天的餐（#3479）', () => {
     expect(names((await change({ restore: [makeup] })).plan.restorable)).toEqual(['小明']);
   });
 
-  it.each([
-    ['自然（B 校）', 'science', 'b'],
-    ['英文（A 校）', 'english', 'a'],
-  ] as const)('13 訂回算哪間分校：只恢復%s', async (_label, back, campus) => {
+  it('13 恢復上課：只有餐訂的那校的課恢復才問，訂回還是那校（#3764）', async () => {
     const s = {
       english: await session(fx.english, D7),
       science: await session(fx.science, D7, '15:00'),
     };
     const id = await meal(await kid('小美', fx.english, fx.science));
-    await change({ cancel: [s.english] }, cancelAll);
-    await change({ cancel: [s.science] }, cancelAll);
-    const { plan } = await change({ restore: [s[back]] }, restoreAll);
-    expect(plan.restorable).toMatchObject([
-      { campusName: 'A 校', restoreCampusName: campus === 'a' ? 'A 校' : 'B 校' },
-    ]);
-    expect(await mealOf(id)).toMatchObject({ ordered: true, campus: fx[campus] });
+    const { batchId } = await change({ cancel: [s.english, s.science] }, cancelAll);
+    expect((await change({ restore: [s.science] }, restoreAll)).plan.restorable).toEqual([]);
+    expect(await mealOf(id)).toMatchObject({ ordered: false, batch: batchId, campus: fx.a });
+    const { plan } = await change({ restore: [s.english] }, restoreAll);
+    expect(plan.restorable).toMatchObject([{ mealId: id, campusName: 'A 校' }]);
+    expect(await mealOf(id)).toMatchObject({ ordered: true, batch: null, campus: fx.a });
+  });
+
+  it('兩校的課一起停：兩校的餐各列一次，掛在餐那校的班上（#3764）', async () => {
+    const both = [await session(fx.english, D7), await session(fx.science, D7, '15:00')];
+    const [ming, mei] = [
+      await kid('小明', fx.english, fx.science),
+      await kid('小美', fx.english, fx.science),
+    ];
+    await meal(ming, D7, fx.a);
+    await meal(mei, D7, fx.b);
+    const { plan, batchId } = await change({ cancel: both }, cancelAll);
+    const where = (list: SessionMealPlan['cancellable'] | SessionMealPlan['restorable']) =>
+      list.map((m) => [m.studentName, m.campusName, m.classId]).sort();
+    const expected = [
+      ['小明', 'A 校', fx.english],
+      ['小美', 'B 校', fx.science],
+    ].sort();
+    expect(where(plan.cancellable)).toEqual(expected);
+    // 家長通知照稽核這份找班
+    expect(mealAuditDetails(batchId, plan, cancelAll(plan))['cancelled']).toEqual(
+      plan.cancellable.map((m) => ({ studentId: m.studentId, date: D7, classId: m.classId })),
+    );
+    expect(where((await change({ restore: both })).plan.restorable)).toEqual(expected);
   });
 
   it('14 列出來之後有變：少選一份、或剛開進帳單，都整筆退回', async () => {
@@ -688,46 +707,31 @@ run('停課、調課、恢復上課那天的餐（#3479）', () => {
       expect(await snapshot()).toBe(before);
     });
 
-    // 課沒了的餐不看操作者管哪幾校（meal-rules.md）：學生那天哪裡都沒課，不列就沒有人知道
-    describe('只管 A 校的人，餐訂在 B 校', () => {
-      const wen = async (entry: Entry) => {
+    // 便當記在哪一校，就只由那一校決定（擁有者 2027-01-01，#3764）：那天哪裡都沒課也一樣
+    describe('停 A 校的課，餐訂在 B 校', () => {
+      it.each(['全部分校', '只管 A 校'])('%s的人停課：不列、不動，硬塞就 409', async (who) => {
+        const s = await session(fx.english, D7);
+        const id = await meal(await kid('小文', fx.english), D7, fx.b);
+        if (who === '只管 A 校') ctx.campusScope = [fx.a];
+        const { body } = await send('單堂停課', s, { dryRun: true });
+        expect(body.meals).toEqual({ cancellable: [], billed: [], restorable: [] });
+        const before = await snapshot();
+        const forced = await send('單堂停課', s, { meals: { cancel: [id] } });
+        expect([forced.status, forced.body.code]).toEqual([409, 'MEALS_CHANGED']);
+        expect(await snapshot()).toBe(before);
+        expect((await send('單堂停課', s, { meals: {} })).status).toBe(200);
+        expect(await sessionOf(s)).toMatchObject({ status: 'cancelled' });
+        expect(await mealOf(id)).toMatchObject({ ordered: true, batch: null, campus: fx.b });
+      });
+
+      it('已經開進 B 校帳單：也不列，餐與帳單都不動', async () => {
         const s = await session(fx.english, D7);
         const student = await kid('小文', fx.english);
         const id = await meal(student, D7, fx.b);
-        if (entry === '恢復上課') await change({ cancel: [s] }, cancelAll);
-        ctx.campusScope = [fx.a];
-        return { s, id, student };
-      };
-
-      it('停課：列出並寫訂在 B 校，選取消就取消', async () => {
-        const { s, id } = await wen('單堂停課');
-        const { body } = await send('單堂停課', s, { dryRun: true });
-        expect(body.meals!.cancellable).toMatchObject([
-          { mealId: id, campusName: 'B 校', elsewhere: [] },
-        ]);
-        expect((await send('單堂停課', s, { meals: { cancel: [id] } })).status).toBe(200);
-        expect(await mealOf(id)).toMatchObject({ ordered: false, campus: fx.b });
-      });
-
-      it('多塞一份 B 校其他學生的餐：回 409，課與餐都不動', async () => {
-        const { s, id } = await wen('單堂停課');
-        const other = await meal(await kid('B 校生', fx.science), D7, fx.b);
-        const before = await snapshot();
-        const { status, body } = await send('單堂停課', s, { meals: { cancel: [id, other] } });
-        expect([status, body.code]).toEqual([409, 'MEALS_CHANGED']);
-        expect(await snapshot()).toBe(before);
-      });
-
-      it('已經開進 B 校帳單：只列名字，餐與帳單都不動', async () => {
-        const { s, id, student } = await wen('單堂停課');
         await bill(student, id, fx.b);
         const { body } = await send('單堂停課', s, { dryRun: true });
-        expect(body.meals).toMatchObject({
-          cancellable: [],
-          billed: [{ mealId: id, studentName: '小文', campusName: 'B 校' }],
-        });
+        expect(body.meals).toEqual({ cancellable: [], billed: [], restorable: [] });
         expect((await send('單堂停課', s, { meals: {} })).status).toBe(200);
-        expect(await sessionOf(s)).toMatchObject({ status: 'cancelled' });
         expect(await mealOf(id)).toMatchObject({ ordered: true, batch: null, campus: fx.b });
         expect(
           await q(
@@ -736,16 +740,6 @@ run('停課、調課、恢復上課那天的餐（#3479）', () => {
             [ctx.orgId],
           ),
         ).toEqual([{ campus: fx.b, amount: 80 }]);
-      });
-
-      it('恢復上課：預覽寫會改訂在 A 校，訂回後也是 A 校', async () => {
-        const { s, id } = await wen('恢復上課');
-        const { body } = await send('恢復上課', s, { dryRun: true });
-        expect(body.meals!.restorable).toMatchObject([
-          { mealId: id, campusName: 'B 校', restoreCampusName: 'A 校' },
-        ]);
-        expect((await send('恢復上課', s, { meals: { restore: [id] } })).status).toBe(200);
-        expect(await mealOf(id)).toMatchObject({ ordered: true, campus: fx.a });
       });
     });
 
