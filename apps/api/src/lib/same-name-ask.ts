@@ -36,7 +36,7 @@ export async function findSameNameStudents(
 ): Promise<SameNameResult> {
   const { rows } = await db.query(
     `select s.id, s.name, s.grade::text as grade,
-            coalesce(sc.short_name, sc.name) as school_name,
+            coalesce(nullif(sc.short_name, ''), sc.name) as school_name,
             s.birthday::text as birthday, s.is_active,
             coalesce((select array_agg(p.name order by r.is_primary desc, p.name)
                         from public.parent_student_relations r
@@ -45,7 +45,7 @@ export async function findSameNameStudents(
             ($3::uuid[] is null or exists (
                select 1 from public.enrollments e
                  join public.classes c on c.id = e.class_id
-                where e.student_id = s.id and c.campus_id = any($3::uuid[]))) as visible
+                where e.student_id = s.id and c.campus_id = any($3::uuid[]))) as visible -- 同 studentInScope（lib/invoice-campus-scope.ts）
        from public.students s
        left join public.schools sc on sc.id = s.school_id
       where s.org_id = $1::uuid
