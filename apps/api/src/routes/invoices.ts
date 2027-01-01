@@ -38,7 +38,11 @@ import {
 import { sliceDerivedPage } from '../lib/derived-page';
 import { waitUntilFrom } from '../lib/wait-until';
 import { DbUuidSchema } from '../lib/validation';
-import { attachParentContacts, type ParentRelationRow } from '../lib/student-parents';
+import {
+  attachParentContacts,
+  PARENT_RELATION_COLUMNS,
+  type ParentRelationRow,
+} from '../lib/student-parents';
 import { paymentInfoEntries } from '../lib/payment-info';
 import { isPlaceholderEmail } from './parents';
 import { findInOrg, inOrg, missingInOrg } from '../lib/org-scope';
@@ -1078,7 +1082,7 @@ app.openapi(
     const [relations, campuses, org, reports] = await Promise.all([
       supabase
         .from('parent_student_relations')
-        .select('id, is_primary, relation, parents(id, name, user_id)')
+        .select(PARENT_RELATION_COLUMNS)
         .eq('student_id', data['student_id'] as string),
       supabase
         .from('campuses')
@@ -1094,6 +1098,7 @@ app.openapi(
       ? null
       : await attachParentContacts(
           supabase,
+          orgId,
           (relations.data ?? []) as unknown as ParentRelationRow[],
         );
     const readError =

@@ -25,6 +25,10 @@ import { EnrollmentsPage } from './enrollments.page';
 import { WithdrawDialogComponent } from './withdraw-dialog/withdraw-dialog.component';
 import { EnrollmentBillingDialogComponent } from '../courses/class-detail/enrollment-billing-dialog/enrollment-billing-dialog.component';
 import { accessibleName, studentInput } from '../../../../../testing/accessible-name';
+import {
+  STUDENT_SEARCH_FAILED,
+  failStudentSearch,
+} from '../../../../../testing/fail-student-search';
 
 function enrollment(overrides: Partial<Enrollment> = {}): Enrollment {
   return {
@@ -166,6 +170,17 @@ describe('EnrollmentsPage', () => {
   it('#2468：學生篩選欄的名稱是旁邊的「學生」', async () => {
     await setup();
     expect(accessibleName(studentInput(fixture.nativeElement))).toBe('學生');
+  });
+
+  it('搜尋學生沒搜成：欄位下方寫出原因（#3734）', async () => {
+    await setup();
+    expect(await failStudentSearch(fixture)).toBe(STUDENT_SEARCH_FAILED);
+    // 清除篩選：打的字沒了，原因也要跟著收
+    fixture.componentInstance['clearFilters']();
+    fixture.detectChanges();
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('[data-part="student-search-error"]'),
+    ).toBeNull();
   });
 
   it('日常頁：頂欄沒有「全部分校」（#1607）', async () => {
@@ -685,10 +700,10 @@ describe('EnrollmentsPage', () => {
         of({ data: [{ id: 'stu-9', name: '王小明' }], meta: { total: 1 } }),
       );
 
-      component['onStudentQuery']('王');
+      component['studentSearch'].search('王');
 
       expect(studentsListMock).toHaveBeenCalledWith({ search: '王', pageSize: 10 });
-      expect(component['studentSuggestions']()).toHaveLength(1);
+      expect(component['studentSearch'].suggestions()).toHaveLength(1);
     });
 
     it('選開課班會帶 classId 重查；班級選項來自班級清單', async () => {

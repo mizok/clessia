@@ -60,7 +60,12 @@ import {
   type ClassReopenError,
   type ClassReopenPreview,
 } from '../lib/class-reopen';
-import { backText, noticeMissedBills, reopenedText } from '../lib/missed-bill-notice';
+import {
+  backText,
+  noticeMissedBills,
+  noticeMissedMakeups,
+  reopenedText,
+} from '../lib/missed-bill-notice';
 import { withTx } from '../lib/pg-tx';
 import { generationExisting } from '../lib/generation-existing';
 import { batchActivateClasses } from '../lib/class-batch-active';
@@ -3688,10 +3693,11 @@ app.openapi(
     // 兩種各自去重：同一班同一期可能兩則都要發
     for (const [kind, bills, text] of [
       ['reopened', done.missedBills.reopened, reopenedText(taipeiDateOf(at))],
-      ['back', done.missedBills.back, backText('排回來了')],
+      ['back', done.missedBills.back, backText],
     ] as const) {
       await noticeMissedBills(supabase, orgId, bills, `${done.batchId}:${kind}`, text);
     }
+    await noticeMissedMakeups(supabase, orgId, done.missedBills.makeups, done.batchId);
     logAudit(
       supabase,
       {
