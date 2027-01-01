@@ -143,7 +143,8 @@ describe('EnrollmentBillingDialogComponent', () => {
       const c = component as unknown as { update(field: string, value: unknown): void };
       for (const [field, value] of Object.entries(values)) c.update(field, value);
       fixture.detectChanges();
-      await new Promise((done) => setTimeout(done, 320));
+      // 試算延遲 300ms；test:timetravel 的假時鐘走得比較慢，多留一點
+      await new Promise((done) => setTimeout(done, 400));
       fixture.detectChanges();
     };
     const PERIOD = feeTemplate({ id: 'ft-p', name: '期繳', billingMode: 'period', amount: 20000 });
