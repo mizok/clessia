@@ -29,7 +29,9 @@ import { readEnrollment } from './withdraw-settlement';
 export interface ShortBill {
   /** 月繳「1 月」、期繳是期名 */
   readonly periodLabel: string;
+  /** 月繳是 `yyyy-MM`，期繳是那一期的 id */
   readonly periodKey: string;
+  readonly monthly: boolean;
   /** 帳單只算到哪天；整期沒開到是 null */
   readonly billedTo: string | null;
   /** 開帳那刻預定上到哪天 */
@@ -295,6 +297,7 @@ export async function shortBilled(
   const base = {
     classId: enrollment.class_id,
     studentName: head.student_name,
+    monthly: all.monthly,
     suspended: enrollment.status === 'suspended',
   };
   const common = (period: Period, plan: Plan, toldTo: string) => {
@@ -466,40 +469,62 @@ export async function billedOnlyTo(
 }
 
 const monthDay = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
-const LOOK = '請您看看要不要補收。';
 
-/** 給財務的通知（#3755 定案的字）。`newEnd` null＝取消預定 */
+/** 數字前面空一格：「選 2 月」「選春季班」 */
+const spaced = (period: string) => (/^\d/.test(period) ? ` ${period}` : period);
+const again = (b: ShortBill) =>
+  `到「開帳」選${spaced(b.periodLabel)}再開一次，已經開過的人不會重複。`;
+const billedOnly = (b: ShortBill) => `${b.periodLabel}學費只算到 ${monthDay(b.billedTo!)}`;
+const whenBack = (b: ShortBill) => `等${b.studentName}回來上課，請您再看看要不要補收。`;
+
+/** 少收的是哪一段（標題與內文同一種寫法）：講過一段的寫沒算到哪幾天，第一次寫只算到哪天 */
+function shortPart(b: ShortBill): { title: string; body: string } {
+  const next = monthDay(addDaysToDateString(b.toldTo, 1));
+  const until = b.until && monthDay(b.until);
+  const dates = until && (next === until ? next : `${next} 到 ${until}`);
+  return b.toldTo > b.billedTo!
+    ? {
+        title: `${b.periodLabel}學費沒有算到 ${dates ?? `${next} 以後`}`,
+        body: `${b.periodLabel}學費，沒有算到 ${dates ?? `${next} 以後`}${dates ? ' ' : ''}的課。`,
+      }
+    : {
+        title: billedOnly(b),
+        body: `${billedOnly(b)}，${dates ? `${dates} ` : '後面'}的課還沒有收錢。`,
+      };
+}
+
+/** 給財務的通知（#3755 定案的字）。`newEnd` null＝取消預定。沒開到的點了直接打開那一期的「開帳」 */
 export const shortBilledText =
   (newEnd: string | null) =>
-  (b: ShortBill): { title: string; body: string } => {
+  (b: ShortBill): { title: string; body: string; url?: string } => {
     const { studentName: name, periodLabel: period } = b;
     const first =
       newEnd === null ? `${name}不退班了，會繼續上課。` : `${name}改成上到 ${monthDay(newEnd)}。`;
-    // 數字前面空一格：「選 2 月」「選春季班」
-    const spaced = /^\d/.test(period) ? ` ${period}` : period;
     if (b.billedTo === null) {
       return {
         title: `${period}的帳單沒有開到${name}`,
-        body: `${first}${period}的帳單沒有開到${name}，因為開帳單的時候，${name}預定 ${monthDay(b.plannedTo)} 退班。請您到「開帳」選${spaced}再開一次，已經開過的人不會重複。`,
+        body: `${first}${period}的帳單沒有開到${name}，因為開帳單的時候，${name}預定 ${monthDay(b.plannedTo)} 退班。請您${again(b)}`,
+        url: `/admin/payments?billingRun=${b.monthly ? 'month&month' : 'period&periodId'}=${b.periodKey}`,
       };
     }
-    const billed = `之前開的${spaced}學費只算到 ${monthDay(b.billedTo)}`;
-    const title = `${name}的${spaced}學費只算到 ${monthDay(b.billedTo)}`;
     if (b.suspended) {
+      const now = newEnd === null ? `${name}不退班了` : `${name}改成上到 ${monthDay(newEnd)}`;
       return {
-        title,
-        body: `${first.slice(0, newEnd === null ? first.indexOf('，') : -1)}，不過現在停權中。${billed}。等${name}回來上課，請您再看看要不要補收。`,
+        title: `${name}的${spaced(billedOnly(b))}`,
+        body: `${now}，不過現在停權中。之前開的${spaced(billedOnly(b))}。${whenBack(b)}`,
       };
     }
-    const next = monthDay(addDaysToDateString(b.toldTo, 1));
-    const until = b.until && monthDay(b.until);
-    const dates = until && (next === until ? `${next} ` : `${next} 到 ${until} `);
-    const gap =
-      b.toldTo > b.billedTo
-        ? `之前開的${spaced}學費，沒有算到 ${dates ?? `${next} 以後`}的課。`
-        : `${billed}，${dates ?? '後面'}的課還沒有收錢。`;
+    const part = shortPart(b);
     return {
-      title,
-      body: `${first}${gap}${LOOK}${b.recharged ? '開帳單以後，另外收過錢。請先看看是不是就是這一段的課。' : ''}`,
+      title: `${name}的${spaced(part.title)}`,
+      body: `${first}之前開的${spaced(part.body)}請您看看要不要補收。${b.recharged ? '開帳單以後，另外收過錢。請先看看是不是就是這一段的課。' : ''}`,
     };
   };
+
+/** 按下取消、改日期當時畫面上的那句 */
+export const shortBilledHint = (b: ShortBill): string =>
+  b.billedTo === null
+    ? `${b.periodLabel}的帳單沒有開到${b.studentName}。請${again(b)}`
+    : b.suspended
+      ? `${billedOnly(b)}。${whenBack(b)}`
+      : `${shortPart(b).body}請到帳單看看要不要補收。`;

@@ -293,19 +293,27 @@ run('預定退班取消或往後改，之前少收的學費（#3755）', () => {
     await stamp(day);
   };
   const path = (id: string) => `/api/enrollments/${id}/scheduled-withdrawal`;
+  /** 畫面上那句另外對：`hints` 是最近一次存檔回的 */
+  let hints: string[] = [];
+  const seen = (rows: { hint: string }[]) => {
+    hints = rows.map((row) => row.hint);
+    return rows.map(({ hint: _, ...row }) => row);
+  };
+  let titles: string[] = [];
+
   const plan = async (day: string, id: string, lastDay: string) => {
     on(day);
     const res = await send('PUT', path(id), { lastDay, reason: '搬家' });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     await stamp(day);
-    return res.body['data'].shortBilled;
+    return seen(res.body['data'].shortBilled);
   };
   const cancel = async (day: string, id: string) => {
     on(day);
     const res = await send('DELETE', path(id));
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     await stamp(day);
-    return res.body['data'].shortBilled;
+    return seen(res.body['data'].shortBilled);
   };
   const tuition = async (id: string) =>
     q<{ invoice: string; item: string; amount: number }>(
@@ -317,11 +325,15 @@ run('預定退班取消或往後改，之前少收的學費（#3755）', () => {
   const paidFor = async (id: string) => (await tuition(id)).map((t) => t.amount);
   /** 收到的通知；讀完清掉，下一步只看新的 */
   const notes = async () => {
-    const rows = await q<{ user_id: string; payload: { body: string; url: string } }>(
+    const rows = await q<{
+      user_id: string;
+      payload: { title: string; body: string; url: string };
+    }>(
       `select user_id, payload from notifications
         where org_id = $1 and kind::text = 'waived_session_attended' order by payload->>'body'`,
       [ctx.orgId],
     );
+    titles = rows.map((n) => n.payload.title);
     await q('delete from notifications where org_id = $1', [ctx.orgId]);
     return rows.map((n) => [who[n.user_id] ?? '別人', n.payload.body, n.payload.url]);
   };
@@ -381,7 +393,9 @@ run('預定退班取消或往後改，之前少收的學費（#3755）', () => {
       expect(await cancel('2026-01-08', id)).toEqual([
         { periodLabel: '1 月', billedTo: '2026-01-15' },
       ]);
+      expect(hints).toEqual(['1 月學費只算到 1/15，後面的課還沒有收錢。請到帳單看看要不要補收。']);
       expect(await notes()).toEqual([['財務', JAN_SHORT, `/admin/payments?invoice=${t!.invoice}`]]);
+      expect(titles).toEqual(['甲的 1 月學費只算到 1/15']);
       expect(await paidFor(id)).toEqual([half]);
     });
 
@@ -397,6 +411,8 @@ run('預定退班取消或往後改，之前少收的學費（#3755）', () => {
       expect(await texts()).toEqual([
         `甲不退班了，會繼續上課。之前開的 1 月學費，沒有算到 1/26 以後的課。${LOOK}`,
       ]);
+      expect(titles).toEqual(['甲的 1 月學費沒有算到 1/26 以後']);
+      expect(hints).toEqual(['1 月學費，沒有算到 1/26 以後的課。請到帳單看看要不要補收。']);
     });
 
     it('往前改不發；1/20 開帳、改 1/10、再取消：寫只算到 1/20', async () => {
@@ -500,6 +516,7 @@ run('預定退班取消或往後改，之前少收的學費（#3755）', () => {
       expect(await texts()).toEqual([
         `甲不退班了，會繼續上課。之前開的 1 月學費，沒有算到 1/26 到 1/31 的課。${LOOK}`,
       ]);
+      expect(titles.at(-1)).toBe('甲的 1 月學費沒有算到 1/26 到 1/31');
     });
 
     // #3757 做好後恢復通知會講到 1/15，這則改成從 1/16 講起
@@ -618,7 +635,12 @@ run('預定退班取消或往後改，之前少收的學費（#3755）', () => {
     it('取消：叫財務再開一次；再開只多甲一張', async () => {
       const { id, other } = await skipped();
       expect(await cancel('2026-01-28', id)).toEqual([{ periodLabel: '2 月', billedTo: null }]);
-      expect(await notes()).toEqual([['財務', FEB_MISSED, '/admin/payments']]);
+      expect(await notes()).toEqual([
+        ['財務', FEB_MISSED, '/admin/payments?billingRun=month&month=2026-02'],
+      ]);
+      expect(hints).toEqual([
+        '2 月的帳單沒有開到甲。請到「開帳」選 2 月再開一次，已經開過的人不會重複。',
+      ]);
       await bill('2026-01-29', { periodMonth: '2026-02' });
       expect(await paidFor(id)).toEqual([3100, 3100]);
       expect(await paidFor(other)).toEqual([3100, 3100]);
@@ -731,10 +753,12 @@ run('預定退班取消或往後改，之前少收的學費（#3755）', () => {
       { periodLabel: '冬季班', billedTo: '2026-01-31' },
       { periodLabel: '春季', billedTo: null },
     ]);
-    expect(await texts()).toEqual([
+    const got = await notes();
+    expect(got.map((n) => n[1])).toEqual([
       `甲不退班了，會繼續上課。之前開的冬季班學費只算到 1/31，後面的課還沒有收錢。${LOOK}`,
       '甲不退班了，會繼續上課。春季的帳單沒有開到甲，因為開帳單的時候，甲預定 1/31 退班。請您到「開帳」選春季再開一次，已經開過的人不會重複。',
     ]);
+    expect(got.at(-1)![2]).toBe(`/admin/payments?billingRun=period&periodId=${second}`);
   });
 
   // #3757 做好後恢復通知會講到 2/15，這則改成從 2/16 講起

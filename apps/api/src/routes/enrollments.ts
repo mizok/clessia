@@ -53,7 +53,7 @@ import {
 import { logAudit } from '../utils/audit';
 import { studentInScope } from '../lib/invoice-campus-scope';
 import { noticeMissedBills } from '../lib/missed-bill-notice';
-import { shortBilledText } from '../lib/short-billed';
+import { shortBilledHint, shortBilledText } from '../lib/short-billed';
 import { waitUntilFrom } from '../lib/wait-until';
 import { auditFieldDiff } from '../lib/audit-diff';
 import {
@@ -1773,8 +1773,10 @@ app.openapi(
 
 const ScheduledSchema = z.object({
   data: z.object({
-    /** 預定期間開的學費少收了哪幾期（#3755）。`billedTo`＝只算到哪天，null＝那期整個沒開到 */
-    shortBilled: z.array(z.object({ periodLabel: z.string(), billedTo: z.string().nullable() })),
+    /** 預定期間開的學費少收了哪幾期（#3755）。`billedTo`＝只算到哪天，null＝那期整個沒開到；`hint`＝畫面上提醒的那句 */
+    shortBilled: z.array(
+      z.object({ periodLabel: z.string(), billedTo: z.string().nullable(), hint: z.string() }),
+    ),
   }),
 });
 
@@ -1849,9 +1851,10 @@ async function changeSchedule(
     status: 200,
     body: {
       data: {
-        shortBilled: result.shortBilled.map(({ periodLabel, billedTo }) => ({
-          periodLabel,
-          billedTo,
+        shortBilled: result.shortBilled.map((b) => ({
+          periodLabel: b.periodLabel,
+          billedTo: b.billedTo,
+          hint: shortBilledHint(b),
         })),
       },
     },

@@ -452,10 +452,9 @@ export interface WithdrawInput {
   cancelMeals: string[];
 }
 
-/** 預定退班期間開的學費少收的一期；`billedTo`＝只算到哪天，null＝那期整個沒開到 */
+/** 預定退班期間開的學費少收的一期；`hint`＝提醒的那句，跟財務收到的通知同一種寫法 */
 export interface ShortBilledPeriod {
-  readonly periodLabel: string;
-  readonly billedTo: string | null;
+  readonly hint: string;
 }
 
 @Injectable({ providedIn: 'root' })

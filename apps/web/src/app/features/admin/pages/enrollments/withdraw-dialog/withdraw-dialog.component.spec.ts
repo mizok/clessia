@@ -85,9 +85,7 @@ describe('WithdrawDialogComponent（#3300）', () => {
     schedule.mockReset().mockReturnValue(of({ data: { shortBilled: [] } }));
     cancelPlan
       .mockReset()
-      .mockReturnValue(
-        of({ data: { shortBilled: [{ periodLabel: '1 月', billedTo: '2027-01-31' }] } }),
-      );
+      .mockReturnValue(of({ data: { shortBilled: [{ hint: '1 月學費只算到 1/31' }] } }));
     close.mockReset();
     TestBed.configureTestingModule({
       imports: [WithdrawDialogComponent],
@@ -779,7 +777,7 @@ describe('WithdrawDialogComponent（#3300）', () => {
       expect(cancelPlan).toHaveBeenLastCalledWith('e1');
       expect(close).toHaveBeenCalledWith({
         kind: 'cancelled',
-        shortBilled: [{ periodLabel: '1 月', billedTo: '2027-01-31' }],
+        shortBilled: [{ hint: '1 月學費只算到 1/31' }],
       });
     });
 

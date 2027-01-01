@@ -252,7 +252,8 @@ export async function noticeMissedBills<
   orgId: string,
   bills: readonly B[],
   operation: string,
-  text: (bill: B) => { title: string; body: string },
+  /** 沒給 `url`＝去那張帳單（好幾張的去帳單頁） */
+  text: (bill: B) => { title: string; body: string; url?: string },
 ): Promise<void> {
   try {
     for (const b of bills) {
@@ -267,11 +268,11 @@ export async function noticeMissedBills<
           role: 'admin' as const,
           kind: 'waived_session_attended' as const,
           dedupeKey: `missed_bill:${operation}:${b.classId}:${b.periodKey}:${b.campusId}`,
-          ...text(b),
           url:
             b.invoiceIds.length === 1
               ? `/admin/payments?invoice=${b.invoiceIds[0]}`
               : '/admin/payments',
+          ...text(b),
         })),
       );
     }
