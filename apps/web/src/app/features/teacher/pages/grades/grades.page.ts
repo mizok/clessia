@@ -31,6 +31,7 @@ import { PageOpenComponent } from '@shared/components/page-open/page-open.compon
 import { PagerComponent } from '@shared/components/pager/pager.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { fmtDay } from '../schedule/schedule.util';
+import { SelectedIndicatorDirective } from '@shared/directives/selected-indicator.directive';
 
 const TYPE_LABELS: Record<AcademyExamType, string> = {
   quiz: '小考',
@@ -104,6 +105,7 @@ export function toTeacherExamRow(
 @Component({
   selector: 'app-teacher-grades',
   imports: [
+    SelectedIndicatorDirective,
     NgTemplateOutlet,
     RouterLink,
     PageOpenComponent,

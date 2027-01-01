@@ -48,6 +48,7 @@ import {
   type DateRange,
 } from '../student-view/semester.util';
 import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
+import { SelectedIndicatorDirective } from '@shared/directives/selected-indicator.directive';
 
 type PeriodFilter = 'current' | 'previous' | 'custom';
 type KindFilter = 'academy' | 'school' | null;
@@ -93,6 +94,7 @@ interface ExamDetail {
 @Component({
   selector: 'app-exam-view',
   imports: [
+    SelectedIndicatorDirective,
     CampusScopeLineComponent,
     FormsModule,
     RouterLink,

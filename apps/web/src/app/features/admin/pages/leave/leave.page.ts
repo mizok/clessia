@@ -69,11 +69,13 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 import { injectPersonSearch } from '@shared/utils/person-search.util';
+import { SelectedIndicatorDirective } from '@shared/directives/selected-indicator.directive';
 
 @Component({
   selector: 'app-leave',
   standalone: true,
   imports: [
+    SelectedIndicatorDirective,
     CampusScopeLineComponent,
     EmptyStateComponent,
     AuditLogButtonComponent,

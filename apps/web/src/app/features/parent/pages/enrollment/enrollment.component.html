@@ -18,7 +18,13 @@
 <app-child-scope-gate>
   <div class="bg-zinc-100">
     <div class="page-wrap flex flex-wrap items-center gap-x-5 gap-y-2 py-3 wide:min-h-16">
-      <nav class="flex flex-wrap items-center gap-x-5 gap-y-2" aria-label="報名申請">
+      <nav
+        class="flex flex-wrap items-center gap-x-5 gap-y-2"
+        aria-label="報名申請"
+        [appSelectedIndicator]="tab()"
+        indicatorKind="tab"
+        indicatorFor="[aria-current]"
+      >
         @for (
           t of [
             { key: 'new', label: '新增申請' },
@@ -28,11 +34,9 @@
         ) {
           <a
             [attr.href]="'#' + t.key"
-            class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base no-underline leading-normal whitespace-nowrap hover:text-zinc-900 wide:min-h-10"
-            [class.border-zinc-900]="tab() === t.key"
+            class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent bg-transparent px-0 py-0.5 text-base no-underline leading-normal whitespace-nowrap hover:text-zinc-900 wide:min-h-10"
             [class.font-semibold]="tab() === t.key"
             [class.text-zinc-900]="tab() === t.key"
-            [class.border-transparent]="tab() !== t.key"
             [class.font-medium]="tab() !== t.key"
             [class.text-zinc-600]="tab() !== t.key"
             [attr.aria-current]="tab() === t.key ? 'true' : null"

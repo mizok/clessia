@@ -43,6 +43,7 @@ import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-c
 import { feeUnit } from '../dashboard/dashboard.util';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { leaveOverlay } from '@shared/utils/overlay-enter.util';
+import { SelectedIndicatorDirective } from '@shared/directives/selected-indicator.directive';
 
 /**
  * 家長端報名申請（#1727 ③，A6 p-enrollment，設計稿 kb/wiki/specs/parent/applications.md）。
@@ -73,6 +74,7 @@ const WEEKDAY = ['', '一', '二', '三', '四', '五', '六', '日'];
   selector: 'app-enrollment',
   standalone: true,
   imports: [
+    SelectedIndicatorDirective,
     EmptyStateComponent,
     BackdropCloseDirective,
     DialogFrameComponent,

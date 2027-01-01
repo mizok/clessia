@@ -202,16 +202,17 @@
                       class="mb-4 flex gap-1 overflow-x-auto border-b border-zinc-200"
                       role="tablist"
                       aria-label="科目"
+                      [appSelectedIndicator]="activeSubject(d)?.subjectId"
+                      indicatorKind="tab"
+                      indicatorFor='[aria-selected="true"]'
                     >
                       @for (sub of d.subjects; track sub.subjectId) {
                         @let active = activeSubject(d)?.subjectId === sub.subjectId;
                         <button
                           type="button"
                           role="tab"
-                          class="-mb-px min-h-11 cursor-pointer border-0 border-b-2 border-solid bg-transparent px-3 text-md font-semibold whitespace-nowrap wide:min-h-9"
-                          [class.border-zinc-900]="active"
+                          class="-mb-px min-h-11 cursor-pointer border-0 border-b-[1.5px] border-solid border-transparent bg-transparent px-3 text-md font-semibold whitespace-nowrap wide:min-h-9"
                           [class.text-zinc-900]="active"
-                          [class.border-transparent]="!active"
                           [class.text-zinc-500]="!active"
                           [attr.aria-selected]="active"
                           data-testid="subject-tab"

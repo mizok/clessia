@@ -77,11 +77,13 @@
       class="-mx-4 flex min-w-0 basis-full gap-x-5 overflow-x-auto px-4 wide:mx-0 wide:flex-none wide:basis-auto wide:flex-wrap wide:px-0"
       aria-label="狀態"
       role="group"
+      [appSelectedIndicator]="filter()"
+      indicatorKind="tab"
     >
       @for (f of filters; track f.label) {
         <button
           type="button"
-          class="inline-flex min-h-11 shrink-0 cursor-pointer items-center border-0 border-b-2 border-solid border-transparent bg-transparent px-0 text-base whitespace-nowrap text-zinc-700 hover:text-zinc-900 aria-pressed:border-zinc-900 aria-pressed:font-semibold aria-pressed:text-zinc-900"
+          class="inline-flex min-h-11 shrink-0 cursor-pointer items-center border-0 border-b-[1.5px] border-solid border-transparent bg-transparent px-0 text-base whitespace-nowrap text-zinc-700 hover:text-zinc-900 aria-pressed:font-semibold aria-pressed:text-zinc-900"
           [attr.aria-pressed]="filter() === f"
           (click)="setFilter(f)"
         >

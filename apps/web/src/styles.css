@@ -1034,6 +1034,29 @@
     transform: translateX(var(--indicator-x, 0));
     pointer-events: none;
   }
+  /* 底線分頁（#3773）：框跟選中那顆一樣大、只畫下緣，換行也跟得上。用 border 不用 height：1.5px 才會跟原本一樣對齊像素 */
+  .selected-indicator--tab::after,
+  .selected-indicator--fill::after {
+    top: 0;
+    bottom: auto;
+    box-sizing: border-box;
+    height: var(--indicator-h, 0);
+    background: none;
+    transform: translate(var(--indicator-x, 0), var(--indicator-y, 0));
+  }
+  .selected-indicator--tab::after {
+    border-bottom: 1.5px solid var(--zinc-900);
+  }
+  /* 膠囊式單選：整塊底色在字的後面移；圓角、顏色各頁用變數給 */
+  .selected-indicator--fill {
+    isolation: isolate;
+  }
+  .selected-indicator--fill::after {
+    z-index: -1;
+    border-radius: var(--indicator-radius, 0);
+    background: var(--indicator-bg, var(--color-white));
+    box-shadow: var(--indicator-shadow, none);
+  }
   .selected-indicator--ready::after {
     transition:
       transform var(--motion-enter) var(--arrive),
@@ -1453,19 +1476,27 @@
   }
 
   /* 頁內模式切換的同文件 VT（#1641 項 4，shared/utils/view-transition.util.ts）。
-     分段鈕選中的那一顆帶 .vt-seg 與唯一的 view-transition-name，切換時平移到新位置；
+     分頁那一排（SelectedIndicatorDirective 加的 .vt-still）留在原地、不跟著內容區淡，只有底線在滑；
      名字只在頁內 VT 期間（<html data-vt="in-page">）生效 —— 換頁時它要跟著內容區一起動，
-     不能脫離出來單獨淡出。!important 是為了蓋過模板上的 inline style。 */
-  :root:not([data-vt]) .vt-seg,
+     不能脫離出來單獨淡出。!important 是為了蓋過 inline style。
+     例外是切分頁會換路由的（系統設定，.vt-still--route）：同層換頁時也留在原地。 */
+  :root:not([data-vt]) .vt-still:not(.vt-still--route),
+  :root:not([data-vt]):not([data-route-dir='lateral']) .vt-still--route,
   :root:not([data-vt='rows']) .vt-row {
     view-transition-name: none !important;
   }
-  ::view-transition-group(*.vt-seg) {
-    animation-duration: var(--motion-enter);
-    animation-timing-function: var(--arrive);
+  .vt-still {
+    view-transition-class: vt-still;
   }
-  .vt-seg {
-    view-transition-class: vt-seg;
+  ::view-transition-group(*.vt-still) {
+    animation: none;
+  }
+  /* 新畫面是活的，底線的 transition 在裡面照跑；舊的整張不要，不然字會疊兩份 */
+  ::view-transition-new(*.vt-still) {
+    animation: none;
+  }
+  ::view-transition-old(*.vt-still):not(:only-child) {
+    display: none;
   }
   /* 列表的新增／刪除／補位（#1641 項 5）：每一列帶 .vt-row 與唯一名字，增刪包在頁內 VT 裡。
      其餘列平移補位；新出現的列（只有新畫面）照 A6 row-new 從上方 4px 淡入（a6.css:803）；

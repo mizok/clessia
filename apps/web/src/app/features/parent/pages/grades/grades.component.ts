@@ -48,6 +48,7 @@ import {
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { SelectedIndicatorDirective } from '@shared/directives/selected-indicator.directive';
 
 /**
  * **必須 ≤ API 的上限**（`apps/api/src/routes/parent/grades.ts` 的
@@ -66,6 +67,7 @@ const PAGE_SIZE = 100;
   selector: 'app-grades',
   standalone: true,
   imports: [
+    SelectedIndicatorDirective,
     TextSwapDirective,
     HeightFollowDirective,
     SkeletonComponent,

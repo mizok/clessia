@@ -29,15 +29,19 @@
     aria-label="餐費篩選"
   >
     <!-- A6 `.tabs` ＋ `.tlink`：1.5px 底線、未選 500 zinc-600；桌機不撐 44（同考試頁） -->
-    <nav class="flex flex-wrap items-center gap-x-4 gap-y-2" aria-label="餐費">
+    <nav
+      class="flex flex-wrap items-center gap-x-4 gap-y-2"
+      aria-label="餐費"
+      [appSelectedIndicator]="mode()"
+      indicatorKind="tab"
+      indicatorFor="[aria-current]"
+    >
       @for (opt of modeOptions; track opt.value) {
         <button
           type="button"
-          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base leading-normal font-medium text-zinc-600 hover:text-zinc-900 wide:min-h-0"
-          [class.border-zinc-900]="mode() === opt.value"
+          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent bg-transparent px-0 py-0.5 text-base leading-normal font-medium text-zinc-600 hover:text-zinc-900 wide:min-h-0"
           [class.font-semibold]="mode() === opt.value"
           [class.text-zinc-900]="mode() === opt.value"
-          [class.border-transparent]="mode() !== opt.value"
           [attr.aria-current]="mode() === opt.value ? 'page' : null"
           [attr.data-testid]="'mode-' + opt.value"
           [class.max-wide:hidden]="opt.value !== 'day' && opt.value !== mode()"

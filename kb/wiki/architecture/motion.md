@@ -149,7 +149,11 @@ iOS Safari 聚焦字級小於 16px 的輸入框會自動放大整頁（#1817 之
 
 **適用**：低頻、一次一下的切換 —— 日／週、篩選分段鈕（全部／學校考試、課程／月份、只看未簽收、近 30 天／選月份）、顯示停用方案。
 
-- 共同元素用 `view-transition-name` 平移：分段鈕的「選中底色」、週列的「選中底線」。**名字必須唯一**，兩個元素同時用同一個名字，整個 transition 會被跳過（同上 Chrome 文件）—— 所以只把名字放在「目前選中的那一個」上。
+- **分頁、分段鈕：文字不動，只有底線（或底色）滑過去**（擁有者 2027-01-01，#3773）。一律用 `shared/directives/selected-indicator.directive.ts`，`indicatorKind="tab"`（底線）或 `"fill"`（膠囊的底色），不要自己在每顆畫底線。
+  以前把選中的整顆給 `view-transition-name`，字會跟著飄。標示的長度跟著選中那顆的字寬；**只有換選中才滑**，第一次進頁、數字後來才到、轉向、換行都直接到位；減少動態時直接換。
+  那一排在頁內 VT 裡留在原地不淡（`.vt-still`，名字由 directive 給、全頁唯一）；切分頁會換路由的（系統設定）加 `indicatorAcrossRoutes`，同層換頁時也留在原地。
+  例外：手機儀表板（#3670）、費用方案的分頁籤（PrimeNG `p-tabs`，自己有會滑的底線）。
+- `view-transition-name` **必須唯一**，兩個元素同時用同一個名字，整個 transition 會被跳過（同上 Chrome 文件）。
 - 其餘內容淡入淡出，不位移。
 - 要用 types 區分「頁內」與「換頁」：頁內 VT 的時候 `route-content` 不能再整塊淡一次。用 `startViewTransition({ update, types: ['in-page'] })` 搭配 `:active-view-transition-type(in-page)` 把 `route-content` 的動畫關掉。
 

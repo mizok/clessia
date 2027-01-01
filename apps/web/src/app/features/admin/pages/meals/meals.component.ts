@@ -84,6 +84,7 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
 import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 import { injectPersonSearch } from '@shared/utils/person-search.util';
+import { SelectedIndicatorDirective } from '@shared/directives/selected-indicator.directive';
 
 /** 區間模式的每頁筆數。後端 pageSize 上限 100 */
 const RANGE_PAGE_SIZE = 50;
@@ -152,6 +153,7 @@ async function fetchAllPages<T>(
   selector: 'app-admin-meals',
   standalone: true,
   imports: [
+    SelectedIndicatorDirective,
     CampusScopeLineComponent,
     TextSwapDirective,
     SkeletonComponent,

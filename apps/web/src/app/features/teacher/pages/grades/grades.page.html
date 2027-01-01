@@ -21,7 +21,13 @@
 
 <div class="bg-zinc-100">
   <div class="page-wrap flex flex-col gap-3 py-3">
-    <nav class="flex flex-wrap items-center gap-x-4 gap-y-2" aria-label="考試">
+    <nav
+      class="flex flex-wrap items-center gap-x-4 gap-y-2"
+      aria-label="考試"
+      [appSelectedIndicator]="tab()"
+      indicatorKind="tab"
+      indicatorFor="[aria-current]"
+    >
       @for (
         t of [
           { key: 'pending', label: '待處理' },
@@ -31,7 +37,7 @@
       ) {
         <button
           type="button"
-          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent bg-transparent px-0 py-0.5 text-base leading-normal font-medium text-zinc-600 hover:text-zinc-900 wide:min-h-0 aria-[current=true]:border-zinc-900 aria-[current=true]:font-semibold aria-[current=true]:text-zinc-900"
+          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent bg-transparent px-0 py-0.5 text-base leading-normal font-medium text-zinc-600 hover:text-zinc-900 wide:min-h-0 aria-[current=true]:font-semibold aria-[current=true]:text-zinc-900"
           [attr.aria-current]="tab() === t.key ? 'true' : null"
           [attr.data-tab]="t.key"
           (click)="setTab($any(t.key))"
