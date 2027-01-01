@@ -8,6 +8,7 @@ import { catchError, EMPTY, Subject, switchMap, type Observable } from 'rxjs';
 import {
   EnrollmentsService,
   type Enrollment,
+  type ShortBilledPeriod,
   type WithdrawalPlan,
 } from '@core/enrollments.service';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
@@ -20,9 +21,12 @@ export type WithdrawTarget = Pick<Enrollment, 'id' | 'studentName' | 'className'
   Partial<Pick<Enrollment, 'classId'>>;
 export type WithdrawResult =
   | { readonly kind: 'withdrawn'; readonly due: number; readonly refund: number }
-  /** `shortBilledTo`：預定期間開過只算到這天的學費，差的要補收 */
-  | { readonly kind: 'scheduled'; readonly lastDay: string; readonly shortBilledTo: string | null }
-  | { readonly kind: 'cancelled'; readonly shortBilledTo: string | null };
+  | {
+      readonly kind: 'scheduled';
+      readonly lastDay: string;
+      readonly shortBilled: readonly ShortBilledPeriod[];
+    }
+  | { readonly kind: 'cancelled'; readonly shortBilled: readonly ShortBilledPeriod[] };
 
 /** 退班端點擋下來時都附一句給行政看的話 */
 const messageOf = (err: unknown): string | null =>
@@ -178,7 +182,7 @@ export class WithdrawDialogComponent {
     if (this.planned()) {
       this.send(
         this.service.scheduleWithdrawal(this.target.id, { lastDay, reason, cancelMeals }),
-        ({ data }) => ({ kind: 'scheduled', lastDay, shortBilledTo: data.shortBilledTo }),
+        ({ data }) => ({ kind: 'scheduled', lastDay, shortBilled: data.shortBilled }),
       );
     } else {
       this.send(this.service.withdraw(this.target.id, payload), ({ data }) => ({
@@ -195,7 +199,7 @@ export class WithdrawDialogComponent {
     this.saveError.set(null);
     this.send(this.service.cancelScheduledWithdrawal(this.target.id), ({ data }) => ({
       kind: 'cancelled',
-      shortBilledTo: data.shortBilledTo,
+      shortBilled: data.shortBilled,
     }));
   }
 

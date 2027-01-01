@@ -452,6 +452,11 @@ export interface WithdrawInput {
   cancelMeals: string[];
 }
 
+/** 預定退班期間開的學費少收的一期；`hint`＝提醒的那句，跟財務收到的通知同一種寫法 */
+export interface ShortBilledPeriod {
+  readonly hint: string;
+}
+
 @Injectable({ providedIn: 'root' })
 export class EnrollmentsService {
   private readonly http = inject(HttpClient);
@@ -553,19 +558,21 @@ export class EnrollmentsService {
     );
   }
 
-  /** 預定退班、改日期：帳單先不動，那天過了再算（#3405）。`shortBilledTo`：預定期間開過只算到這天的學費，要補收 */
+  /** 預定退班、改日期：帳單先不動，那天過了再算（#3405）。`shortBilled`：預定期間開的學費少收了哪幾期（#3755） */
   scheduleWithdrawal(
     id: string,
     input: Pick<WithdrawInput, 'lastDay' | 'reason' | 'cancelMeals'>,
-  ): Observable<{ data: { shortBilledTo: string | null } }> {
-    return this.http.put<{ data: { shortBilledTo: string | null } }>(
+  ): Observable<{ data: { shortBilled: ShortBilledPeriod[] } }> {
+    return this.http.put<{ data: { shortBilled: ShortBilledPeriod[] } }>(
       `${this.base}/${id}/scheduled-withdrawal`,
       input,
     );
   }
 
-  cancelScheduledWithdrawal(id: string): Observable<{ data: { shortBilledTo: string | null } }> {
-    return this.http.delete<{ data: { shortBilledTo: string | null } }>(
+  cancelScheduledWithdrawal(
+    id: string,
+  ): Observable<{ data: { shortBilled: ShortBilledPeriod[] } }> {
+    return this.http.delete<{ data: { shortBilled: ShortBilledPeriod[] } }>(
       `${this.base}/${id}/scheduled-withdrawal`,
     );
   }
