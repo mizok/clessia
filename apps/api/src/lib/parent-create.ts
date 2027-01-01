@@ -59,6 +59,11 @@ export interface ParentRowsInput {
   readonly studentIds: readonly string[];
   readonly relation?: ParentRelation | null;
   readonly newStudent?: NewStudentInput | null;
+  /**
+   * 同名名單裡選了「就是這位」（#3762）：不建新學生，`newStudent` 不用；報名、試聽做在這位身上。
+   * 呼叫端要先驗過（同機構、看得到、在名單裡）
+   */
+  readonly existingStudentId?: string | null;
   readonly enroll?: NewStudentEnroll | null;
   readonly trial?: NewStudentTrial | null;
   readonly scope: CampusScope;
@@ -85,6 +90,8 @@ export type ParentRowsOutcome =
       readonly newStudentId: string | null;
       readonly invoice: { readonly invoiceNo: string | null; readonly amount: number } | null;
       readonly trialRequestId: string | null;
+      /** 選了既有的學生、他已經在那班（#3762）：不重複報名、不重複開帳單 */
+      readonly alreadyEnrolled: boolean;
     }
   | { readonly status: 'course-not-found' }
   | EnrollFailure;
@@ -156,6 +163,21 @@ async function enrollStudent(
   return r.status === 'done' ? { status: 'done', invoiceNo: r.invoiceNo, amount: r.amount } : r;
 }
 
+/** 既有學生已經在那班（跟報名的唯一條件同一組：退班、作廢的不算） */
+async function alreadyInClass(
+  db: Pick<PoolClient, 'query'>,
+  orgId: string,
+  studentId: string,
+  classId: string,
+): Promise<boolean> {
+  const { rows } = await db.query(
+    `SELECT 1 FROM enrollments
+      WHERE org_id = $1 AND student_id = $2 AND class_id = $3 AND status NOT IN ('withdrawal', 'void')`,
+    [orgId, studentId, classId],
+  );
+  return rows.length > 0;
+}
+
 /**
  * 報名試跑（建帳號之前）：新學生＋報名＋第一張在交易裡跑一次再整個回滾（單號是計數表，回滾不跳號）。
  * 家長帳號建了收不回（`removeUser` 在本專案必定 403，見 `lib/orphan-auth-user.ts`），所以名額、方案、
@@ -165,9 +187,12 @@ export async function dryRunNewStudentEnroll(
   pool: Pool,
   input: ParentRowsInput,
 ): Promise<EnrollFailure | { status: 'ok' }> {
+  const existing = input.existingStudentId ?? null;
+  if (existing && (await alreadyInClass(pool, input.orgId, existing, input.enroll!.classId)))
+    return { status: 'ok' };
   try {
     await withTx(pool, async (db) => {
-      const id = await insertStudent(db, input.orgId, input.newStudent!);
+      const id = existing ?? (await insertStudent(db, input.orgId, input.newStudent!));
       // 不管成不成都丟出去：丟例外才會回滾
       throw new DryRunResult(await enrollStudent(db, input, input.enroll!, id));
     });
@@ -200,9 +225,9 @@ export async function writeParentRows(
      ON CONFLICT (user_id, role) DO NOTHING`,
     [input.userId],
   );
-  const newStudentId = input.newStudent
-    ? await insertStudent(db, input.orgId, input.newStudent)
-    : null;
+  const newStudentId =
+    input.existingStudentId ??
+    (input.newStudent ? await insertStudent(db, input.orgId, input.newStudent) : null);
   const studentIds = [...new Set([...input.studentIds, ...(newStudentId ? [newStudentId] : [])])];
   if (studentIds.length > 0) {
     await db.query(
@@ -213,7 +238,11 @@ export async function writeParentRows(
   }
 
   let invoice: { invoiceNo: string | null; amount: number } | null = null;
-  if (newStudentId && input.enroll) {
+  const alreadyEnrolled =
+    !!input.existingStudentId &&
+    !!input.enroll &&
+    (await alreadyInClass(db, input.orgId, input.existingStudentId, input.enroll.classId));
+  if (newStudentId && input.enroll && !alreadyEnrolled) {
     const r = await enrollStudent(db, input, input.enroll, newStudentId);
     if (r.status !== 'done') return r;
     invoice = { invoiceNo: r.invoiceNo, amount: r.amount };
@@ -252,5 +281,5 @@ export async function writeParentRows(
     trialRequestId = tr[0].id;
   }
 
-  return { status: 'done', parent, newStudentId, invoice, trialRequestId };
+  return { status: 'done', parent, newStudentId, invoice, trialRequestId, alreadyEnrolled };
 }

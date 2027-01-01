@@ -122,6 +122,12 @@ vi.mock('../lib/enrollment-first-invoice', async (importOriginal) => {
   };
 });
 
+// #3762 新增前先問：同名查詢另外有契約（same-name-*-3762）；這裡的替身排好了查詢順序，當作沒有同名
+vi.mock('../lib/same-name-students', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/same-name-students')>()),
+  findSameNameStudents: async () => ({ students: [], hiddenElsewhere: false }),
+}));
+
 vi.mock('../lib/get-auth', () => ({
   getAuth: () => ({
     // #1845：noPool＝連線池不在（pg-pool-writes 規則 6）

@@ -9,11 +9,12 @@ describe('studentNameKey：比同名時去掉所有空白（#3762）', () => {
     expect(studentNameKey('王\t小明')).toBe('王小明');
   });
 
-  it('其他字不動（英文大小寫照舊）', () => {
-    expect(studentNameKey('Amy Lin')).toBe('AmyLin');
+  it('英文不分大小寫：Amy Lin、amy lin 同一把鑰匙', () => {
+    expect(studentNameKey('Amy Lin')).toBe('amylin');
+    expect(studentNameKey('amy lin')).toBe(studentNameKey('AMY LIN'));
   });
 
   it('SQL 版拿掉同一組字', () => {
-    expect(STUDENT_NAME_KEY_SQL('s.name')).toBe("translate(s.name, E' \\t\\u3000', '')");
+    expect(STUDENT_NAME_KEY_SQL('s.name')).toBe("lower(translate(s.name, E' \\t\\u3000', ''))");
   });
 });

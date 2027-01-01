@@ -28,6 +28,13 @@ import { campusSelection, getCampusScope } from '../lib/campus-scope';
 import { getAuth } from '../lib/get-auth';
 import { isParentWithinScope } from '../lib/parent-campus-scope';
 import { withTx } from '../lib/pg-tx';
+import {
+  chosenStudent,
+  findSameNameStudents,
+  needsAsk,
+  SAME_NAME_CHOICE_DOC,
+  sameNameConflict,
+} from '../lib/same-name-students';
 import { cardBlockedReason } from '../lib/checkin-cards';
 import { hasPermission } from '../lib/permissions';
 import { TRIAL_ROSTER_STATUSES } from '../lib/trial-roster';
@@ -219,6 +226,10 @@ const CreateStudentSchema = z
     emergencyContactPhone: z.string().nullable().optional(),
     notes: z.string().nullable().optional(),
     parentId: z.string().uuid().optional(),
+    sameName: z
+      .union([z.literal('new'), z.object({ studentId: z.string().uuid() })])
+      .optional()
+      .openapi({ description: SAME_NAME_CHOICE_DOC }),
   })
   .openapi('CreateStudent');
 
@@ -753,12 +764,18 @@ app.openapi(
       body: { content: { 'application/json': { schema: CreateStudentSchema } } },
     },
     responses: {
+      200: {
+        description: '就是同名名單裡的這位：家長掛上既有的學生，沒有新建（#3762）',
+        content: { 'application/json': { schema: z.object({ data: StudentSchema }) } },
+      },
       201: {
         description: '建立成功',
         content: { 'application/json': { schema: z.object({ data: StudentSchema }) } },
       },
+      400: { description: '選的那位不在同名名單裡，或沒帶家長卻選「就是這位」' },
       403: { description: '家長不在你的分校範圍內' },
       404: { description: '家長不存在（或不屬於本機構）' },
+      409: { description: '有同名的學生、還沒選（SAME_NAME_STUDENTS，帶名單）' },
       500: {
         description: '建立失敗',
         content: {
@@ -804,6 +821,38 @@ app.openapi(
       if (!parent) return c.json({ error: '找不到這位家長', code: 'PARENT_NOT_FOUND' }, 404);
       if (!(await isParentWithinScope(supabase, getCampusScope(c), body.parentId)))
         return c.json({ error: '這位家長不在你的分校範圍內', code: 'PARENT_OUT_OF_SCOPE' }, 403);
+    }
+
+    // 新增前先問（#3762）：同名（去空白、含停用）沒選就 409，選了「就是這位」要在名單裡
+    const samePool = getAuth(c).pool;
+    if (!samePool) return c.json({ error: '建立學生失敗', message: 'DB_POOL_UNAVAILABLE' }, 500);
+    const found = await findSameNameStudents(samePool, orgId, body.name, getCampusScope(c));
+    if (needsAsk(found, body.sameName)) return c.json(sameNameConflict(found), 409);
+    if (body.sameName !== undefined && body.sameName !== 'new') {
+      const chosen = chosenStudent(found, body.sameName);
+      // 沒帶家長時「就是這位」由前端直接打開那位的學生頁，不會送到這裡
+      if (!chosen || !body.parentId)
+        return c.json({ error: '選的學生不在同名名單裡', code: 'SAME_NAME_CHOICE_INVALID' }, 400);
+      // 已經是這位家長的孩子就不重複掛；既有孩子沒有主要家長時這位當主要
+      await samePool.query(
+        `insert into public.parent_student_relations (parent_id, student_id, is_primary, relation)
+         select $1::uuid, $2::uuid,
+                not exists (select 1 from public.parent_student_relations
+                             where student_id = $2::uuid and is_primary), null
+          where not exists (select 1 from public.parent_student_relations
+                             where parent_id = $1::uuid and student_id = $2::uuid)`,
+        [body.parentId, chosen.studentId],
+      );
+      const { data: existing } = await supabase
+        .from('students')
+        .select('*, schools(id, name, short_name)')
+        .eq('id', chosen.studentId)
+        .eq('org_id', orgId)
+        .single();
+      return c.json(
+        { data: StudentSchema.parse(toStudentResponse(existing as Record<string, unknown>)) },
+        200,
+      );
     }
 
     let studentId: string;
