@@ -177,14 +177,12 @@
                   {{ signedAmount(item.amount) }}
                 </td>
                 <td appRtColCell="note">
+                  {{ invoiceItemDescription(item) ?? '—' }}
                   @if (billedTo().get(item.id); as day) {
                     <!-- 只給行政看：列印的那份不寫（#3755） -->
                     <span class="block" data-testid="billed-to">
                       開這張帳單時，{{ invoice().studentName }}預定上到 {{ day }}，所以只算到那天。
                     </span>
-                    {{ invoiceItemDescription(item) }}
-                  } @else {
-                    {{ invoiceItemDescription(item) ?? '—' }}
                   }
                 </td>
               </tr>
