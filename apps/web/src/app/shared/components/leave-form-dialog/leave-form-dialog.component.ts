@@ -45,6 +45,7 @@ import {
 import { CampusContextService } from '@core/campus-context.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { StudentAutocompleteComponent } from '@shared/components/student-autocomplete/student-autocomplete.component';
+import { injectPersonSearch } from '@shared/utils/person-search.util';
 
 interface SelectOption<T> {
   label: string;
@@ -175,9 +176,8 @@ const CONFIRM_DAYS = 14;
                 inputId="leave-form-student"
                 [value]="selectedStudent"
                 (valueChange)="onStudent($event)"
-                [suggestions]="studentSuggestions()"
+                [search]="studentSearch"
                 [showContact]="true"
-                (queryChange)="searchStudents($event)"
               />
             </div>
           </div>
@@ -521,7 +521,16 @@ export class LeaveFormDialogComponent implements OnInit {
   protected readonly latestEnd = computed(() =>
     format(addMonths(parseISO(this.todayTaipei()), LEAVE_MAX_MONTHS), 'yyyy-MM-dd'),
   );
-  protected readonly studentSuggestions = signal<Student[]>([]);
+  protected readonly studentSearch = injectPersonSearch('學生', (search) =>
+    this.studentsService.list({
+      // 不帶 searchScope：家長名也比對（同儀表板「登記請假」，#2318）—— 打電話來的常是家長
+      search,
+      campusIds: this.selectedCampusId ? [this.selectedCampusId] : undefined,
+      grade: this.selectedGrade ?? undefined,
+      isActive: true,
+      pageSize: 30,
+    }),
+  );
   protected readonly errorMessage = signal<string | null>(null);
   protected readonly campusOptions = computed<SelectOption<string>[]>(() => [
     { label: '全部分校', value: null },
@@ -661,7 +670,7 @@ export class LeaveFormDialogComponent implements OnInit {
 
   protected onFilterChange(): void {
     this.selectedStudent = null;
-    this.studentSuggestions.set([]);
+    this.studentSearch.reset();
   }
 
   protected canSubmit(): boolean {
@@ -738,21 +747,6 @@ export class LeaveFormDialogComponent implements OnInit {
       ...(this.endDate ? [] : ['結束日期']),
     ];
     return missing.length ? `還沒填：${missing.join('、')}` : this.tooFarHint();
-  }
-
-  protected searchStudents(query: string): void {
-    this.studentsService
-      .list({
-        // 不帶 searchScope：家長名也比對（同儀表板「登記請假」，#2318）—— 打電話來的常是家長
-        search: query,
-        campusIds: this.selectedCampusId ? [this.selectedCampusId] : undefined,
-        grade: this.selectedGrade ?? undefined,
-        isActive: true,
-        pageSize: 30,
-      })
-      .subscribe({
-        next: (res) => this.studentSuggestions.set(res.data),
-      });
   }
 
   protected submit(): void {

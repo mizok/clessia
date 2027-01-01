@@ -3,7 +3,7 @@ title: 課堂狀態（sessions.status）規則
 summary: sessions.status 在點名制（隨堂）分校由點名提交寫成 completed（#2546），日到班分校不寫；這一頁記錄誰負責寫、哪些程式碼依賴它、「曾發生課堂」怎麼判，以及 #2546 之前零寫入時期的歷史。
 category: rule
 status: active
-updated: 2026-12-26
+updated: 2026-12-30
 tags: [rules, sessions, attendance, classes]
 ---
 
@@ -26,6 +26,8 @@ tags: [rules, sessions, attendance, classes]
   （`lib/uncancel-attendance.ts`，寫法同打卡：被假單蓋到的寫請假、已有紀錄的不覆蓋、別校的卡不算、
   刷卡時已經下課的不算；事後補登的卡沒有到班時刻，當天的堂都算）。過去日期的堂也補；沒卡的不動。
   回補失敗不擋復課：回應帶 `attendanceBackfillFailed`（幾位；不知道幾位是 null），課表頁提示「N 位出席回補失敗，請重刷或補點。」
+- **復課清收班紀錄**（#3469）：兩支批次復課都走 `writeSessionBatch`，同一筆交易清掉收班留下的 0 元不收紀錄與停課選的「不退」；
+  規則見 [`billing-rules.md`](billing-rules.md) 的「那幾堂後來又恢復上課」。
 - **課前點名也算**：點名只擋明天以後的課堂，今天還沒開始的堂提交點名，當下就是 `completed`。這是設計：
   `completed` 的意思是「點過名」，不是「時間過了」。
 
@@ -66,7 +68,7 @@ tags: [rules, sessions, attendance, classes]
 
 ### (ii) `.neq('status', 'completed')` —— 今天是空條件，那天起才第一次作用
 
-- `routes/classes.ts:2896`（班級層批次停課）
+- `routes/classes.ts`（班級層批次停課；沒有畫面在用，#3479 已刪）
 - `routes/courses.ts:459`（課程層批次停課）
 
 兩處的本意是「取消未來課堂時排除已完成的」。當時的資料一筆都篩不掉；**#2546 之後這個條件才真的作用**：

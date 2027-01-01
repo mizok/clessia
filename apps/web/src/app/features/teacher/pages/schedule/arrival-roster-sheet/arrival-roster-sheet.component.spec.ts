@@ -88,7 +88,7 @@ describe('ArrivalRosterSheetComponent（#1314 TS3 到班名單）', () => {
   it('摘要與每列狀態：掃碼時間（台北）、還沒到、請假', async () => {
     await render();
     expect(text()).toContain('到 1／3 · 請假 1');
-    expect(text()).toContain('16:12 掃碼到');
+    expect(text()).toContain('16:12 刷卡到班');
     expect(text()).toContain('還沒到');
     expect(text()).toContain('請假');
   });
@@ -101,7 +101,7 @@ describe('ArrivalRosterSheetComponent（#1314 TS3 到班名單）', () => {
       student('s3', '陳小美', { checkedInAt: at, hasLeaveRequest: true, status: 'present' }),
     ]);
     expect(text()).toContain('到 1／3 · 請假 1');
-    expect(text().match(/16:12 掃碼到 · 請假/g)).toHaveLength(1);
+    expect(text().match(/16:12 刷卡到班 · 請假/g)).toHaveLength(1);
   });
 
   it('照出勤紀錄（#3227）：有卡被改成缺席不算到、沒卡記了出席算到；兩種都沒有「他到了」', async () => {
@@ -118,7 +118,7 @@ describe('ArrivalRosterSheetComponent（#1314 TS3 到班名單）', () => {
     const rows = [...(fixture.nativeElement as HTMLElement).querySelectorAll('li small')].map(
       (el) => el.textContent!.replace(/\s+/g, ' ').trim(),
     );
-    expect(rows).toEqual(['16:12 掃碼到 · 缺席', '出席', '缺席']);
+    expect(rows).toEqual(['16:12 刷卡到班 · 缺席', '出席', '缺席']);
     expect(markButtons()).toHaveLength(0);
   });
 
@@ -183,7 +183,7 @@ describe('ArrivalRosterSheetComponent（#1314 TS3 到班名單）', () => {
     const rows = [...(fixture.nativeElement as HTMLElement).querySelectorAll('li small')].map(
       (el) => el.textContent!.replace(/\s+/g, ' ').trim(),
     );
-    expect(rows).toEqual(['出席', '停權', '繳費前', '16:12 掃碼到']);
+    expect(rows).toEqual(['出席', '停權', '繳費前', '16:12 刷卡到班']);
     expect(text()).toContain('到 1／1');
     expect(text()).not.toContain('請假');
   });
@@ -328,20 +328,20 @@ describe('ArrivalRosterSheetComponent（#1314 TS3 到班名單）', () => {
     });
   });
 
-  // 審核席 #1812 二讀 B4：剛好在這之前掃了卡（alreadyCheckedIn）→ 照實寫「掃碼到」，不說成老師標記
-  it('B4：後端回 alreadyCheckedIn → 列寫「掃碼到」，不寫「老師標記」', async () => {
+  // 審核席 #1812 二讀 B4：剛好在這之前掃了卡（alreadyCheckedIn）→ 照實寫「刷卡到班」，不說成老師標記
+  it('B4：後端回 alreadyCheckedIn → 列寫「刷卡到班」，不寫「老師標記」', async () => {
     await render();
     checkInMock.mockReturnValue(
       of({ checkedInAt: '2027-03-05T09:30:00Z', alreadyCheckedIn: true, checkInSource: 'scan' }),
     );
     markButtons()[0]!.click();
     fixture.detectChanges();
-    expect(text()).toContain('17:30 掃碼到');
+    expect(text()).toContain('17:30 刷卡到班');
     expect(text()).not.toContain('老師標記');
   });
 
   // #1100 #52：來源由伺服器記下，名單照實寫；欄位出現之前的舊紀錄（null）只寫時間，不猜
-  it('來源：掃碼＝掃碼到、人工標記（含行政在儀表板標的）＝到班（人工標記）、舊紀錄只寫時間', async () => {
+  it('來源：掃碼＝刷卡到班、人工標記（含行政在儀表板標的）＝到班（人工標記）、舊紀錄只寫時間', async () => {
     rosterMock.mockReset();
     TestBed.resetTestingModule();
     const list = [
@@ -369,7 +369,7 @@ describe('ArrivalRosterSheetComponent（#1314 TS3 到班名單）', () => {
     const rows = [...(fixture.nativeElement as HTMLElement).querySelectorAll('li small')].map(
       (el) => el.textContent!.replace(/\s+/g, ' ').trim(),
     );
-    expect(rows).toEqual(['16:12 掃碼到', '16:20 到班（人工標記）', '16:30']);
+    expect(rows).toEqual(['16:12 刷卡到班', '16:20 到班（人工標記）', '16:30']);
   });
 
   it('按「他到了」但已經有人人工標過 → 照後端回的來源寫，不說成我標的', async () => {

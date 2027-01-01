@@ -147,6 +147,8 @@ run('停課沒補課（#3472）', () => {
         'delete from notifications where org_id = $1',
         'delete from enrollment_requests where org_id = $1',
         'delete from students where org_id = $1',
+        'delete from billing_periods where org_id = $1',
+        'delete from billing_calendars where org_id = $1',
       ]) {
         await client.query(sql, [ctx.orgId]);
       }
@@ -288,6 +290,7 @@ run('停課沒補課（#3472）', () => {
         left: 3000,
         total: 3000,
         netPaid: 0,
+        recharges: [],
       },
     ]);
     expect(c.invoice).toBeNull();
@@ -447,7 +450,7 @@ run('停課沒補課（#3472）', () => {
         },
       ],
     });
-    expect(r).toEqual({ status: 201, body: { left: 0 } });
+    expect(r).toEqual({ status: 201, body: { left: 0, arrivalsToMark: [] } });
     expect(await total(a.invoice!)).toEqual({ total: 2000, net: 3000 });
     const ws = await q<{ amount: number; source: string; decided_by: string | null }>(
       'select amount, source::text, decided_by from session_waivers where enrollment_id = $1 order by amount desc',
@@ -775,7 +778,7 @@ run('停課沒補課（#3472）', () => {
         { enrollmentId: c.enrollment, sessionIds: [s[2]] },
       ],
     });
-    expect(r).toEqual({ status: 201, body: { left: 0 } });
+    expect(r).toEqual({ status: 201, body: { left: 0, arrivalsToMark: [] } });
     const ws = await q<{ amount: number; keep_reason: string; invoice_id: string | null }>(
       'select amount, keep_reason, invoice_id from session_waivers where org_id = $1 order by invoice_id nulls last',
       [ctx.orgId],
@@ -949,6 +952,91 @@ run('停課沒補課（#3472）', () => {
     ).toEqual([{ amount: 375 }]);
   });
 
+  describe('改過計費方式、免收、0 元單（#3697）：看涵蓋那堂的學費單，不看現在的方式', () => {
+    const change = (id: string, mode: string, from: string, fee: number | null = 3000) =>
+      q(
+        'update enrollments set billing_mode = $2, billing_from = $3, agreed_amount = $4 where id = $1',
+        [id, mode, from, fee],
+      );
+    /** 11 月到隔年 4 月一期的期繳單 */
+    const termInvoice = async (kid: { student: string; enrollment: string }, issuedAt: string) => {
+      const calendar = await one(
+        'insert into billing_calendars (org_id, name) values ($1, gen_random_uuid()::text)',
+        [ctx.orgId],
+      );
+      const period = await one(
+        `insert into billing_periods (org_id, calendar_id, name, start_date, end_date)
+         values ($1, $2, '上學期', '2026-11-01', '2027-04-30')`,
+        [ctx.orgId, calendar],
+      );
+      const inv = await one(
+        `insert into invoices (org_id, student_id, issued_at, created_by, created_at, campus_id)
+         values ($1, $2, '2026-11-01', $3, $4, $5)`,
+        [ctx.orgId, kid.student, ctx.userId, issuedAt, fx.campus],
+      );
+      await q(
+        `insert into invoice_items (invoice_id, type, amount, enrollment_id, billing_period_id)
+         values ($1, 'tuition', 18000, $2, $3)`,
+        [inv, kid.enrollment, period],
+      );
+      return { inv, period };
+    };
+    const rows = async () =>
+      (await list()).body.data.map((r) => [r.sessionId, r.invoiceId, r.periodLabel]);
+
+    it('月繳付過、之後改買堂數：11 月那堂照列', async () => {
+      const s = await makeSessions([2]);
+      const a = await student('小明');
+      await change(a.enrollment, 'session_pack', '2026-12-01', null);
+      expect(await rows()).toEqual([[s[2], a.invoice, '11 月']]);
+    });
+
+    it('買堂數、12/1 起改月繳：11 月那堂沒有帳單可退，不列', async () => {
+      await makeSessions([2]);
+      const a = await student('小明', { mode: 'session_pack', fee: null, invoice: false });
+      await change(a.enrollment, 'monthly', '2026-12-01');
+      expect(await rows()).toEqual([]);
+    });
+
+    it('買堂數、11/10 起改期繳：起算日以前停的不列，以後的列', async () => {
+      const s = await makeSessions([2, 4]);
+      const a = await student('小明', { mode: 'session_pack', fee: null, invoice: false });
+      await change(a.enrollment, 'period', '2026-11-10');
+      const { inv } = await termInvoice(a, '2026-11-10T00:00:00+08:00');
+      expect(await rows()).toEqual([[s[4], inv, '上學期']]);
+    });
+
+    it('月繳、12/1 起改期繳：11 月那堂只列一次，掛 11 月那張', async () => {
+      const s = await makeSessions([2]);
+      const a = await student('小明', { issuedAt: '2026-11-01T00:00:00+08:00' });
+      await change(a.enrollment, 'period', '2026-12-01');
+      await termInvoice(a, '2026-11-25T00:00:00+08:00');
+      expect(await rows()).toEqual([[s[2], a.invoice, '11 月']]);
+    });
+
+    it('兩張都涵蓋那堂：取先開的，只列一次', async () => {
+      const s = await makeSessions([2]);
+      const a = await student('小明', { issuedAt: '2026-11-05T00:00:00+08:00' });
+      const { inv } = await termInvoice(a, '2026-11-01T00:00:00+08:00');
+      expect(await rows()).toEqual([[s[2], inv, '上學期']]);
+    });
+
+    it('現在免收：那個月付過錢的列；只有 0 元單的不列', async () => {
+      const s = await makeSessions([2]);
+      const a = await student('小明');
+      await change(a.enrollment, 'monthly', '2026-11-01', 0);
+      await student('小華', { fee: 0 });
+      expect(await rows()).toEqual([[s[2], a.invoice, '11 月']]);
+    });
+
+    it('那個月按過「不收學費」（0 元單）、現在照收：不列', async () => {
+      await makeSessions([2]);
+      const a = await student('小明', { fee: 0 });
+      await change(a.enrollment, 'monthly', '2026-11-01');
+      expect(await rows()).toEqual([]);
+    });
+  });
+
   describe('收班取消（5.13）', () => {
     const endRun = async (session: string, reopened: boolean, at = '2026-11-20T00:00:00+08:00') => {
       const run = await one(
@@ -976,6 +1064,12 @@ run('停課沒補課（#3472）', () => {
       const s = await makeSessions([6]);
       await student('小明', { issuedAt: '2026-11-21T00:00:00+08:00' });
       await endRun(s[6]!, true);
+      // 補建的課跟那次收班同一刻寫：開帳時停著沒有是照這個認的（#3743）
+      await q(
+        `update sessions s set created_at = r.created_at
+           from class_end_runs r where s.id = $1 and r.id = s.class_end_run_id`,
+        [s[6]],
+      );
       expect((await list()).body.data).toHaveLength(0);
     });
     it('收班後作廢重開的帳單：照第一張開帳的時間，仍要列（#3404）', async () => {
@@ -1047,7 +1141,7 @@ run('停課沒補課（#3472）', () => {
           },
         ],
       });
-      expect(refund).toEqual({ status: 201, body: { left: 0 } });
+      expect(refund).toEqual({ status: 201, body: { left: 0, arrivalsToMark: [] } });
       expect(
         await q(
           `select session_id, source::text, amount, keep_reason, decided_at is not null as decided

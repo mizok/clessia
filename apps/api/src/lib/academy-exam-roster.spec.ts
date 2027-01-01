@@ -1,7 +1,17 @@
 import { describe, it, expect } from 'vitest';
 
-import { buildAcademyExamExpectedCounts } from './academy-exam-roster';
-import { toDaySlots } from './session-roster';
+import { CLASS_END_CASES, endAfterClose } from '../test-utils/class-end-cases';
+import {
+  buildAcademyExamExpectedCounts,
+  isOnExamRoster,
+  type ExamEnrollmentRow,
+} from './academy-exam-roster';
+import {
+  endedWithClassBefore,
+  loadDaySlots,
+  toDaySlots,
+  toEnrollmentRange,
+} from './session-roster';
 
 /**
  * 分母的定義（issue #424 使用者裁定）：**考試那天在籍 ∪ 已登錄成績**。
@@ -10,7 +20,14 @@ import { toDaySlots } from './session-roster';
  * 用被測程式碼自己的算法算期望值，測的只是「兩份抄本一不一致」。
  */
 describe('buildAcademyExamExpectedCounts', () => {
-  const ACTIVE = { status: 'active', enrollment_pauses: [], last_day_until: null };
+  const ACTIVE = {
+    status: 'active',
+    enrollment_pauses: [],
+    last_day_until: null,
+    enrollment_end_snapshots: null,
+    own_class: null,
+    enrollment_withdrawal_plans: [],
+  };
   const exams = [{ id: 'exam-1', examDate: '2026-04-10' }];
   const examClasses = [{ exam_id: 'exam-1', class_id: 'class-1' }];
   const daySlots = toDaySlots([]);
@@ -54,6 +71,9 @@ describe('buildAcademyExamExpectedCounts', () => {
               { kind: 'suspended' as const, started_at: `${date}T02:00:00Z`, ended_at: null },
             ],
             last_day_until: null,
+            enrollment_end_snapshots: null,
+            own_class: null,
+            enrollment_withdrawal_plans: [],
           },
         ],
         scores: [],
@@ -90,6 +110,9 @@ describe('buildAcademyExamExpectedCounts', () => {
               { kind: 'suspended' as const, started_at: '2026-04-10T06:00:00Z', ended_at: null },
             ],
             last_day_until: null,
+            enrollment_end_snapshots: null,
+            own_class: null,
+            enrollment_withdrawal_plans: [],
           },
         ],
         scores: [],
@@ -303,5 +326,95 @@ describe('buildAcademyExamExpectedCounts', () => {
 
     expect(counts.get('exam-apr')).toBe(1);
     expect(counts.get('exam-jun')).toBe(0);
+  });
+});
+
+/** 班 1/30 結束、2/3 補課考試（#3473）。期望值照單上定案的規則手寫 */
+describe('班結束後補課那天的考試：認補課名單（#3473）', () => {
+  const ENDED = {
+    student_id: 'an',
+    status: 'withdrawal',
+    effective_from: '2026-01-01',
+    effective_to: '2026-01-30' as string | null,
+    last_day_until: null,
+    enrollment_pauses: [],
+    enrollment_end_snapshots: {
+      status: 'active',
+      effective_to: null as string | null,
+      class_end_runs: { class_end_date_before: '2026-01-30' as string | null },
+    },
+    own_class: { end_date: '2026-01-30' },
+    enrollment_withdrawal_plans: [],
+  };
+  const makeups = (...lists: Array<string[] | null>) =>
+    toDaySlots(
+      lists.map((attendee_ids) => ({
+        class_id: 'a',
+        session_date: '2026-02-03',
+        start_time: '19:00',
+        end_time: '21:00',
+        attendee_ids,
+      })),
+    );
+  const listed = (row: typeof ENDED, slots = makeups(['an'])) =>
+    isOnExamRoster(row, 'a', '2026-02-03', slots);
+
+  it('名單上有他才算；沒有名單（null）、名單是空的、那天沒課都不算', () => {
+    expect(listed(ENDED)).toBe(true);
+    expect(listed(ENDED, makeups(['hua']))).toBe(false);
+    expect(listed(ENDED, makeups(null))).toBe(false);
+    expect(listed(ENDED, makeups([]))).toBe(false);
+    expect(listed(ENDED, makeups())).toBe(false);
+    // 有名單的那堂沒有他，旁邊一堂沒有名單：不能因為沒有名單就算
+    expect(listed(ENDED, makeups(['hua'], null))).toBe(false);
+  });
+
+  it('同一天兩堂補課，任何一堂有他就算；別班的名單不算', () => {
+    expect(listed(ENDED, makeups(['hua'], ['an']))).toBe(true);
+    expect(isOnExamRoster(ENDED, 'b', '2026-02-03', makeups(['an']))).toBe(false);
+  });
+
+  it('那天報名還有效的不看名單', () => {
+    const active = {
+      ...ENDED,
+      status: 'active',
+      effective_to: null,
+      enrollment_end_snapshots: null,
+      own_class: null,
+      enrollment_withdrawal_plans: [],
+    };
+    expect(isOnExamRoster(active, 'a', '2026-02-03', makeups(['hua']))).toBe(true);
+  });
+
+  it('自己退班的（沒有收班快照）、收班前就停權或退班的，不算跟著班結束', () => {
+    const snap = ENDED.enrollment_end_snapshots;
+    const before = (enrollment_end_snapshots: ExamEnrollmentRow['enrollment_end_snapshots']) =>
+      endedWithClassBefore(toEnrollmentRange({ ...ENDED, enrollment_end_snapshots }), '2026-02-03');
+    expect(before(null)).toBe(false);
+    for (const status of ['suspended', 'withdrawal', 'pending_payment']) {
+      expect(before({ ...snap!, status }), status).toBe(false);
+    }
+  });
+
+  it.each(CLASS_END_CASES)('原本就排定離開的不算：$name', ({ own, classBefore, date, counts }) => {
+    const range = { effectiveTo: endAfterClose(own), classEnd: { own, classBefore } };
+    expect(endedWithClassBefore(range, date)).toBe(counts);
+  });
+
+  it('只有用得到才查課：考試在結束日以前就不取連線', async () => {
+    let asked: unknown[] = [];
+    const db = {
+      query: async (_: string, values: unknown[]) => {
+        asked = values;
+        return { rows: [] };
+      },
+    };
+    const rows = [{ ...ENDED, class_id: 'a' }];
+    const never = () => {
+      throw new Error('不該取連線');
+    };
+    expect((await loadDaySlots(never, 'org', rows, ['2026-01-30'])).size).toBe(0);
+    await loadDaySlots(() => db as never, 'org', rows, ['2026-01-30', '2026-02-03']);
+    expect(asked).toEqual(['org', ['a'], ['2026-02-03']]);
   });
 });

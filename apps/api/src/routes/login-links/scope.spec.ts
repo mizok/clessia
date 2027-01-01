@@ -154,7 +154,8 @@ describe('POST /api/login-links —— 分校範圍（#966 A 批）', () => {
       set('orgId', ORG);
       set('userId', 'caller');
       set('roles', ['admin']);
-      set('permissions', ['manage_students', 'manage_staff']);
+      // 對象是管理員要 manage_roles，且對象的權限不能比呼叫者多（#3705）；這裡只驗分校範圍
+      set('permissions', ['manage_students', 'manage_staff', 'manage_roles', 'all_campuses']);
       set('campusScope', callerScope);
       await next();
     });

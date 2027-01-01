@@ -1,5 +1,9 @@
 import type { Queryable } from './identity-sql';
-import { ENROLLED_STATUSES, ON_ATTENDEE_LIST_SQL } from './session-roster';
+import {
+  ENDED_WITH_CLASS_BEFORE_SQL,
+  ENROLLED_STATUSES,
+  ON_ATTENDEE_LIST_SQL,
+} from './session-roster';
 import { addDaysToDateString } from './taipei-date';
 
 /** 退班那天這班的一堂課（停課的不算） */
@@ -91,7 +95,8 @@ export const ATTENDANCE_OF_ENROLLMENT = `
   from public.enrollments e
   join public.sessions s on s.class_id = e.class_id and s.org_id = e.org_id
    and s.session_date >= e.effective_from
-   and (e.effective_to is null or s.session_date <= e.effective_to)
+   and (e.effective_to is null or s.session_date <= e.effective_to
+        or (e.student_id = any(s.attendee_ids) and ${ENDED_WITH_CLASS_BEFORE_SQL}))
   join public.attendance_records ar
     on ar.event_id = s.event_id and ar.student_id = e.student_id and ar.org_id = e.org_id
  where e.org_id = $1::uuid and e.id = $2::uuid

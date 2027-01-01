@@ -152,7 +152,7 @@ export class ShellLayoutComponent {
     admin: '管理員',
     teacher: '任課老師',
     parent: '家長',
-    kiosk: '掃碼機台',
+    kiosk: '到班機台',
     student: '學生',
   };
   protected readonly displayName = computed(

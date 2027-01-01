@@ -201,6 +201,6 @@ describe('PUT /api/staff/:id —— 機台建立時的限制改了也要成立�
   });
 
   it('一般人員改角色不受這一層影響', async () => {
-    expect((await put({ roles: ['admin'] }, false)).status).not.toBe(400);
+    expect((await put({ roles: ['admin'], campusIds: [CAMPUS] }, false)).status).not.toBe(400);
   });
 });

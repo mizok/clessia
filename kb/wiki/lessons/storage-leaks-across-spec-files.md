@@ -3,7 +3,7 @@ title: web 的 spec 檔共用一個 jsdom，localStorage 會跨檔外洩
 summary: Angular 的 unit-test builder 跑 vitest 用 isolate:false，同一個 worker 的 spec 檔共用 localStorage。#3163 一支 spec 選了分校沒清，CI 上排在它後面的公開申請 spec 14 項紅、本機全綠。現在由全域 setup 每條測試後清 storage；CI 紅本機綠時先懷疑順序外洩。
 category: lesson
 status: active
-updated: 2026-12-21
+updated: 2027-01-01
 tags: [lessons, testing, vitest, local-green-is-not-repo-green]
 ---
 
@@ -33,6 +33,14 @@ tags: [lessons, testing, vitest, local-green-is-not-repo-green]
 - `test-setup.spec.ts` 守著它：第一條寫 storage、第二條斷言已清空。把 setupFiles 拿掉，第二條就紅。
 
 一支 spec 如果要「上一條留下的 storage」才綠，那支本來就錯了——在它自己的 `beforeEach` 準備好它要的狀態。
+
+## 全域替身也一樣：用 `vi.stubGlobal`，不要直接指派全域
+
+`window.matchMedia = …`、`globalThis.X ??= …` 這種直接指派，誰都還原不了，會一路留給同一個 worker 後面的 spec
+（#3735：搜尋用的測試工具這樣裝了 `matchMedia`，害 `sessions-week` 紅 10 則）。改用 `vi.stubGlobal`，
+`test-setup.ts` 會在每則測試前、每支檔案跑完後自動還原。
+
+不用 vitest 的 `unstubGlobals: true`：它只在下一則測試開始前還原，一支檔案最後一則裝的替身會漏到下一支檔案的 `beforeAll`。
 
 ## 下次遇到
 

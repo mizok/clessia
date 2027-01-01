@@ -1,8 +1,5 @@
-import { loadMakeupHolders, MAKEUP_COVERED_DETAIL } from '../lib/makeup-uncancel';
 import { OCCUPYING_SESSION_STATUSES } from '../lib/session-occupancy';
 import { periodMoves } from '../lib/period-moves';
-import { completeTakenSessions } from '../lib/session-completion';
-import { fillUncancelledAttendance } from '../lib/uncancel-attendance';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { loadDisplayName } from '../lib/display-name';
 import { createMiddleware } from 'hono/factory';
@@ -28,7 +25,9 @@ import { classDays } from '../lib/class-days';
 import { deleteClasses, type ClassDeleteOutcome } from '../lib/class-delete';
 import { splitSchedule, type ScheduleSplitOutcome } from '../lib/schedule-split';
 import { getAuth } from '../lib/get-auth';
-import { writeSessionBatch } from '../lib/session-batch-write';
+import { isDeadlock, SESSIONS_BUSY, writeSessionBatch } from '../lib/session-batch-write';
+import { completeTakenSessions } from '../lib/session-completion';
+import { fillUncancelledAttendance } from '../lib/uncancel-attendance';
 import { noticeWaivedAttended, type AttendanceMark } from '../lib/waived-attended';
 import {
   backfillMovedSessions,
@@ -36,7 +35,7 @@ import {
   loadSessionAttendance,
   toSlot,
 } from '../lib/session-move-attendance';
-import { getCurrentTaipeiDateString, taipeiTimeOf } from '../lib/taipei-date';
+import { getCurrentTaipeiDateString, taipeiDateOf, taipeiTimeOf } from '../lib/taipei-date';
 import { classEndingStatus, notifyClassEndingParents } from '../lib/class-ending';
 import type {
   BatchAssignMode,
@@ -55,6 +54,18 @@ import {
   type ClassEndError,
   type ClassEndPreview,
 } from '../lib/class-end';
+import {
+  previewClassReopen,
+  reopenClass,
+  type ClassReopenError,
+  type ClassReopenPreview,
+} from '../lib/class-reopen';
+import {
+  backText,
+  noticeMissedBills,
+  noticeMissedMakeups,
+  reopenedText,
+} from '../lib/missed-bill-notice';
 import { withTx } from '../lib/pg-tx';
 import { generationExisting } from '../lib/generation-existing';
 import { batchActivateClasses } from '../lib/class-batch-active';
@@ -63,6 +74,7 @@ import {
   CLASS_END_MAX,
   ClassEndPreviewSchema,
   announceClassEnd,
+  announceClassReopen,
   batchClassEndPublic,
   classEndCrashed,
   md,
@@ -72,6 +84,7 @@ import {
 } from '../lib/class-end-announce';
 import { holdCourse } from '../lib/course-hold';
 import { hasPermission } from '../lib/permissions';
+import { requireAdminPermission } from '../middleware/auth';
 import { loadLatestExams, type LatestExam } from '../lib/class-latest-exam';
 import { loadClassListStats, type ClassListStats } from '../lib/class-list-stats';
 import { loadClassListViaSql, type ClassListResult } from '../lib/class-list-sql';
@@ -133,7 +146,7 @@ const ClassSchema = z
     /** 國小／國中模式的開關（kb/wiki/rules/contact-book-rules.md 規則 2）。
      *  開 = 用個人聯絡簿；關 = 走 class_logs 教務日誌 */
     usesContactBook: z.boolean(),
-    /** 目錄參考價的範本（#1175）。只回 id，金額去 `/api/fee-templates` 讀（12-07 起所有管理員都讀得到） */
+    /** 目錄參考價的範本（#1175）。只回 id，金額去 `/api/fee-templates` 讀（要 manage_finance，#3705） */
     defaultFeeTemplateId: DbUuidSchema.nullable(),
     /** 家長端「推薦加選」的人工標記（#1118） */
     isRecommended: z.boolean(),
@@ -343,8 +356,6 @@ const BatchUpdateSessionTimeBodySchema = BatchSessionTargetSchema.extend({
   startTime: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/),
   endTime: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/),
 });
-
-const BatchCancelSessionsBodySchema = BatchSessionTargetSchema;
 
 const BatchSessionConflictSchema = z.object({
   sessionId: DbUuidSchema,
@@ -667,6 +678,9 @@ const afterClassEnd = (endDate: string) => ({
   error: `這班 ${md(endDate)} 結束，課只能排到那天`,
   code: 'AFTER_CLASS_END',
 });
+
+/** 結束、恢復班級前的預覽：mount 只擋寫，這兩支讀也要（學生的退費與剩餘堂數，#3705） */
+const requireManageCourses = requireAdminPermission('manage_courses');
 
 const app = new OpenAPIHono<AppEnv>();
 
@@ -3216,7 +3230,7 @@ app.openapi(
       let reverted: AttendanceMark[];
       try {
         // 改時間、請假重算、流水同一筆交易（#3238）
-        reverted = await writeSessionBatch(getAuth(c).pool, orgId, {
+        ({ reverted } = await writeSessionBatch(getAuth(c).pool, orgId, {
           updates: [
             { ids: processableIds, set: { start_time: newStartTime, end_time: newEndTime } },
           ],
@@ -3238,7 +3252,7 @@ app.openapi(
             reason: '批次改時間',
             created_by_name: actorName,
           })),
-        });
+        }));
       } catch (err) {
         console.error(
           '[classes/batch-update-time] 寫入失敗（已回滾）:',
@@ -3300,479 +3314,6 @@ app.openapi(
   },
 );
 
-// PATCH /api/classes/:id/sessions/batch-cancel
-app.openapi(
-  createRoute({
-    method: 'patch',
-    path: '/{id}/sessions/batch-cancel',
-    tags: ['Classes'],
-    summary: '批次停課（固定略過不可停課項目）',
-    request: {
-      params: z.object({ id: DbUuidSchema }),
-      body: { content: { 'application/json': { schema: BatchCancelSessionsBodySchema } } },
-    },
-    responses: {
-      200: {
-        description: '成功',
-        content: { 'application/json': { schema: BatchSessionActionResponseSchema } },
-      },
-      404: {
-        description: '班級不存在',
-        content: { 'application/json': { schema: ErrorSchema } },
-      },
-      400: {
-        description: '參數或資料錯誤',
-        content: { 'application/json': { schema: ErrorSchema } },
-      },
-      500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
-    },
-  }),
-  async (c) => {
-    const supabase = c.get('supabase');
-    const orgId = c.get('orgId');
-    const userId = c.get('userId');
-    const { id } = c.req.valid('param');
-    const body = c.req.valid('json');
-
-    const uniqueSessionIds = [...new Set(body.sessionIds)];
-    const dryRun = body.dryRun ?? true;
-
-    const { data: cls } = await supabase
-      .from('classes')
-      .select('id, name, courses(name), campuses(name)')
-      .eq('id', id)
-      .eq('org_id', orgId)
-      .maybeSingle();
-
-    if (!cls) {
-      return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
-    }
-
-    const { data: sessionRows, error: sessionRowsError } = await supabase
-      .from('sessions')
-      .select('id, session_date, status')
-      .eq('org_id', orgId)
-      .eq('class_id', id)
-      .in('id', uniqueSessionIds);
-
-    if (sessionRowsError) {
-      return c.json({ error: sessionRowsError.message, code: 'DB_ERROR' }, 500);
-    }
-
-    const targetSessions = (sessionRows ?? []) as Array<{
-      id: string;
-      session_date: string;
-      status: 'scheduled' | 'completed' | 'cancelled';
-    }>;
-
-    if (targetSessions.length === 0) {
-      return c.json(
-        {
-          updated: 0,
-          skipped: uniqueSessionIds.length,
-          processableIds: [],
-          conflicts: [],
-          dryRun,
-        },
-        200,
-      );
-    }
-
-    const conflicts: BatchSessionConflictItem[] = [];
-    const processableIds: string[] = [];
-
-    for (const target of targetSessions) {
-      if (target.status === 'cancelled') {
-        conflicts.push({
-          sessionId: target.id,
-          sessionDate: target.session_date,
-          reason: 'status_not_cancellable',
-          detail: '僅可停課狀態為「scheduled」或「completed」的課堂',
-        });
-        continue;
-      }
-      processableIds.push(target.id);
-    }
-
-    const missingCount = uniqueSessionIds.length - targetSessions.length;
-    const updated = processableIds.length;
-    const skipped = conflicts.length + missingCount;
-
-    if (!dryRun && updated > 0) {
-      const { error: cancelError } = await supabase
-        .from('sessions')
-        .update({ status: 'cancelled' })
-        .eq('org_id', orgId)
-        .eq('class_id', id)
-        .in('id', processableIds);
-
-      if (cancelError) {
-        return c.json({ error: cancelError.message, code: 'DB_ERROR' }, 500);
-      }
-
-      const actorName = await loadDisplayName(supabase, orgId, userId);
-
-      const batchId = crypto.randomUUID();
-      const { error: insertChangeError } = await supabase.from('schedule_changes').insert(
-        processableIds.map((sessionId) => ({
-          org_id: orgId,
-          session_id: sessionId,
-          // #1195：原本沒寫 operation_source（DB 預設 single），/admin/changes 把整批記成一堆單堂
-          operation_source: 'batch',
-          batch_id: batchId,
-          change_type: 'cancellation',
-          reason: '批次停課',
-          created_by_name: actorName,
-        })),
-      );
-
-      if (insertChangeError) {
-        return c.json({ error: insertChangeError.message, code: 'DB_ERROR' }, 500);
-      }
-
-      // #1693：通知任課老師（業務與流水都寫成功之後；背景跑、失敗只記 log）
-      await queueScheduleChangeNotice(
-        c,
-        processableIds.map((sessionId) => ({
-          session_id: sessionId,
-          change_type: 'cancellation' as const,
-          batch_id: batchId,
-        })),
-      );
-
-      logAudit(
-        supabase,
-        {
-          orgId,
-          userId,
-          resourceType: 'class',
-          resourceId: id,
-          resourceName: classAuditResourceName(cls as Record<string, unknown>),
-          action: 'batch_cancel_session',
-          details: {
-            requested: uniqueSessionIds.length,
-            updated,
-            skipped,
-          },
-        },
-        waitUntilFrom(c),
-      );
-    }
-
-    return c.json(
-      {
-        updated,
-        skipped,
-        processableIds,
-        conflicts,
-        dryRun,
-      },
-      200,
-    );
-  },
-);
-
-// PATCH /api/classes/:id/sessions/batch-uncancel
-app.openapi(
-  createRoute({
-    method: 'patch',
-    path: '/{id}/sessions/batch-uncancel',
-    tags: ['Classes'],
-    summary: '批次取消停課（恢復為已排定，固定略過衝突）',
-    request: {
-      params: z.object({ id: DbUuidSchema }),
-      body: { content: { 'application/json': { schema: BatchCancelSessionsBodySchema } } },
-    },
-    responses: {
-      200: {
-        description: '成功',
-        content: { 'application/json': { schema: BatchSessionActionResponseSchema } },
-      },
-      404: {
-        description: '班級不存在',
-        content: { 'application/json': { schema: ErrorSchema } },
-      },
-      400: {
-        description: '參數或資料錯誤',
-        content: { 'application/json': { schema: ErrorSchema } },
-      },
-      500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
-    },
-  }),
-  async (c) => {
-    const supabase = c.get('supabase');
-    const orgId = c.get('orgId');
-    const userId = c.get('userId');
-    const { id } = c.req.valid('param');
-    const body = c.req.valid('json');
-
-    const uniqueSessionIds = [...new Set(body.sessionIds)];
-    const dryRun = body.dryRun ?? true;
-
-    const { data: cls } = await supabase
-      .from('classes')
-      .select('id, name, courses(name), campuses(name)')
-      .eq('id', id)
-      .eq('org_id', orgId)
-      .maybeSingle();
-
-    if (!cls) {
-      return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
-    }
-
-    const { data: sessionRows, error: sessionRowsError } = await supabase
-      .from('sessions')
-      .select(
-        'id, class_id, session_date, start_time, end_time, status, teacher_id, makeup_for_session_id',
-      )
-      .eq('org_id', orgId)
-      .eq('class_id', id)
-      .in('id', uniqueSessionIds)
-      .order('session_date')
-      .order('start_time');
-
-    if (sessionRowsError) {
-      return c.json({ error: sessionRowsError.message, code: 'DB_ERROR' }, 500);
-    }
-
-    const targetSessions = (sessionRows ?? []) as Array<{
-      id: string;
-      class_id: string;
-      session_date: string;
-      start_time: string;
-      end_time: string;
-      status: 'scheduled' | 'completed' | 'cancelled';
-      teacher_id: string | null;
-      makeup_for_session_id: string | null;
-    }>;
-
-    if (targetSessions.length === 0) {
-      return c.json(
-        {
-          updated: 0,
-          skipped: uniqueSessionIds.length,
-          processableIds: [],
-          conflicts: [],
-          dryRun,
-        },
-        200,
-      );
-    }
-
-    const targetDates = [...new Set(targetSessions.map((session) => session.session_date))];
-    const targetTeacherIds = [
-      ...new Set(
-        targetSessions
-          .map((session) => session.teacher_id)
-          .filter((teacherId): teacherId is string => !!teacherId),
-      ),
-    ];
-
-    const { data: classDateSessions, error: classDateSessionsError } = await supabase
-      .from('sessions')
-      .select(
-        'id, class_id, session_date, start_time, end_time, status, teacher_id, makeup_for_session_id',
-      )
-      .eq('org_id', orgId)
-      .eq('class_id', id)
-      .in('status', OCCUPYING_SESSION_STATUSES)
-      .in('session_date', targetDates);
-
-    if (classDateSessionsError) {
-      return c.json({ error: classDateSessionsError.message, code: 'DB_ERROR' }, 500);
-    }
-
-    const teacherDateSessionsResult =
-      targetTeacherIds.length === 0
-        ? { data: [], error: null }
-        : await supabase
-            .from('sessions')
-            .select('id, session_date, start_time, end_time, status, teacher_id')
-            .eq('org_id', orgId)
-            .in('status', OCCUPYING_SESSION_STATUSES)
-            .in('teacher_id', targetTeacherIds)
-            .in('session_date', targetDates);
-
-    if (teacherDateSessionsResult.error) {
-      return c.json({ error: teacherDateSessionsResult.error.message, code: 'DB_ERROR' }, 500);
-    }
-
-    const classPeers = (classDateSessions ?? []) as Array<{
-      id: string;
-      session_date: string;
-      start_time: string;
-      end_time: string;
-    }>;
-    const teacherPeers = (teacherDateSessionsResult.data ?? []) as Array<{
-      id: string;
-      session_date: string;
-      start_time: string;
-      end_time: string;
-      teacher_id: string | null;
-    }>;
-
-    const { holders, error: holdersError } = await loadMakeupHolders(
-      supabase,
-      orgId,
-      targetSessions,
-    );
-    if (holdersError) {
-      return c.json({ error: holdersError.message, code: 'DB_ERROR' }, 500);
-    }
-
-    const conflicts: BatchSessionConflictItem[] = [];
-    const processableIds: string[] = [];
-
-    for (const target of targetSessions) {
-      if (target.status !== 'cancelled') {
-        conflicts.push({
-          sessionId: target.id,
-          sessionDate: target.session_date,
-          reason: 'status_not_reopenable',
-          detail: '僅可取消已停課（cancelled）的課堂',
-        });
-        continue;
-      }
-
-      const targetStart = normalizeTime(target.start_time);
-      const targetEnd = normalizeTime(target.end_time);
-
-      const classConflict = classPeers.find(
-        (peer) =>
-          peer.session_date === target.session_date &&
-          isTimeOverlap(
-            targetStart,
-            targetEnd,
-            normalizeTime(peer.start_time),
-            normalizeTime(peer.end_time),
-          ),
-      );
-
-      if (classConflict) {
-        conflicts.push({
-          sessionId: target.id,
-          sessionDate: target.session_date,
-          reason: 'class_conflict',
-          detail: '同班級於此時段已有課堂',
-          conflictingSessionId: classConflict.id,
-        });
-        continue;
-      }
-
-      if (target.teacher_id) {
-        const teacherConflict = teacherPeers.find(
-          (peer) =>
-            peer.teacher_id === target.teacher_id &&
-            peer.session_date === target.session_date &&
-            isTimeOverlap(
-              targetStart,
-              targetEnd,
-              normalizeTime(peer.start_time),
-              normalizeTime(peer.end_time),
-            ),
-        );
-
-        if (teacherConflict) {
-          conflicts.push({
-            sessionId: target.id,
-            sessionDate: target.session_date,
-            reason: 'teacher_conflict',
-            detail: '老師於此時段已有其他課堂',
-            conflictingSessionId: teacherConflict.id,
-          });
-          continue;
-        }
-      }
-
-      // 決策 5.5 —— 擋在 push 之前，不要讓它變成 update 撞唯一索引的 500
-      const makeupTarget = target.makeup_for_session_id;
-      const holderId = makeupTarget && holders.get(makeupTarget);
-      if (holderId) {
-        conflicts.push({
-          sessionId: target.id,
-          sessionDate: target.session_date,
-          reason: 'makeup_target_already_covered',
-          detail: MAKEUP_COVERED_DETAIL,
-          conflictingSessionId: holderId,
-        });
-        continue;
-      }
-
-      if (makeupTarget) holders.set(makeupTarget, target.id);
-      processableIds.push(target.id);
-    }
-
-    const missingCount = uniqueSessionIds.length - targetSessions.length;
-    const updated = processableIds.length;
-    const skipped = conflicts.length + missingCount;
-
-    let attendanceBackfillFailed: number | null | undefined;
-    if (!dryRun && updated > 0) {
-      const { error: reopenError } = await supabase
-        .from('sessions')
-        .update({ status: 'scheduled' })
-        .eq('org_id', orgId)
-        .eq('class_id', id)
-        .in('id', processableIds);
-
-      if (reopenError) {
-        return c.json({ error: reopenError.message, code: 'DB_ERROR' }, 500);
-      }
-
-      // #2546：復課的堂若已點名過，回到 completed（不是 scheduled）
-      await completeTakenSessions(supabase, orgId, processableIds);
-
-      // #3229：停課期間刷過卡的在籍者補出勤
-      attendanceBackfillFailed = await fillUncancelledAttendance(
-        supabase,
-        orgId,
-        targetSessions.filter((session) => processableIds.includes(session.id)),
-      );
-
-      // #1693：這支不寫流水，通知照樣發（Q3）
-      const batchId = crypto.randomUUID();
-      await queueScheduleChangeNotice(
-        c,
-        processableIds.map((sessionId) => ({
-          session_id: sessionId,
-          change_type: 'uncancel' as const,
-          batch_id: batchId,
-        })),
-      );
-
-      logAudit(
-        supabase,
-        {
-          orgId,
-          userId,
-          resourceType: 'class',
-          resourceId: id,
-          resourceName: classAuditResourceName(cls as Record<string, unknown>),
-          action: 'batch_uncancel_session',
-          details: {
-            requested: uniqueSessionIds.length,
-            updated,
-            skipped,
-          },
-        },
-        waitUntilFrom(c),
-      );
-    }
-
-    return c.json(
-      {
-        updated,
-        skipped,
-        processableIds,
-        conflicts,
-        dryRun,
-        attendanceBackfillFailed,
-      },
-      200,
-    );
-  },
-);
-
 // ── 班級提前結束／停用（R29，#3365）：預覽與執行共用 lib/class-end.ts 的條件 ──
 const ClassEndQuerySchema = z.object({
   /** 停用＝今天結束，今天還沒開始的課也取消；不帶就是改結束日 */
@@ -3821,6 +3362,7 @@ app.openapi(
   createRoute({
     method: 'get',
     path: '/{id}/end-preview',
+    middleware: [requireManageCourses] as const,
     tags: ['Classes'],
     summary:
       '提前結束／停用班級前的預覽：會取消的課、一起結束的報名、取消的餐、已繳之後的錢（R29）',
@@ -3930,6 +3472,253 @@ app.openapi(
   },
 );
 
+// ── 班結束後恢復、還在上的班延長（#3469）：預覽與執行共用 lib/class-reopen.ts ──
+const ClassReopenPreviewSchema = z
+  .object({
+    className: z.string(),
+    /** 現在的結束日 */
+    fromDate: z.string().nullable(),
+    /** 新的結束日；null＝不設 */
+    endDate: z.string().nullable(),
+    maxStudents: z.number(),
+    students: z.array(
+      z.object({
+        enrollmentId: z.string(),
+        name: z.string(),
+        status: z.string(),
+        /** false＝不能勾，原因在 `note` */
+        selectable: z.boolean(),
+        /** 先勾好 */
+        selected: z.boolean(),
+        note: z.string().nullable(),
+        /** 勾了會上到哪天 */
+        until: z.string().nullable(),
+        /** 收班後少收過（錢沒退）：有 manage_finance 的看到金額，其他人只有 true */
+        waived: z.union([z.number(), z.boolean()]).nullable(),
+        /** 堂數制還剩幾堂 */
+        packLeft: z.number().nullable(),
+      }),
+    ),
+    /** 收班取消、還沒開始的課 */
+    sessions: z.array(
+      z.object({
+        sessionId: z.string(),
+        date: z.string(),
+        startTime: z.string(),
+        endTime: z.string(),
+        /** 收班時還沒排、系統補建的 */
+        unscheduled: z.boolean(),
+        /** 不能排回的原因 */
+        blocked: z.string().nullable(),
+        /** 老師已封存：排回來但沒有老師 */
+        teacherGone: z.boolean(),
+      }),
+    ),
+    /** 收班時跟著取消的家長申請，要重新送 */
+    cancelledRequests: z.number(),
+    /** 收班時取消、還沒到的餐，要重新訂 */
+    cancelledMeals: z.array(z.object({ name: z.string(), dates: z.array(z.string()) })),
+    /** 只有執行會回：排回的課有人刷過卡卻沒補到出席，幾位（同單堂恢復上課，#3229）；null＝有失敗、不知道幾位 */
+    attendanceBackfillFailed: z.number().int().nullable().optional(),
+  })
+  .openapi('ClassReopenPreview');
+
+const classReopenPublic = (p: ClassReopenPreview, permissions: readonly string[]) => ({
+  ...p,
+  students: p.students.map(({ studentId: _, waived, ...s }) => ({
+    ...s,
+    waived: waived !== null && !hasPermission(permissions, 'manage_finance') ? true : waived,
+  })),
+  sessions: [...p.sessions],
+  cancelledMeals: [...p.cancelledMeals],
+});
+
+const classReopenFailed = (c: Context<AppEnv>, error: ClassReopenError) => {
+  switch (error) {
+    case 'not-found':
+      return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
+    case 'course-inactive':
+      return c.json(COURSE_INACTIVE_FOR_REOPEN, 409);
+    case 'end-date-required':
+      return c.json({ error: '課程已停用，班要有結束日', code: 'END_DATE_REQUIRED' }, 400);
+    case 'not-later':
+      return c.json(
+        { error: '新的結束日要晚於現在的結束日，也不能早於今天', code: 'END_DATE_NOT_LATER' },
+        400,
+      );
+    case 'stale':
+      return c.json(
+        { error: '名單或課表剛剛有變動，請重新整理後再確認一次', code: 'CLASS_CHANGED' },
+        409,
+      );
+  }
+};
+
+const classReopenResponses = {
+  200: {
+    description: '成功；執行回傳做之前的預覽',
+    content: { 'application/json': { schema: z.object({ data: ClassReopenPreviewSchema }) } },
+  },
+  400: {
+    description: '結束日不對',
+    content: { 'application/json': { schema: ErrorSchema } },
+  },
+  404: { description: '班級不存在', content: { 'application/json': { schema: ErrorSchema } } },
+  409: {
+    description: '課程已停用；名單或課跟畫面看到的不同；有人正在處理同幾堂課',
+    content: { 'application/json': { schema: ErrorSchema } },
+  },
+  500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+};
+
+const classReopenInput = (orgId: string, classId: string, endDate: string | null, at: Date) => ({
+  orgId,
+  classId,
+  endDate,
+  today: getCurrentTaipeiDateString(),
+  now: taipeiTimeOf(at),
+});
+
+// GET /api/classes/:id/reopen-preview
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/{id}/reopen-preview',
+    middleware: [requireManageCourses] as const,
+    tags: ['Classes'],
+    summary: '恢復／延長班級前的預覽：誰能勾回來、哪幾堂能排回（#3469）',
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      // 不給＝不設結束日
+      query: z.object({ endDate: z.string().date().optional() }),
+    },
+    responses: classReopenResponses,
+  }),
+  async (c) => {
+    const pool = getAuth(c).pool;
+    if (!pool) return classEndCrashed(c, 'DB_POOL_UNAVAILABLE');
+    const found = await previewClassReopen(
+      pool,
+      classReopenInput(
+        c.get('orgId'),
+        c.req.valid('param').id,
+        c.req.valid('query').endDate ?? null,
+        new Date(),
+      ),
+    );
+    if (typeof found === 'string') return classReopenFailed(c, found);
+    return c.json({ data: classReopenPublic(found, c.get('permissions') ?? []) }, 200);
+  },
+);
+
+// POST /api/classes/:id/reopen
+app.openapi(
+  createRoute({
+    method: 'post',
+    path: '/{id}/reopen',
+    tags: ['Classes'],
+    summary: '恢復／延長班級：一個交易改結束日、把勾選的學生接回來、排回選的課（#3469）',
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      body: {
+        content: {
+          'application/json': {
+            schema: z.object({
+              /** null＝不設結束日 */
+              endDate: z.string().date().nullable(),
+              /** 有不能勾的人整筆擋下 */
+              enrollmentIds: z.array(DbUuidSchema).max(1000),
+              /** 要排回的課 */
+              sessionIds: z.array(DbUuidSchema).max(1000),
+              /** 只延日期、沒有排回課時要不要通知家長；有排回課一定通知 */
+              notifyParents: z.boolean(),
+            }),
+          },
+        },
+      },
+    },
+    responses: classReopenResponses,
+  }),
+  async (c) => {
+    const supabase = c.get('supabase');
+    const orgId = c.get('orgId');
+    const userId = c.get('userId');
+    const { id } = c.req.valid('param');
+    const body = c.req.valid('json');
+    const pool = getAuth(c).pool;
+    if (!pool) return classEndCrashed(c, 'DB_POOL_UNAVAILABLE');
+
+    const at = new Date();
+    const userName = await loadDisplayName(supabase, orgId, userId);
+    let done: Awaited<ReturnType<typeof reopenClass>>;
+    try {
+      done = await reopenClass(pool, {
+        ...classReopenInput(orgId, id, body.endDate, at),
+        enrollmentIds: body.enrollmentIds,
+        sessionIds: body.sessionIds,
+        userId,
+        userName,
+        at,
+      });
+    } catch (err) {
+      if (isDeadlock(err)) return c.json(SESSIONS_BUSY, 409);
+      return classEndCrashed(c, err);
+    }
+    if (typeof done === 'string') return classReopenFailed(c, done);
+
+    // 班已經恢復：下面每一步自己接住，不拖累後面
+    const backIds = done.sessions.map((s) => s.sessionId);
+    let attendanceBackfillFailed: number | null | undefined;
+    if (backIds.length > 0) {
+      const taken = await completeTakenSessions(supabase, orgId, backIds);
+      if (taken.error) console.error('[classes/reopen] 課堂狀態收斂失敗：', taken.error.message);
+      attendanceBackfillFailed = await fillUncancelledAttendance(
+        supabase,
+        orgId,
+        done.sessions.map((s) => ({ id: s.sessionId, class_id: id, session_date: s.date })),
+      );
+    }
+    await announceClassReopen(c, id, done, body.notifyParents);
+    // 開帳時沒算到的課，通知財務要不要補收（#3697）
+    // 兩種各自去重：同一班同一期可能兩則都要發
+    for (const [kind, bills, text] of [
+      ['reopened', done.missedBills.reopened, reopenedText(taipeiDateOf(at))],
+      ['back', done.missedBills.back, backText],
+    ] as const) {
+      await noticeMissedBills(supabase, orgId, bills, `${done.batchId}:${kind}`, text);
+    }
+    await noticeMissedMakeups(supabase, orgId, done.missedBills.makeups, done.batchId);
+    logAudit(
+      supabase,
+      {
+        orgId,
+        userId,
+        resourceType: 'class',
+        resourceId: id,
+        resourceName: done.preview.className,
+        action: 'reopen_class',
+        details: {
+          fromDate: done.preview.fromDate,
+          endDate: body.endDate,
+          enrollments: done.students.length,
+          sessions: backIds.length,
+          batchId: done.batchId,
+        },
+      },
+      waitUntilFrom(c),
+    );
+    return c.json(
+      {
+        data: {
+          ...classReopenPublic(done.preview, c.get('permissions') ?? []),
+          attendanceBackfillFailed,
+        },
+      },
+      200,
+    );
+  },
+);
+
 // ── 一次停用好幾班（#3454）：預覽與執行跑同一段 `endClasses`，預覽最後 ROLLBACK ──
 for (const preview of [true, false]) {
   app.openapi(
@@ -4011,134 +3800,6 @@ for (const preview of [true, false]) {
     },
   );
 }
-
-// POST /api/classes/:id/cancel-future-sessions
-app.openapi(
-  createRoute({
-    method: 'post',
-    path: '/{id}/cancel-future-sessions',
-    tags: ['Classes'],
-    summary: '取消此班級所有未來課堂排程（軟刪除，保留 schedule_change 紀錄）',
-    request: { params: z.object({ id: DbUuidSchema }) },
-    responses: {
-      200: {
-        description: '成功',
-        content: {
-          'application/json': {
-            schema: z.object({ cancelled: z.number() }),
-          },
-        },
-      },
-      400: {
-        description: '操作失敗',
-        content: { 'application/json': { schema: ErrorSchema } },
-      },
-      404: {
-        description: '班級不存在',
-        content: { 'application/json': { schema: ErrorSchema } },
-      },
-      500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
-    },
-  }),
-  async (c) => {
-    const supabase = c.get('supabase');
-    const orgId = c.get('orgId');
-    const userId = c.get('userId');
-    const { id } = c.req.valid('param');
-
-    // 確認班級存在（名稱給稽核用）。別 org 的班跟不存在一樣 404（#1345）
-    const { data: cls } = await supabase
-      .from('classes')
-      .select('id, name, courses(name), campuses(name)')
-      .eq('id', id)
-      .eq('org_id', orgId)
-      .maybeSingle();
-
-    if (!cls) {
-      return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
-    }
-
-    // 台北時間，不是 UTC —— 見 lib/taipei-date.ts 檔頭。算錯一天會把台北昨天
-    // 已經上過的課堂一併抓進來取消（軟刪除，保留 schedule_change，但語意錯）。
-    const today = getCurrentTaipeiDateString();
-    // 今天的課只停還沒開始的（#3312，#3245 定案）：已經開始、上完還沒點名的那堂照留
-    const now = taipeiTimeOf(new Date());
-
-    // 條件 update，一條 SQL（#2232）：原本先撈出 id 再 `.update().in('id', 全部)`，長期班未來的課
-    // 超過 ~200 堂就 414（URL 放不下）。改成用同一組條件直接更新、回傳改到的 id 給流水與通知用
-    const { data: updatedRows, error: updateError } = await supabase
-      .from('sessions')
-      .update({ status: 'cancelled' })
-      .eq('org_id', orgId)
-      .eq('class_id', id)
-      .or(`session_date.gt.${today},and(session_date.eq.${today},start_time.gt.${now})`)
-      .neq('status', 'completed')
-      .select('id');
-
-    if (updateError) {
-      return c.json({ error: updateError.message, code: 'DB_ERROR' }, 500);
-    }
-
-    const sessionIds = (updatedRows ?? []).map((r) => r['id'] as string);
-
-    if (sessionIds.length > 0) {
-      // 取得操作者名稱
-      const actorName = await loadDisplayName(supabase, orgId, userId);
-
-      // 為每堂課建立 schedule_change 紀錄（整個班一次停用 = 一批，#1195）
-      const batchId = crypto.randomUUID();
-      const changeRecords = sessionIds.map((sessionId) => ({
-        org_id: orgId,
-        session_id: sessionId,
-        operation_source: 'batch',
-        batch_id: batchId,
-        change_type: 'cancellation',
-        reason: '班級停用',
-        created_by_name: actorName,
-      }));
-
-      const { error: insertError } = await supabase.from('schedule_changes').insert(changeRecords);
-
-      if (insertError) {
-        return c.json({ error: insertError.message, code: 'DB_ERROR' }, 500);
-      }
-
-      // #1693：通知任課老師（業務與流水都寫成功之後；背景跑、失敗只記 log）
-      await queueScheduleChangeNotice(
-        c,
-        sessionIds.map((sessionId) => ({
-          session_id: sessionId,
-          change_type: 'cancellation' as const,
-          batch_id: batchId,
-        })),
-      );
-
-      // 同 `/{id}/sessions/batch-cancel` 的稽核形狀（#1336）—— 整班未來課全停是影響最大的批次動作
-      logAudit(
-        supabase,
-        {
-          orgId,
-          userId,
-          resourceType: 'class',
-          resourceId: id,
-          resourceName: classAuditResourceName(cls as Record<string, unknown>),
-          action: 'batch_cancel_session',
-          details: {
-            requested: sessionIds.length,
-            updated: sessionIds.length,
-            skipped: 0,
-            classId: id,
-            scope: 'all_future',
-            batchId,
-          },
-        },
-        waitUntilFrom(c),
-      );
-    }
-
-    return c.json({ cancelled: sessionIds.length }, 200);
-  },
-);
 
 // #3362：班級快結束了 —— 班級頁的提示（結束日前 14 天內才有）與「通知家長」
 const EndingNoticeSchema = z.object({

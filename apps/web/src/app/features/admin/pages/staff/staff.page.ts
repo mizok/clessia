@@ -118,7 +118,7 @@ interface StaffChapter {
 const ROLE_OPTIONS: RoleOption[] = [
   { value: 'admin', label: '管理員' },
   { value: 'teacher', label: '老師' },
-  { value: 'kiosk', label: '掃碼機台' },
+  { value: 'kiosk', label: '到班機台' },
 ];
 
 /**
@@ -303,7 +303,7 @@ export class StaffPage implements OnInit {
     const defs: [StaffChapterKey, string, number][] = [
       ['admin', '管理員', by.admin],
       ['teacher', '老師', by.teacher],
-      ['kiosk', '掃碼機台', by.kiosk],
+      ['kiosk', '到班機台', by.kiosk],
       ['inactive', hasArchived ? '停用與封存' : '已停用', inactiveTally],
     ];
     return defs
@@ -771,7 +771,7 @@ export class StaffPage implements OnInit {
 
   /** 頁面的「⋯」：現況有、A6 沒畫的「新增掃碼機台」收在這裡 */
   protected readonly pageMenuItems: MenuItem[] = [
-    { label: '新增掃碼機台', icon: 'pi pi-qrcode', command: () => this.openKioskDialog() },
+    { label: '新增到班機台', icon: 'pi pi-qrcode', command: () => this.openKioskDialog() },
   ];
   /**
    * 手機（<640）的「⋯」：灰帶上的時鐘鈕在手機收進來，不另佔一行（同學生頁，#3111）。

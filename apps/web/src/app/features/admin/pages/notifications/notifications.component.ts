@@ -70,10 +70,12 @@ const KINDS: Record<string, { label: string; icon: string; go: string }> = {
   renewal_request_received: { label: '續課異動', icon: 'pi-refresh', go: '看申請' },
   // R25（#3352）：家長回報已轉帳，連到帳務頁打開那張
   payment_reported: { label: '轉帳回報', icon: 'pi-wallet', go: '看帳單' },
-  // R22（#3475）：不收的堂後來記成有來，連到那張帳單決定要不要收
-  waived_session_attended: { label: '不收的堂有來', icon: 'pi-wallet', go: '去看看' },
+  // 帳單少收、要不要補收由財務決定：不收的堂後來有來（R22，#3475）、班恢復後的課開帳時沒算到（#3697）
+  waived_session_attended: { label: '要不要補收', icon: 'pi-wallet', go: '去看看' },
   // #3362：班級結束前 14 天，連到班級頁（延長結束日、通知家長）
   class_ending: { label: '班級快結束', icon: 'pi-hourglass', go: '看班級' },
+  // #3404：班結束了，連到要決定少收或照收的名單
+  class_ended: { label: '班級結束', icon: 'pi-flag', go: '去處理' },
   // #3405：預定的那天過了、自動退班，連到學生檔案算帳
   withdrawal_due: { label: '退班算帳', icon: 'pi-calculator', go: '去算帳' },
 };

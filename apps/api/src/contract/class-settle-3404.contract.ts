@@ -1,19 +1,22 @@
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { createAuth } from '../auth';
 import { saveDecisionsInTx, undecidedSessions } from '../lib/cancelled-unmade';
 import { createChildDb } from '../lib/child-db';
 import { endFinishedClasses } from '../lib/class-auto-end';
 import { applyClassEnd } from '../lib/class-end';
 import { classSettleForm, classSettleList, settledList } from '../lib/class-settle';
 import { cancelClassSettle, decideClassSettle } from '../lib/class-settle-decide';
+import { classEndedKey, enqueueClassSettleNotices } from '../lib/class-settle-notice';
 import { PERMISSIONS } from '../lib/permissions';
 import { withTx } from '../lib/pg-tx';
+import { runPush } from '../lib/push-run';
 import { overpaidQueue } from '../lib/overpaid-queue';
 import { completeRequestsOnInvoice } from '../lib/record-payment';
 import { checkRevoke, rechargeActionInTx, rechargeSessionsInTx } from '../lib/refund-revoke';
 import { createServiceClientFromEnv } from '../lib/supabase';
-import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { BORROW_SEED_ADMIN, SEED_ORG_ID } from '../test-utils/seed-borrow';
 
 /**
  * **班結束後要處理的名單與決定（R49，#3404 的 1a、1b）**，對真的本機 PostgREST＋Postgres 跑。
@@ -80,6 +83,40 @@ run('班結束後要處理的名單（#3404）', () => {
   const one = async (sql: string, values: unknown[]) =>
     (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
   const fx = { campus: '', other: '', course: '' };
+  const users: string[] = [];
+  const auth = createAuth(
+    {
+      DATABASE_URL: DB ?? '',
+      BETTER_AUTH_SECRET: 'contract-secret-at-least-32-characters-long',
+      BETTER_AUTH_URL: 'http://localhost:8787',
+      WEB_URL: 'http://localhost:4200',
+      ALLOWED_ORIGINS: '',
+      LINE_CLIENT_ID: '',
+      LINE_CLIENT_SECRET: '',
+    } as never,
+    () => undefined,
+  );
+  /** 只管一間分校的行政 */
+  const staffOf = async (campus: string, permission = 'manage_finance') => {
+    const { user } = (await auth.api.createUser({
+      body: {
+        email: `c3404-${crypto.randomUUID()}@example.com`,
+        name: '分校行政',
+        data: { orgId: ctx.orgId },
+      },
+    })) as { user: { id: string } };
+    users.push(user.id);
+    await q("insert into user_roles (user_id, role, permissions) values ($1, 'admin', $2)", [
+      user.id,
+      JSON.stringify([permission]),
+    ]);
+    const staff = await one(
+      "insert into staff (org_id, user_id, display_name, status) values ($1, $2, '分校行政', 'active')",
+      [ctx.orgId, user.id],
+    );
+    await q('insert into staff_campuses (staff_id, campus_id) values ($1, $2)', [staff, campus]);
+    return user.id;
+  };
 
   const JAN = ['05', '07', '12', '14', '19', '21', '26', '28'].map((d) => `2026-01-${d}`);
   const GONE = JAN.slice(4);
@@ -274,6 +311,10 @@ run('班結束後要處理的名單（#3404）', () => {
         'delete from schedules where class_id in (select id from classes where org_id = $1)',
         [ctx.orgId],
       );
+      await client.query(
+        'delete from staff_campuses where staff_id in (select id from staff where org_id = $1)',
+        [ctx.orgId],
+      );
       for (const t of [
         'session_waivers',
         'refund_actions',
@@ -294,6 +335,7 @@ run('班結束後要處理的名單（#3404）', () => {
         'class_end_runs',
         'enrollments',
         'notifications',
+        'staff',
         'students',
         'classes',
         'courses',
@@ -307,6 +349,11 @@ run('班結束後要處理的名單（#3404）', () => {
       await client.query('commit');
     } finally {
       client.release();
+    }
+    const authCtx = await auth.$context;
+    for (const userId of users) {
+      await q('delete from user_roles where user_id = $1', [userId]);
+      await authCtx.internalAdapter.deleteUser(userId);
     }
   }, 120_000);
 
@@ -519,7 +566,10 @@ run('班結束後要處理的名單（#3404）', () => {
     it('課沒排過、沒有固定課表：寫數不出幾堂；有課表涵蓋到月底的不寫', async () => {
       const klass = await newClass('沒課表', null);
       const known = await newClass('有課表', null);
-      const teacher = await q<{ id: string }>('select id from staff limit 1');
+      const teacher = await q<{ id: string }>(
+        'select id from staff where org_id = $1 order by id limit 1',
+        [SEED_ORG_ID],
+      );
       await q(
         `insert into schedules (class_id, weekday, start_time, end_time, teacher_id, effective_from)
          values ($1, 5, '18:00', '20:00', $2, '2025-09-01')`,
@@ -583,10 +633,11 @@ run('班結束後要處理的名單（#3404）', () => {
 
       await reopen(klass, [back]);
       const all = (who: string) => Object.fromEntries(Object.keys(closed).map((d) => [d, who]));
-      expect(await split()).toEqual({ back: all('停'), gone: all('結') });
+      // 沒回來的不算提早退班：1/7 停課沒補還是停課清單問（#3471）
+      expect(await split()).toEqual({ back: all('停'), gone: closed });
     });
 
-    it('上到結束日、之後才延長，他繳清了沒回來：結束日前停課沒補的那堂，延長前後都恰好一邊列', async () => {
+    it('上到結束日、之後才延長，他繳清了沒回來：結束日前停課沒補的那堂，延長前後都在停課清單（#3471）', async () => {
       const { klass, ids } = await january('上完才延長', {
         end: '2026-01-30',
         cancelled: ['2026-01-07'],
@@ -602,7 +653,7 @@ run('班結束後要處理的名單（#3404）', () => {
       ];
       expect(await who()).toEqual(['停']);
       await reopen(klass, []);
-      expect(await who()).toEqual(['結 2026-01-07']);
+      expect(await who()).toEqual(['停']);
     });
 
     /** 調課：這堂搬到 `to`，留原本那天的異動紀錄 */
@@ -643,7 +694,7 @@ run('班結束後要處理的名單（#3404）', () => {
       await endClass(klass);
       await bill(after, { paid: 1500, amount: 1500, at: 'now' });
       const res = await app.request(
-        `/api/classes/${klass}/sessions/batch-uncancel`,
+        '/api/sessions/batch-uncancel',
         {
           method: 'PATCH',
           headers: { 'content-type': 'application/json' },
@@ -757,7 +808,7 @@ run('班結束後要處理的名單（#3404）', () => {
       expect(await stopped(klass)).toEqual([[off.id, ids.get('2026-01-07')]]);
     });
 
-    it('補課請假、開帳時就有自己的結束日，班重開他沒回來：那堂只在班結束名單', async () => {
+    it('補課請假、開帳時就有自己的結束日，班重開他沒回來：那堂只在停課清單', async () => {
       const { klass, ids } = await january('補課請假早退', { cancelled: ['2026-01-07'] });
       const kid = await enroll(klass, { to: '2026-01-26' });
       await bill(kid, { paid: 3000 });
@@ -765,13 +816,8 @@ run('班結束後要處理的名單（#3404）', () => {
       await endClass(klass);
       await reopen(klass, []);
       // 1/28 在他自己的結束日之後，本來就沒收
-      expect(await missed(klass, kid)).toEqual([
-        '2026-01-07',
-        '2026-01-19',
-        '2026-01-21',
-        '2026-01-26',
-      ]);
-      expect(await stopped(klass)).toEqual([]);
+      expect(await missed(klass, kid)).toEqual(['2026-01-19', '2026-01-21', '2026-01-26']);
+      expect(await stopped(klass)).toEqual([[kid.id, ids.get('2026-01-07')]]);
     });
 
     describe('開帳時已經因停權扣掉的堂（#3455）：沒收過錢，不問', () => {
@@ -1677,11 +1723,197 @@ run('班結束後要處理的名單（#3404）', () => {
     const seen = async (scope: string[] | null) => {
       ctx.campusScope = scope;
       const settled = await app.request(`/api/class-settlements/settled?classId=${klass}`, {}, env);
+      // 先讀完再發下一個：GET 回應被 jsonEtag clone 過，還沒讀就遇到 GC，Node 會把內容收掉（#3701）
+      const { data } = (await settled.json()) as { data: unknown[] };
       const one = await app.request(url, {}, env);
       ctx.campusScope = null;
-      return [((await settled.json()) as { data: unknown[] }).data.length, one.status];
+      return [data.length, one.status];
     };
     expect(await seen([fx.campus])).toEqual([1, 200]);
     expect(await seen([fx.other])).toEqual([0, 404]);
+  });
+
+  describe('隔天通知財務', () => {
+    const NEXT = '2026-01-16';
+    const fire = (today = NEXT) => enqueueClassSettleNotices(pool!, today, [ctx.orgId]);
+    const notes = (klass: string) =>
+      q<{ user_id: string; key: string; title: string; body: string }>(
+        `select user_id, dedupe_key as key, payload->>'title' as title, payload->>'body' as body
+           from notifications where org_id = $1 and kind = 'class_ended' and payload->>'url' = $2`,
+        [ctx.orgId, `/admin/payments/class-end?classId=${klass}`],
+      );
+    let home = '';
+    let far = '';
+    beforeAll(async () => {
+      home = await staffOf(fx.campus);
+      far = await staffOf(fx.other);
+      await staffOf(fx.campus, 'manage_courses');
+    }, 60_000);
+    /** 已開帳、還訂著的餐（1/21） */
+    const mealLater = async ({ student }: { student: string }) => {
+      const inv = await one(
+        `insert into invoices (org_id, campus_id, student_id, issued_at) values ($1, $2, $3, '2026-01-01')`,
+        [ctx.orgId, fx.campus, student],
+      );
+      const item = await one(
+        "insert into invoice_items (invoice_id, type, amount) values ($1, 'meal', 100)",
+        [inv],
+      );
+      await q(
+        `insert into meal_records (org_id, student_id, meal_date, campus_id, ordered, chargeable,
+                                   unit_price, invoice_item_id)
+         values ($1, $2, '2026-01-21', $3, true, true, 100, $4)`,
+        [ctx.orgId, student, fx.campus, item],
+      );
+    };
+
+    it('有人要決定才發：只發給看得到的財務，只差繳費的不算；重跑不重複', async () => {
+      const { klass, ids } = await january('通知');
+      const gone = await enroll(klass);
+      const split = await enroll(klass);
+      await bill(gone);
+      await bill(split, { campus: fx.other });
+      await endClass(klass);
+      // 上到結束日、只差繳費；課都上完也繳清
+      const full = await january('通知只差繳費', { end: END });
+      await bill(await enroll(full.klass), { amount: 3000 });
+      await endFinishedClasses(pool!, NEXT, [ctx.orgId]);
+      expect(ids.size).toBe(8);
+      // 結束日當天還不發：名單上已經有餐要退也一樣
+      await mealLater(gone);
+      await fire(END);
+      expect(await notes(klass)).toEqual([]);
+      await fire();
+      const sent = await notes(klass);
+      const [{ id: run }] = (await q('select id from class_end_runs where class_id = $1', [
+        klass,
+      ])) as [{ id: string }];
+      expect(new Map(sent.map((n) => [n.user_id, n.title]))).toEqual(
+        new Map([
+          [home, '通知 1/15 結束，還有 2 位的錢要處理'],
+          [far, '通知 1/15 結束，還有 1 位的錢要處理'],
+        ]),
+      );
+      expect(new Set(sent.map((n) => n.key))).toEqual(new Set([classEndedKey(run)]));
+      expect(await notes(full.klass)).toEqual([]);
+      await fire();
+      expect(await notes(klass)).toHaveLength(2);
+    });
+
+    it('上到結束日的班，排程同一輪收班並通知；處理完或過了 7 天的不發', async () => {
+      const { klass } = await january('排程通知', { end: END, cancelled: [] });
+      const kid = await enroll(klass, { status: 'pending_payment' });
+      await bill(kid);
+      const done = await january('都處理完');
+      const handled = await enroll(done.klass);
+      await bill(handled);
+      await endClass(done.klass);
+      // 決定過的人還訂著餐：他處理時就看得到，不再通知
+      await mealLater(handled);
+      await q(
+        'update enrollment_end_snapshots set settled_at = now() where run_id in (select id from class_end_runs where class_id = $1)',
+        [done.klass],
+      );
+      const late = await january('太久了');
+      await bill(await enroll(late.klass));
+      await endClass(late.klass, '2026-01-08', '2026-01-08');
+      const opts = { today: NEXT, batchSize: 10, push: null, orgIds: [ctx.orgId] };
+      await runPush(pool!, { ...opts, sendOnly: true });
+      expect(await notes(klass)).toEqual([]);
+      await runPush(pool!, opts);
+      expect((await notes(klass)).map((n) => n.user_id)).toEqual([home]);
+      expect(await notes(done.klass)).toEqual([]);
+      expect(await notes(late.klass)).toEqual([]);
+    });
+
+    it('收班當下收到的人不再收、沒收到的補發；重開後同一天再收會再發', async () => {
+      const { klass } = await january('當天發過');
+      const mine = await enroll(klass);
+      const split = await enroll(klass);
+      await bill(mine);
+      await bill(split, { campus: fx.other });
+      await endClass(klass);
+      const latest = async () =>
+        (
+          await q<{ id: string }>(
+            'select id from class_end_runs where class_id = $1 order by created_at desc limit 1',
+            [klass],
+          )
+        )[0]!.id;
+      await q(
+        `insert into notifications (org_id, user_id, role, kind, dedupe_key, payload, created_at)
+         values ($1, $2, 'admin', 'class_ended', $3, $4, '2026-01-15 21:00+08')`,
+        [
+          ctx.orgId,
+          home,
+          classEndedKey(await latest()),
+          { title: '當天', body: '', url: `/admin/payments/class-end?classId=${klass}` },
+        ],
+      );
+      await fire();
+      expect(new Map((await notes(klass)).map((n) => [n.user_id, n.title]))).toEqual(
+        new Map([
+          [home, '當天'],
+          [far, '當天發過 1/15 結束，還有 1 位的錢要處理'],
+        ]),
+      );
+      await reopen(klass, [mine, split]);
+      await endClass(klass);
+      await fire();
+      expect(await notes(klass)).toHaveLength(4);
+    });
+
+    it('先收到 1/20、再提早收到 1/15：1/16 發一則寫 1/15，1/21 不再發', async () => {
+      const { klass } = await january('收兩次');
+      await bill(await enroll(klass, { status: 'pending_payment' }));
+      await endClass(klass, '2026-01-20', '2026-01-10');
+      await endClass(klass, END, '2026-01-12');
+      await fire();
+      expect((await notes(klass)).map((n) => [n.user_id, n.title])).toEqual([
+        [home, '收兩次 1/15 結束，還有 1 位的錢要處理'],
+      ]);
+      await fire('2026-01-21');
+      expect(await notes(klass)).toHaveLength(1);
+    });
+
+    it('名單選了分校：班或帳單在那校的才列；有別校帳單照樣標', async () => {
+      const { klass } = await january('選分校');
+      const mine = await enroll(klass);
+      const split = await enroll(klass);
+      await bill(mine);
+      await bill(split, { campus: fx.other });
+      await endClass(klass);
+      const at = async (campus: string) => {
+        const res = await app.request(
+          `/api/class-settlements?classId=${klass}&campusId=${campus}`,
+          {},
+          env,
+        );
+        expect(res.status, await res.clone().text()).toBe(200);
+        const { data } = (await res.json()) as {
+          data: Array<{ enrollmentId: string; otherCampus: boolean; campusIds?: unknown }>;
+        };
+        expect(data.every((r) => r.campusIds === undefined)).toBe(true);
+        return new Map(data.map((r) => [r.enrollmentId, r.otherCampus]));
+      };
+      expect(await at(fx.campus)).toEqual(
+        new Map([
+          [mine.id, false],
+          [split.id, false],
+        ]),
+      );
+      expect(await at(fx.other)).toEqual(new Map([[split.id, false]]));
+      ctx.campusScope = [fx.campus];
+      expect(await at(fx.campus)).toEqual(
+        new Map([
+          [mine.id, false],
+          [split.id, true],
+        ]),
+      );
+      // 他管不到的分校：全站共用的檢查先擋
+      const denied = await app.request(`/api/class-settlements?campusId=${fx.other}`, {}, env);
+      expect(denied.status).toBe(403);
+      ctx.campusScope = null;
+    });
   });
 });

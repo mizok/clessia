@@ -167,7 +167,7 @@ export async function writeDailyCheckin(
   // 卡已經寫了：回錯讓人重掃，不能當成沒有試聽、悄悄少寫那堂
   if (trials.error) return { error: trials.error };
   if (pending.error) return { error: pending.error };
-  const enrollmentRows = (enrollments ?? []) as DailyCheckinEnrollment[];
+  const enrollmentRows = (enrollments ?? []) as unknown as DailyCheckinEnrollment[];
   const leaves = ((leaveRows ?? []) as Array<Record<string, unknown>>).map(toLeaveWindow);
   const coveredByLeave = (session: SessionWindow) =>
     leaves.some((leave) => leaveCoversSession(leave, session));
@@ -224,7 +224,10 @@ export async function writeDailyCheckin(
   const ensureClassIds = [
     ...new Set([
       ...classIds,
-      ...enrolledClassIdsOn((pending.data ?? []) as DailyCheckinEnrollment[], checkinDate),
+      ...enrolledClassIdsOn(
+        (pending.data ?? []) as unknown as DailyCheckinEnrollment[],
+        checkinDate,
+      ),
     ]),
   ];
   if (ensureClassIds.length > 0) {

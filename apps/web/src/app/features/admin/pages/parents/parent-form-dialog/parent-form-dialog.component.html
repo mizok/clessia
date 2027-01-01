@@ -66,9 +66,13 @@
           inputId="parent-kids"
           ariaLabel="關聯學生"
           [ngModel]="selectedStudents()"
-          (ngModelChange)="selectedStudents.set($event ?? []); errorMessage.set(null)"
-          [suggestions]="studentSuggestions()"
-          (completeMethod)="searchStudents($event)"
+          (ngModelChange)="
+            selectedStudents.set($event ?? []); studentSearch.clearError(); errorMessage.set(null)
+          "
+          [showEmptyMessage]="!studentSearch.error()"
+          [emptyMessage]="studentSearch.emptyText()"
+          [suggestions]="studentSearch.suggestions()"
+          (completeMethod)="studentSearch.search($event.query)"
           [multiple]="true"
           optionLabel="name"
           placeholder="輸入姓名搜尋，可以選多位"
@@ -76,6 +80,14 @@
           [fluid]="true"
           appendTo="body"
         />
+        @if (studentSearch.error(); as msg) {
+          <span
+            class="mt-1 block text-xs text-error-600"
+            role="alert"
+            data-part="student-search-error"
+            >{{ msg }}</span
+          >
+        }
         @if (kidsRequired()) {
           <!-- #2801：受限管理員只看得到孩子在他分校有報名的家長 -->
           <p class="mt-1 mb-0 text-sm text-zinc-600" data-part="kids-required-hint">

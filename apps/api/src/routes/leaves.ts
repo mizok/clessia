@@ -281,7 +281,7 @@ async function resolveBoundSessions(
     .eq('student_id', studentId)
     .in('status', ENROLLED_STATUSES)
     .or(ENROLLED_STATUS_OR);
-  const ranges = (enrollments ?? []) as LeaveAttendanceEnrollmentRow[];
+  const ranges = (enrollments ?? []) as unknown as LeaveAttendanceEnrollmentRow[];
 
   const sessions: Array<{ sessionId: string; date: string }> = [];
   for (const sessionId of ids) {

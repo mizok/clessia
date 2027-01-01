@@ -305,6 +305,8 @@ export async function paidSinceWaiver(
 /**
  * 補收一堂：那列金額改 0（問過、決定照收）、同張帳單加一筆正明細＝目前全部金額，負明細不動、不刪列。
  * 明細標 waiver_role='recharge'：作廢重開照抄、不能改；算這班剩下的學費時算進去。
+ * 收班的那堂已經復課：連決定一起清，不然之後退不了、停課清單也列不到（#3469；還停著的是「決定照收」，留著）。
+ * 那堂先鎖再看：同時在復課的等它做完，才不會兩邊都沒清。
  * 帶原本那筆決定的 id：那堂之後被新的不收蓋掉，舊決定的明細加總仍是 0，不會再整筆補收一次（#3469）。
  */
 export async function rechargeWaiverInTx(
@@ -335,10 +337,61 @@ export async function rechargeWaiverInTx(
       w.refund_action_id,
     ],
   );
+  const { rows: held } = await db.query(
+    `select s.status <> 'cancelled' as back from public.sessions s
+      where s.org_id = $1::uuid
+        and s.id = (select w.session_id from public.session_waivers w where w.id = $2::uuid and w.source = 'class_end')
+        for share`,
+    [input.orgId, input.waiverId],
+  );
+  const back = (held[0] as { back: boolean } | undefined)?.back ?? false;
   await db.query(
-    `update public.session_waivers set amount = 0, recharged_at = now(), recharged_by = $3
+    `update public.session_waivers
+        set amount = 0, recharged_at = now(), recharged_by = $3,
+            decided_at = case when $4::boolean then null else decided_at end,
+            decided_by = case when $4::boolean then null else decided_by end
       where org_id = $1::uuid and id = $2::uuid`,
-    [input.orgId, input.waiverId, input.by],
+    [input.orgId, input.waiverId, input.by, back],
   );
   return (ins.rows[0] as { id: string }).id;
+}
+
+/**
+ * 復課的堂，收班留下的 0 元紀錄拿掉，那堂才能再退、改時段時也不再是它在擋（#3469）：
+ * - 照收（沒有補收過）：刪掉
+ * - 少收後又補收的：留著（退費憑證靠它印日期），只清決定，變回 `OPEN_CLASS_END_ROW`
+ *
+ * 金額大於 0（少收中）與別的來源不動。跟復課同一筆交易、在改課堂之後呼叫；一列一筆稽核。
+ */
+export async function clearClassEndKeepsInTx(
+  db: Queryable,
+  input: {
+    readonly orgId: string;
+    readonly sessionIds: readonly string[];
+    readonly userId: string;
+    readonly userName: string | null;
+  },
+): Promise<void> {
+  await db.query(
+    `with hit as (
+       select w.id, w.enrollment_id, w.session_id, w.keep_reason, w.decided_by, w.decided_at,
+              w.recharged_at is not null or w.adjustment_item_id is not null as recharged
+         from public.session_waivers w
+        where w.org_id = $1::uuid and w.session_id = any($2::uuid[])
+          and w.source = 'class_end' and w.amount = 0
+     ), gone as (
+       delete from public.session_waivers w using hit where w.id = hit.id and not hit.recharged
+     ), cleared as (
+       update public.session_waivers w set decided_at = null, decided_by = null
+         from hit where w.id = hit.id and hit.recharged
+     )
+     insert into public.audit_logs
+       (org_id, user_id, user_name, resource_type, resource_id, resource_name, action, details)
+     select $1::uuid, $3::text, $4::text, 'enrollment', hit.enrollment_id::text, null, 'class_end_keep_undo',
+            jsonb_build_object('sessionIds', jsonb_build_array(hit.session_id), 'note', '那堂恢復上課',
+                               'keepReason', hit.keep_reason, 'decidedBy', hit.decided_by,
+                               'decidedAt', hit.decided_at::text, 'recharged', hit.recharged)
+       from hit`,
+    [input.orgId, [...input.sessionIds], input.userId, input.userName],
+  );
 }

@@ -527,9 +527,9 @@ export function arrivalLine(s: Session, today: string): string | null {
   if (s.eventDate < today) return `到班 ${ratio}`;
   // 請假數跟點名名單「N 人請假」同一條規則（excusedCount：on_leave 或假單蓋到、沒記有來，#2962 第 15 列）
   const leave = s.excusedCount > 0 ? ` · 請假 ${s.excusedCount}` : '';
-  if (arrived === 0) return `還沒有人掃碼到班（${ratio}）${leave}`;
+  if (arrived === 0) return `還沒有人到班（${ratio}）${leave}`;
   const notYet = Math.max(0, s.enrolledCount - arrived - s.excusedCount);
-  return `已掃碼到班 ${ratio} · 還沒到 ${notYet}${leave}`;
+  return `已到班 ${ratio} · 還沒到 ${notYet}${leave}`;
 }
 
 function stateTextOf(s: Session, ctx: ScheduleCtx, isNext: boolean): string {

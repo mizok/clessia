@@ -7,7 +7,12 @@ import { writeArrivalCancels, writeArrivalNotices, type ArrivalCard } from '../l
 import { pushNotifications } from '../lib/push-run';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { toB64u } from '../lib/web-push';
-import { BORROW_SEED_ADMIN, SEED_PARENT_USER } from '../test-utils/seed-borrow';
+import {
+  BORROW_SEED_ADMIN,
+  SEED_ADMIN_USER,
+  SEED_PARENT_USER,
+  SEED_STAFF_USER,
+} from '../test-utils/seed-borrow';
 
 /**
  * #3276 到班通知對真 Postgres：收件人、分校模式、去重鍵帶「第幾次」、更正、直送推播。
@@ -116,16 +121,17 @@ run('到班通知對真 Postgres（#3276）', () => {
     admin = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
     teacher = (
       await q<{ user_id: string }>(
-        `SELECT t.user_id FROM user_roles t WHERE t.role = 'teacher'
+        `SELECT t.user_id FROM user_roles t WHERE t.role = 'teacher' AND t.${SEED_STAFF_USER}
            AND NOT EXISTS (SELECT 1 FROM user_roles a WHERE a.user_id = t.user_id AND a.role = 'admin')
          ORDER BY t.user_id LIMIT 1`,
       )
     )[0]!.user_id;
     noParentRole = (
       await q<{ id: string }>(
-        `SELECT u.id FROM ba_user u
-         WHERE NOT EXISTS (SELECT 1 FROM user_roles p WHERE p.user_id = u.id AND p.role = 'parent')
-         ORDER BY u.id LIMIT 1`,
+        `SELECT u.user_id AS id FROM user_roles u
+         WHERE u.${SEED_ADMIN_USER}
+           AND NOT EXISTS (SELECT 1 FROM user_roles p WHERE p.user_id = u.user_id AND p.role = 'parent')
+         ORDER BY u.user_id LIMIT 1`,
       )
     )[0]!.id;
   });

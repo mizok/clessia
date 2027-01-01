@@ -106,7 +106,7 @@ BEGIN
   DELETE FROM public.campuses            WHERE org_id = v_org;  -- 教室、人員分校
   DELETE FROM public.refund_terms_versions WHERE org_id = v_org;  -- 收據印標準文字
   -- 人員只留展示要用的：六位老師、離職老師、掃碼機台、櫃台。
-  -- 管理員的 user_roles 一列都不動（seed.sql 的權限矩陣；哨兵數 13 列、admin10 空權限）。
+  -- 既有管理員的 user_roles 一列都不動（seed.sql 的權限矩陣）；第 2 段另加標準的普通、高級各一位。
   -- 多出來的老師拿掉 staff 與 teacher 角色；契約測試借的 teacher0001／0002 在保留名單裡。
   DELETE FROM public.staff
    WHERE org_id = v_org
@@ -187,13 +187,33 @@ BEGIN
   SELECT id, v_wenshan FROM public.staff
    WHERE org_id = v_org AND user_id IN (v_desk, '40000000-0000-0000-0000-000000000007');
 
+  -- 標準的普通、高級管理員各一位（#3705）。借 teacher0008／0009：上面清場後沒有角色、也沒有人員列（不建帳號，c2）。
+  -- 兩組權限照 apps/api/src/lib/permissions.ts 的 BASIC_PERMISSIONS／ADVANCED_PERMISSIONS 抄，
+  -- permissions.spec.ts 比對。普通只看文山；高級另外給「看全部分校」
+  INSERT INTO public.staff (org_id, user_id, display_name, status)
+  SELECT v_org, x.uid, x.name, 'active'
+    FROM (VALUES ('40000000-0000-0000-0000-000000000008', '許庭瑜'),
+                 ('40000000-0000-0000-0000-000000000009', '沈柏安')) AS x(uid, name)
+    JOIN public.ba_user u ON u.id = x.uid;
+  INSERT INTO public.user_roles (user_id, role, permissions)
+  SELECT x.uid, 'admin', x.perms::jsonb
+    FROM (VALUES
+      ('40000000-0000-0000-0000-000000000008', '["basic_operations"]'),
+      ('40000000-0000-0000-0000-000000000009', '["basic_operations", "manage_courses", "manage_students", "manage_finance", "manage_staff", "manage_org_settings", "view_reports", "send_announcements", "all_campuses"]')
+    ) AS x(uid, perms)
+    JOIN public.ba_user u ON u.id = x.uid
+  ON CONFLICT (user_id, role) DO UPDATE SET permissions = EXCLUDED.permissions;
+  INSERT INTO public.staff_campuses (staff_id, campus_id)
+  SELECT id, v_wenshan FROM public.staff
+   WHERE org_id = v_org AND user_id = '40000000-0000-0000-0000-000000000008';
+
   -- 掃碼機台（#1127）：只有 kiosk 角色、綁文山
   DELETE FROM public.user_roles
    WHERE user_id = '40000000-0000-0000-0000-000000000088' AND role <> 'kiosk';
   INSERT INTO public.user_roles (user_id, role, permissions)
   VALUES ('40000000-0000-0000-0000-000000000088', 'kiosk', '[]'::jsonb)
   ON CONFLICT (user_id, role) DO NOTHING;
-  UPDATE public.staff SET display_name = '門口掃碼機台', status = 'active'
+  UPDATE public.staff SET display_name = '門口平板', status = 'active'
    WHERE org_id = v_org AND user_id = '40000000-0000-0000-0000-000000000088';
   INSERT INTO public.staff_campuses (staff_id, campus_id)
   SELECT id, v_wenshan FROM public.staff

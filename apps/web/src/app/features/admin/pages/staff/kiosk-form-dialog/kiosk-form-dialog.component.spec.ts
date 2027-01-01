@@ -44,7 +44,7 @@ describe('KioskFormDialogComponent（#1127）', () => {
     const create = vi.fn();
     const { c, el, fixture } = setup({ campuses }, { create });
 
-    expect(el.querySelector('h2')?.textContent?.trim()).toBe('新增掃碼機台');
+    expect(el.querySelector('h2')?.textContent?.trim()).toBe('新增到班機台');
     c.save();
     fixture.detectChanges();
     expect(create).not.toHaveBeenCalled();

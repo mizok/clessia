@@ -312,6 +312,7 @@ run('正常上到結束日自動結束（#3476）', () => {
           orgId: ctx.orgId,
           classId: klass,
           studentId: kid,
+          enrollmentId: id,
           since: null,
         });
       expect(await counted()).toEqual([morning.session]);
@@ -384,6 +385,7 @@ run('正常上到結束日自動結束（#3476）', () => {
           orgId: ctx.orgId,
           classId: klass,
           studentId: kid,
+          enrollmentId: id,
           since: null,
         });
       expect(await charged()).toEqual(['absent']);

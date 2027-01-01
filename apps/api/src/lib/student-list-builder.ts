@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CampusCounts } from './campus-scope';
 import { schoolMismatchClause, type SchoolLevel } from './grade-promotion';
 import type { StudentListParams, StudentListResult } from './student-list-sql';
+import { ownParents, PARENT_RELATION_COLUMNS, type ParentRelationRow } from './student-parents';
 
 /**
  * `GET /api/students` 的 query builder 版本（#1595 P2 ②）：**參數與回傳跟 `loadStudentListViaSql` 同一份介面**。
@@ -282,7 +283,7 @@ export async function loadStudentListViaBuilder(
   let query = supabase
     .from('students')
     .select(
-      `*, schools(id, name, short_name), parent_student_relations(is_primary, relation, parents(id, name, user_id)), enrollments(id, status, effective_to, classes(id, name, campus_id, campuses(name, card_periods))), trial_requests(status), ${ACTIVE_CARD_EMBED}${scopeEmbed}`,
+      `*, schools(id, name, short_name), parent_student_relations(${PARENT_RELATION_COLUMNS}), enrollments(id, status, effective_to, classes(id, name, campus_id, campuses(name, card_periods))), trial_requests(status), ${ACTIVE_CARD_EMBED}${scopeEmbed}`,
       { count: 'exact' },
     )
     .eq('org_id', orgId)
@@ -336,28 +337,21 @@ export async function loadStudentListViaBuilder(
   // 數不出來就不回 0
   if (gradeCounts.error) fail('年級章節計數', gradeCounts.error);
 
-  const rows = (list.data ?? []) as unknown as Array<Record<string, unknown>>;
-
-  // 家長電話（只有管理員，計畫席裁 #1138 Q-b A）：查本頁每位學生的**主要**家長（is_primary 優先，同 route 的 relationsOf），
-  // 跟 SQL 一樣帶在 `parents.phone`。回新物件，不改查回來的列。ba_user 唯讀（c2 只禁寫）
-  type Rel = {
-    is_primary: boolean;
-    parents: { name?: string; user_id: string | null } | null;
-  };
   const relsOf = (row: Record<string, unknown>) =>
-    (row['parent_student_relations'] as Rel[] | null) ?? [];
+    (row['parent_student_relations'] as ParentRelationRow[] | null) ?? [];
+  const rows = ((list.data ?? []) as unknown as Array<Record<string, unknown>>).map((row) => ({
+    ...row,
+    parent_student_relations: ownParents(relsOf(row), orgId),
+  }));
+
+  // 家長電話（只有管理員，計畫席裁 #1138 Q-b A）：查本頁每位學生的**主要**家長（`ownParents` 排過，有名字的第一位），
+  // 跟 SQL 一樣帶在 `parents.phone`。回新物件，不改查回來的列。ba_user 唯讀（c2 只禁寫）
   const phoneByUser = new Map<string, string | null>();
   if (p.withPhone) {
     const userIds = [
       ...new Set(
         rows
-          .map(
-            (row) =>
-              relsOf(row)
-                .filter((r) => r.parents?.name)
-                .sort((a, b) => (b.is_primary ? 1 : 0) - (a.is_primary ? 1 : 0))[0]?.parents
-                ?.user_id,
-          )
+          .map((row) => row.parent_student_relations.find((r) => r.parents.name)?.parents.user_id)
           .filter((id): id is string => !!id),
       ),
     ];
@@ -373,9 +367,9 @@ export async function loadStudentListViaBuilder(
   const withPhones = p.withPhone
     ? rows.map((row) => ({
         ...row,
-        parent_student_relations: relsOf(row).map((r) => ({
+        parent_student_relations: row.parent_student_relations.map((r) => ({
           ...r,
-          parents: r.parents && {
+          parents: {
             ...r.parents,
             phone: (r.parents.user_id && phoneByUser.get(r.parents.user_id)) || null,
           },

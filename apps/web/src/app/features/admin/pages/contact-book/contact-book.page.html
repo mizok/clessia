@@ -204,8 +204,7 @@
           <app-student-autocomplete
             [value]="student()"
             (valueChange)="onStudentChange($event)"
-            [suggestions]="studentSuggestions()"
-            (queryChange)="onStudentQuery($event)"
+            [search]="studentSearch"
             placeholder="找學生"
             ariaLabel="篩選學生"
           />

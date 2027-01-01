@@ -7,10 +7,9 @@ import { createServiceClientFromEnv } from '../lib/supabase';
 import { SEED_STAFF_USER, BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
- * #2232（#1928 C 段）：課堂批次與「停掉班級未來的課」一次超過 ~200 堂就 414，對真的本機 PostgREST 跑。
+ * #2232（#1928 C 段）：課堂批次一次超過 ~200 堂就 414，對真的本機 PostgREST 跑。
  *
- * 原本六支 `PATCH /sessions/batch-*` 把勾到的 id 整串放進 `.in('id', …)`（查詢與更新都在 URL 上），
- * `cancel-future-sessions` 先撈出這個班未來的課堂 id 再 `.update().in('id', …)`。替身不在乎 URL 長度，量不到。
+ * 原本六支 `PATCH /sessions/batch-*` 把勾到的 id 整串放進 `.in('id', …)`（查詢與更新都在 URL 上）。替身不在乎 URL 長度，量不到。
  *
  * 一個班 250 堂（每週一堂、錯開日期不撞堂），每支各打一次 250 堂，並看 DB 真的改了 250 堂。
  */
@@ -255,30 +254,5 @@ run('課堂批次與停掉未來的課超過 200 堂（#2232）', () => {
         )[0]!.n,
       ),
     ).toBe(N);
-  });
-
-  it('停掉班級未來的課：250 堂都停，不經過 id 清單', async () => {
-    await reset();
-    const res = await app.request(
-      `/api/classes/${fx.klass}/cancel-future-sessions`,
-      { method: 'POST' },
-      env,
-    );
-    await ok(res);
-    expect(((await res.json()) as { cancelled: number }).cancelled).toBe(N);
-    expect(await count("status = 'cancelled'")).toBe(N);
-  });
-
-  it('班級底下的批次（web 沒有呼叫端）上限 100：101 堂回 400', async () => {
-    const res = await app.request(
-      `/api/classes/${fx.klass}/sessions/batch-cancel`,
-      {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ sessionIds: fx.ids.slice(0, 101), dryRun: true }),
-      },
-      env,
-    );
-    expect(res.status).toBe(400);
   });
 });

@@ -211,8 +211,7 @@ export class RoutesCatalog {
   );
   /**
    * 停課沒補課（#3472）：課程管理（排補課、看不到金額）與財務管理（退錢或不退）都進得來（擁有者 12-27）。
-   * 放「課務管理」：只有課程管理的人進不了帳單頁。**先不打開**（討論席 12-30，等買堂數 #3589）：
-   * 打開時 showInMenu 改 true、拿掉 admin.routes 那條的 canMatch。
+   * 放「課務管理」：只有課程管理的人進不了帳單頁。買堂數的班還沒列（#3572 第 3 項），頁面上方那行寫明。
    */
   public static readonly ADMIN_CANCELLED_UNMADE = this.register(
     'cancelled-unmade',
@@ -220,7 +219,7 @@ export class RoutesCatalog {
     '停課沒補課',
     UserType.ADMIN,
     'pi-calendar-times',
-    false,
+    true,
     NavigationGroup.ADMIN_ACADEMICS,
     ['manage_courses', 'manage_finance'],
   );
@@ -445,6 +444,17 @@ export class RoutesCatalog {
     UserType.ADMIN,
     'pi-credit-card',
     true,
+    NavigationGroup.ADMIN_FINANCE,
+    'manage_finance',
+  );
+  /** 班結束後要處理（#3404）：從收費頁待辦、通知、班級頁進來，不放選單 */
+  public static readonly ADMIN_CLASS_SETTLE = this.register(
+    'payments/class-end',
+    '/admin/payments/class-end',
+    '班結束後要處理',
+    UserType.ADMIN,
+    'pi-flag',
+    false,
     NavigationGroup.ADMIN_FINANCE,
     'manage_finance',
   );

@@ -192,6 +192,18 @@ function setup(
 }
 
 describe('CancelledUnmadePage（#3472）', () => {
+  it.each<[string, UnmadeList | Observable<UnmadeList>]>([
+    ['有要決定的', LIST],
+    ['清單空的', { data: [], money: [] }],
+    ['還在讀', new Subject<UnmadeList>()],
+    ['讀不到', throwError(() => new Error('x'))],
+  ])('買堂數的學生不列在這裡：%s也寫', (_name, list) => {
+    const t = setup(true, [list]);
+    expect(t.q('[data-testid="unmade-pack-note"]')!.textContent!.trim()).toBe(
+      '目前買堂數的學生不列在這裡：停課那堂沒有扣堂，堂數還在。要補課，到課表按停課那堂的「加開補課」。',
+    );
+  });
+
   it('選處理方式：安排補課照樣列出但不能按，寫還沒開放', () => {
     const t = setup(true);
     t.toChoose();

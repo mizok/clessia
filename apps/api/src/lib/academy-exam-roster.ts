@@ -1,6 +1,8 @@
 import type { Queryable } from './identity-sql';
 import {
+  CLASS_END_COLUMNS_SQL,
   ENROLLMENT_PAUSES_SQL,
+  isListedAfterClassEnd,
   isListedOn,
   loadDaySlots,
   toEnrollmentRange,
@@ -29,7 +31,8 @@ import {
  * 欠準致命** —— 一個補不滿的 N/M 會訓練使用者忽略這個訊號，然後真正沒登完的那場
  * 也一起被忽略。
  *
- * 「在籍」的判斷走 `lib/session-roster.ts` 的 `isListedOn`（聯絡簿也走它；停權當天看當天的課，#3535）。
+ * 「在籍」的判斷走 `lib/session-roster.ts` 的 `isListedOn`（聯絡簿也走它；停權當天看當天的課，#3535），
+ * 班結束後補課那天的考試再認補課名單（`isOnExamRoster`，#3473）。
  * 這裡不重寫日期比較 —— 考試名單原本自己寫了一次 `status='active'`，而那跟出勤用的
  * 「某天在籍」**語意本來就不同**，所以不是重複而是其中一份是錯的。
  */
@@ -45,8 +48,25 @@ export interface ExamExpectedCountInput {
   /** 這些班級的報名。呼叫端要先排除 `void`（見 `loadAcademyExamExpectedCounts`） */
   readonly enrollments: ReadonlyArray<ExamEnrollmentRow>;
   readonly scores: ReadonlyArray<{ readonly exam_id: string; readonly student_id: string }>;
-  /** 停權當天的課（`loadDaySlots(報名)`） */
+  /** 停權當天與班結束後考試那天的課（`loadDaySlots(報名, 考試日)`） */
   readonly daySlots: DaySlots;
+}
+
+/**
+ * 考試那天要不要列這筆報名 —— 應登人數、登分名單、單班成績、考試彙總、成績總覽都走這一支（#3473）：
+ * - 那天報名還有效：照 `isListedOn`，**不看補課名單**（考試不一定在補課那堂考，少列的人沒有地方登分）
+ * - 他跟著班結束、考試在他結束日之後：那天這班任何一堂補課的名單上有他才算
+ */
+export function isOnExamRoster(
+  row: Omit<ExamEnrollmentRow, 'class_id'>,
+  classId: string,
+  examDate: string,
+  slots: DaySlots,
+): boolean {
+  const range = toEnrollmentRange(row);
+  if (isListedOn(range, classId, examDate, slots)) return true;
+  const lists = (slots.get(`${classId}|${examDate}`) ?? []).map((s) => s.attendeeIds);
+  return isListedAfterClassEnd(range, row.student_id, examDate, lists);
 }
 
 /**
@@ -84,7 +104,7 @@ export function buildAcademyExamExpectedCounts(input: ExamExpectedCountInput): M
 
     for (const classId of classesByExam.get(exam.id) ?? []) {
       for (const row of enrollmentsByClass.get(classId) ?? []) {
-        if (isListedOn(toEnrollmentRange(row), classId, exam.examDate, input.daySlots)) {
+        if (isOnExamRoster(row, classId, exam.examDate, input.daySlots)) {
           students.add(row.student_id);
         }
       }
@@ -118,7 +138,7 @@ export interface AcademyExamCounts {
  * 考試×班與報名的錯誤還被吞掉 —— N 少算、M 變 0，待辦數字靜默錯。
  *
  * `exams` 是呼叫端已經照分校／老師範圍授權過的集合，這裡只拿它當參數，`org_id` 只是防呆、
- * **不寫分校條件**。分母口徑仍由 `buildAcademyExamExpectedCounts`＋`isListedOn` 一份規則決定
+ * **不寫分校條件**。分母口徑仍由 `buildAcademyExamExpectedCounts`＋`isOnExamRoster` 一份規則決定
  * （不在 SQL 重寫「考試日在籍」）；SQL 只回原料。三支同一輪平行發。失敗丟例外（路由回 500）。
  */
 export async function loadAcademyExamCounts(
@@ -153,7 +173,8 @@ export async function loadAcademyExamCounts(
       // 日期轉 text：pg 預設把 date 解成 JS Date，`isListedOn` 比的是 'YYYY-MM-DD' 字串
       `select e.class_id, e.student_id,
               e.effective_from::text as effective_from, e.effective_to::text as effective_to,
-              e.status, null as last_day_until, ${ENROLLMENT_PAUSES_SQL} as enrollment_pauses
+              e.status, null as last_day_until, ${ENROLLMENT_PAUSES_SQL} as enrollment_pauses,
+              ${CLASS_END_COLUMNS_SQL}
          from public.enrollments e
         where e.org_id = $1::uuid and e.status <> 'void'
           and e.class_id in (
@@ -178,7 +199,12 @@ export async function loadAcademyExamCounts(
       examClasses,
       enrollments: enrollmentRows,
       scores: scoreRows,
-      daySlots: await loadDaySlots(() => db, orgId, enrollmentRows),
+      daySlots: await loadDaySlots(
+        () => db,
+        orgId,
+        enrollmentRows,
+        exams.map((exam) => exam.examDate),
+      ),
     }),
     recorded,
     classesByExam,

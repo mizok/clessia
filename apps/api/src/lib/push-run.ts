@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import { deriveInvoiceStatus, isOpenInvoice, type PaymentRow } from './invoice-status';
 import { endFinishedClasses } from './class-auto-end';
+import { enqueueClassSettleNotices } from './class-settle-notice';
 import { withTx } from './pg-tx';
 import { runDueWithdrawals } from './withdrawal-schedule';
 import { isQuietHour, MUTABLE_KINDS } from './push-policy';
@@ -441,7 +442,7 @@ async function guarded(db: PoolClient, name: string, fn: () => Promise<number>):
 }
 
 /** 找到期的班那一句失敗也不能擋住送出（單班失敗在 `endFinishedClasses` 裡處理） */
-async function autoEndClasses(pool: Pool, today: string, orgs: Orgs): Promise<void> {
+async function autoEndClasses(pool: Pool, today: string, orgs: Orgs): Promise<number> {
   try {
     await endFinishedClasses(pool, today, orgs);
   } catch (err) {
@@ -449,6 +450,16 @@ async function autoEndClasses(pool: Pool, today: string, orgs: Orgs): Promise<vo
       '[notify] 班級到期自動結束失敗（推播照常）:',
       err instanceof Error ? err.message : err,
     );
+  }
+  // 班結束的隔天，名單有人要處理就通知財務（#3404）。自己查，不接在上面那支的結果後面：發失敗下一輪會再找到
+  try {
+    return await enqueueClassSettleNotices(pool, today, orgs);
+  } catch (err) {
+    console.error(
+      '[notify] 班結束後要處理的通知失敗（推播照常）:',
+      err instanceof Error ? err.message : err,
+    );
+    return 0;
   }
 }
 
@@ -486,9 +497,10 @@ export async function runPush(pool: Pool, opts: PushRunOptions): Promise<PushRun
     );
     return { enqueued, digests, jobs, skipped: skippedUpfront + skipped, purged: rowCount ?? 0 };
   });
-  const { enqueued, digests, jobs, skipped, purged } = first;
+  const { enqueued, jobs, skipped, purged } = first;
   // 班上到結束日的學生自動算結束（#3476）：在預定退班之後；一班一筆交易，不跟上面那筆一起鎖
-  if (!opts.sendOnly) await autoEndClasses(pool, opts.today, orgs);
+  const digests =
+    first.digests + (opts.sendOnly ? 0 : await autoEndClasses(pool, opts.today, orgs));
   if (jobs.length === 0) {
     return {
       enqueued,

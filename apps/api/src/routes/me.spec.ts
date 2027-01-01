@@ -146,7 +146,7 @@ describe('GET /api/me —— 查詢次數（#1595 P2a）', () => {
 // #2705：機台（純 kiosk）要讀得到自己的身分，但只有身分與分校；route 底下的其他東西一律不開
 describe('/api/me —— 掃碼機台（#2705）', () => {
   const selfRows = {
-    staff: { display_name: '門口掃碼機台', birthday: '1990-01-02' },
+    staff: { display_name: '門口平板', birthday: '1990-01-02' },
     parent: null,
     assignedCampusIds: ['c1'],
   };
@@ -187,7 +187,7 @@ describe('/api/me —— 掃碼機台（#2705）', () => {
     const res = await kioskApp().request('/api/me');
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
-      displayName: '門口掃碼機台',
+      displayName: '門口平板',
       roles: ['kiosk'],
       assignedCampusIds: ['c1'],
       email: null,
