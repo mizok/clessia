@@ -356,6 +356,20 @@ describe('WithdrawDialogComponent（#3300）', () => {
       TestBed.resetTestingModule();
       await open({ invoices: [bill({ used: 8 }, { maxWaive: 0, laterSessions: 2 })] });
       expect(shown()).not.toContain('算完了');
+      TestBed.resetTestingModule();
+      // 班延期、學費還掛在開課以前那期（#3529）：一天都沒算到，後面也沒有堂
+      const notOpen = { used: 0, total: 31, unit: 'day' as never };
+      await open({ invoices: [bill(notOpen, { maxWaive: 0 })] });
+      expect(usageLines()).toEqual(['這張帳單一共算 31 天，到最後上課日是 0 天。']);
+    });
+
+    it('已經開帳、後面的課還沒排：寫看不出一共有幾堂，不寫看不出他上了幾堂', async () => {
+      await open({ invoices: [bill({ used: 4, total: 0, suspended: 3 })] });
+      expect(usageLines()).toEqual([
+        '要算 4 堂（請假、缺席也算）。',
+        '有 3 堂因為停權沒有來。',
+        '後面的課還沒有排，所以看不出一共有幾堂。',
+      ]);
     });
 
     it('還沒開帳、月中加入：他有幾堂用他自己的，不寫還有幾堂沒上；沒停權的寫一句', async () => {
