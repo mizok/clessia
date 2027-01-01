@@ -53,7 +53,7 @@ const toRow = (m: SessionMeal, ...notes: Line[]): Row => ({
   notes: [...notes, line(m.trialOnly ? '試聽，請自己通知家長' : '')].filter((n) => n.text),
 });
 
-/** 要有人去做事的（告訴別校、去哪重訂）收起來等於沒寫，所以只收沒有提醒的 */
+/** 要有人去做事的（去哪重訂、通知家長）收起來等於沒寫，所以只收沒有提醒的 */
 const fold = (rows: readonly Row[]): Pick<Group, 'rows' | 'shown' | 'folded'> => {
   const plain = rows.filter((r) => r.notes.length === 0);
   return plain.length > FOLD_OVER
@@ -215,17 +215,7 @@ export class SessionMealPicksComponent {
       all: '全部取消',
       on: '會取消',
       off: '照訂、照收費',
-      ...fold(
-        list.map((m) =>
-          toRow(
-            m,
-            this.elsewhereNote(m),
-            m.campusName === m.classCampusName
-              ? line('')
-              : line(`便當訂在${m.campusName}，取消後請告訴${m.campusName}這份不用準備了`),
-          ),
-        ),
-      ),
+      ...fold(list.map((m) => toRow(m, this.elsewhereNote(m)))),
     })),
     ...groupBy(this.meals().plan().restorable, (m) => m.date).map(([first, list]) => ({
       key: `restore-${first.date}`,
@@ -235,32 +225,16 @@ export class SessionMealPicksComponent {
       all: '全部訂回',
       on: '會訂回',
       off: '不訂',
-      ...fold(
-        list.map((m) =>
-          toRow(
-            m,
-            m.campusName === m.restoreCampusName
-              ? line('')
-              : line(`原本訂在${m.campusName}，會改訂在${m.restoreCampusName}`),
-            line(m.onLeave ? '那天請假' : ''),
-          ),
-        ),
-      ),
+      ...fold(list.map((m) => toRow(m, line(m.onLeave ? '那天請假' : '')))),
     })),
   ]);
 
   protected readonly billed = computed(() =>
-    groupBy(
-      this.meals().plan().billed,
-      (m) => `${m.date}|${m.campusName === m.classCampusName ? '' : m.campusName}`,
-    ).map(([first, list]) => {
+    groupBy(this.meals().plan().billed, (m) => m.date).map(([first, list]) => {
       const names = list.map((m) => m.studentName).join('、');
-      const other = first.campusName === first.classCampusName ? '' : first.campusName;
-      if (first.today) return line(`${names}今天的餐已經開進${other}帳單，照收。`);
-      const text = `${names} ${md(first.date)} 的餐已經開進帳單，`;
-      return other
-        ? line(`${text}請${other}處理。`)
-        : line(`${text}要退，到帳單按「`, '退費', '」。');
+      return first.today
+        ? line(`${names}今天的餐已經開進帳單，照收。`)
+        : line(`${names} ${md(first.date)} 的餐已經開進帳單，要退，到帳單按「`, '退費', '」。');
     }),
   );
 

@@ -280,9 +280,8 @@ export interface SessionMeal {
   readonly date: string;
   readonly today: boolean;
   readonly trialOnly: boolean;
-  /** 餐訂在哪一校；跟 `classCampusName`（他那班的分校）不同＝訂在別校 */
+  /** 餐訂在哪一校（＝停課那班的分校；別校的不列，#3764） */
   readonly campusName: string;
-  readonly classCampusName: string;
 }
 /** 預覽回的：要問行政的餐 */
 export interface SessionMealPlan {
@@ -290,11 +289,8 @@ export interface SessionMealPlan {
   readonly cancellable: readonly (SessionMeal & { readonly elsewhere: readonly string[] })[];
   /** 已經開進帳單，這裡不能取消 */
   readonly billed: readonly SessionMeal[];
-  /** 之前因為沒課取消、現在又有課的；`restoreCampusName`＝訂回會訂在哪一校 */
-  readonly restorable: readonly (SessionMeal & {
-    readonly onLeave: boolean;
-    readonly restoreCampusName: string;
-  })[];
+  /** 之前因為沒課取消、現在又有課的 */
+  readonly restorable: readonly (SessionMeal & { readonly onLeave: boolean })[];
 }
 /** 列出來的每一份都要有答案，少一份多一份都回 409 `MEALS_CHANGED` */
 export interface SessionMealChoice {

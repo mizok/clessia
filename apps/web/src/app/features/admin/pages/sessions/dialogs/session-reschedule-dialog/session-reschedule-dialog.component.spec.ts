@@ -19,7 +19,6 @@ const plan = (...ids: string[]): SessionMealPlan => ({
     today: false,
     trialOnly: false,
     campusName: 'A 校',
-    classCampusName: 'A 校',
     elsewhere: [],
   })),
   billed: [],

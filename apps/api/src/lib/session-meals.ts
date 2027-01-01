@@ -9,7 +9,7 @@ import { enrolledOnSessionSql, ON_ATTENDEE_LIST_SQL, SUSPENSIONS_SQL } from './s
  * **先改課、再叫這裡**：課改完之後，那天少了課的人問餐要不要取消，多了課的人問要不要訂回。
  * 預覽跑同一段再整筆退回，所以看到的就是按下去的結果，整批往後挪、別的課剛好補進來也算得對。
  * 「那天還有沒有別的課」用 `hasOtherClassSql`（#3468），不另寫。
- * 餐訂在別校的也一起問，不看操作者管哪幾校（規則見 meal-rules.md）；`campusName` 讓他看得出是別校的。
+ * 便當只由它訂的那校決定（#3764，規則見 meal-rules.md）：只看課所在那校的餐，別校的不列、不動。
  */
 
 /** 一堂課改之前、改之後在哪一天。停課的 `to`＝null，恢復上課的 `from`＝null */
@@ -25,14 +25,12 @@ export interface SessionMeal {
   readonly studentName: string;
   readonly date: string;
   readonly today: boolean;
-  /** 他是因為哪一班列出來的；同一天好幾班只算一班，通知才不會寫兩次 */
+  /** 他是因為哪一班列出來的（跟餐同一校）；那校同一天好幾班只算一班，通知才不會寫兩次 */
   readonly classId: string;
   /** 只來試聽的：課務通知只找有報名的人，要請行政自己通知 */
   readonly trialOnly: boolean;
-  /** 餐訂在哪一校。可能不是這堂課的分校，也可能是操作者看不到的別校 */
+  /** 餐訂在哪一校（＝那班的分校） */
   readonly campusName: string;
-  /** 他那班（`classId`）在哪一校。跟 `campusName` 不同＝餐訂在別校 */
-  readonly classCampusName: string;
 }
 
 export interface SessionMealPlan {
@@ -41,13 +39,7 @@ export interface SessionMealPlan {
   /** 已經開進帳單的：這裡不動，只列名字 */
   readonly billed: SessionMeal[];
   /** 之前因為課沒了取消、現在又有課的 */
-  readonly restorable: Array<
-    SessionMeal & {
-      readonly onLeave: boolean;
-      /** 選訂回的話會訂在哪一校：原本那校那天沒課就改成恢復的那堂的分校 */
-      readonly restoreCampusName: string;
-    }
-  >;
+  readonly restorable: Array<SessionMeal & { readonly onLeave: boolean }>;
 }
 
 /** 列出來的每一份都要選到，少一份多一份都不收 */
@@ -100,20 +92,15 @@ const ROSTER = `
       join public.trial_requests tr on tr.id = ts.trial_request_id
      where tr.org_id = $1::uuid and ${MEAL_TRIAL_SQL}
   ),
-  -- 一人一天一列：餐一天只有一份
+  -- 一人一天一校一列：餐照分校接，兩校的課一起停才不會掛到別校的班（#3764）
   people as (
-    select student_id, day, bool_and(trial) as trial_only,
+    select student_id, day, campus_id, bool_and(trial) as trial_only,
            (array_agg(class_id order by trial, class_id))[1] as class_id
-      from roster group by student_id, day
+      from roster group by student_id, day, campus_id
   )`;
 
 /** 課已經改完了，原本那堂不用再當「要離開的」排除 */
 const AFTER = { leaving: 'false', leavingStillComes: 'false' };
-
-/** 訂回算哪間分校：原本那校那天沒課就算恢復的那堂的分校（#3468：重訂不沿用舊分校）。預覽與寫入同一句 */
-const restoreCampusSql = (classCampus: string) =>
-  `case when ${hasOtherClassSql({ ...AFTER, leavingCampuses: 'select m.campus_id' })}
-     then m.campus_id else ${classCampus} end`;
 
 interface MealRow {
   id: string;
@@ -124,14 +111,11 @@ interface MealRow {
   class_id: string;
   trial_only: boolean;
   campus_name: string;
-  class_campus_name: string;
 }
 
 const COLUMNS = `m.id::text as id, m.student_id::text as student_id, st.name, m.meal_date::text as date,
   m.meal_date = $3::date as today, p.class_id::text as class_id, p.trial_only,
-  (select cp.name from public.campuses cp where cp.id = m.campus_id) as campus_name,
-  (select cp.name from public.classes cc join public.campuses cp on cp.id = cc.campus_id
-    where cc.id = p.class_id) as class_campus_name`;
+  (select cp.name from public.campuses cp where cp.id = m.campus_id) as campus_name`;
 
 const toMeal = (r: MealRow): SessionMeal => ({
   mealId: r.id,
@@ -142,7 +126,6 @@ const toMeal = (r: MealRow): SessionMeal => ({
   classId: r.class_id,
   trialOnly: r.trial_only,
   campusName: r.campus_name,
-  classCampusName: r.class_campus_name,
 });
 
 const slotsJson = (changes: readonly SessionDayChange[], side: 'from' | 'to') =>
@@ -167,25 +150,22 @@ export async function planSessionMeals(
      select ${COLUMNS}, m.invoice_item_id is not null as billed, ${elsewhereNamesSql(AFTER)} as elsewhere
        from people p
        join public.meal_records m on m.org_id = $1::uuid and m.student_id = p.student_id
-                                 and m.meal_date = p.day
+                                 and m.meal_date = p.day and m.campus_id = p.campus_id
        join public.students st on st.id = m.student_id
       where m.ordered and m.meal_date >= $3::date
         and not ${hasOtherClassSql({
           ...AFTER,
-          leavingCampuses: `select r.campus_id from roster r
-             where r.student_id = m.student_id and r.day = m.meal_date`,
+          leavingCampuses: 'select p.campus_id',
         })}
       order by m.meal_date, st.name, m.id`,
     [orgId, slotsJson(moved, 'from'), today],
   );
   const { rows: gained } = await db.query(
     `with ${ROSTER}
-     select ${COLUMNS},
-            (select cp.name from public.campuses cp where cp.id = ${restoreCampusSql('pc.campus_id')}) as restore_campus_name
+     select ${COLUMNS}
        from people p
-       join public.classes pc on pc.id = p.class_id
        join public.meal_records m on m.org_id = $1::uuid and m.student_id = p.student_id
-                                 and m.meal_date = p.day
+                                 and m.meal_date = p.day and m.campus_id = p.campus_id
        join public.students st on st.id = m.student_id
       -- 沒有批號的是行政自己取消的，不問
       where not m.ordered and m.cancelled_batch_id is not null and m.meal_date >= $3::date
@@ -194,7 +174,7 @@ export async function planSessionMeals(
   );
 
   const meals = lost as Array<MealRow & { billed: boolean; elsewhere: string[] }>;
-  const back = gained as Array<MealRow & { restore_campus_name: string }>;
+  const back = gained as MealRow[];
   const away = await onLeaveKeys(db, orgId, back);
   return {
     cancellable: meals
@@ -204,7 +184,6 @@ export async function planSessionMeals(
     restorable: back.map((r) => ({
       ...toMeal(r),
       onLeave: away.has(`${r.student_id}|${r.date}`),
-      restoreCampusName: r.restore_campus_name,
     })),
   };
 }
@@ -280,14 +259,10 @@ export async function writeSessionMeals(
   );
   await write(
     choice.restore,
-    `update public.meal_records m set ordered = true, cancelled_batch_id = null,
-            campus_id = ${restoreCampusSql(`(select cl.campus_id from public.classes cl
-              join jsonb_to_recordset($3::jsonb) as j(id uuid, class_id uuid) on j.class_id = cl.id
-             where j.id = m.id)`)}
+    `update public.meal_records m set ordered = true, cancelled_batch_id = null
       where m.org_id = $1::uuid and m.id = any($2::uuid[]) and not m.ordered
         and m.cancelled_batch_id is not null
      returning m.id`,
-    [JSON.stringify(plan.restorable.map((r) => ({ id: r.mealId, class_id: r.classId })))],
   );
   // 說過不要的不再問：之後恢復別的課，不會又預設訂回
   await write(

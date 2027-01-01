@@ -26,9 +26,7 @@ const meals: SessionMealPlan = {
       today: false,
       trialOnly: false,
       campusName: 'A 校',
-      classCampusName: 'A 校',
       onLeave: false,
-      restoreCampusName: 'A 校',
     },
   ],
 };

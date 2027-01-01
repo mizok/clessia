@@ -40,7 +40,8 @@ function otherClassCampusesSql(p: OtherClassInput): string {
 }
 
 /**
- * 有就不動那天的餐。看哪間分校：餐訂在要離開的那校，只看那校的課；餐訂在別校，那天任何一校有課都不動。
+ * 有就不動那天的餐。便當記在哪一校，就只由那一校決定（擁有者 2027-01-01，#3764）：
+ * 餐不在這次要離開的分校 → 一律不動；在的話，只看那校那天還有沒有課。
  */
 export function hasOtherClassSql(
   p: OtherClassInput & {
@@ -48,11 +49,11 @@ export function hasOtherClassSql(
     readonly leavingCampuses: string;
   },
 ): string {
-  return `exists (select 1 from ${otherClassCampusesSql(p)} oc
-     where oc.campus_id = m.campus_id or m.campus_id not in (${p.leavingCampuses}))`;
+  return `(m.campus_id not in (${p.leavingCampuses})
+     or exists (select 1 from ${otherClassCampusesSql(p)} oc where oc.campus_id = m.campus_id))`;
 }
 
-/** 那天還有別的課的分校名（陣列，空的＝哪裡都沒課）。跟 `hasOtherClassSql` 用同一組條件 */
+/** 那天還有別的課的分校名（陣列，空的＝哪裡都沒課）。「別的課」跟 `hasOtherClassSql` 同一組條件 */
 export function elsewhereNamesSql(p: OtherClassInput): string {
   return `array(select distinct cp.name from ${otherClassCampusesSql(p)} oc
      join public.campuses cp on cp.id = oc.campus_id order by cp.name)`;
