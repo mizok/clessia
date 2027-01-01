@@ -225,7 +225,7 @@ export class SessionMealPicksComponent {
   protected readonly reorderLine = computed(() =>
     this.manageFinance()
       ? line(`${this.reorder()}要吃便當的話，請到「`, '餐費管理', '」另外訂。')
-      : line(`${this.reorder()}要吃便當的話，請有財務管理權限的人另外訂。`),
+      : line(`${this.reorder()}要吃便當的話，請找有高級權限的人幫忙訂。`),
   );
 
   protected readonly callParent = CALL_PARENT;

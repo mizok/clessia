@@ -249,7 +249,7 @@ describe('SessionMealPicksComponent（#3479）', () => {
   it.each([
     ['有要取消的', { cancellable: [lost('a', '小明')] }],
     ['只有開進帳單的', { billed: [meal('a', '小安')] }],
-  ])('另外訂那句寫去哪裡訂；沒有財務管理權限的寫請誰（%s）', (_, plan) => {
+  ])('另外訂那句寫去哪裡訂；不能自己訂的寫找誰（%s）', (_, plan) => {
     const reorder = { reorder: '2/3 ' };
     const lineOf = (who: Partial<typeof as>) =>
       render(plan, reorder, who).host.querySelector('[data-testid="session-meals-reorder"]')!;
@@ -257,7 +257,7 @@ describe('SessionMealPicksComponent（#3479）', () => {
     expect(mine.textContent!.trim()).toBe('2/3 要吃便當的話，請到「餐費管理」另外訂。');
     expect(mine.querySelector('strong')!.textContent).toBe('餐費管理');
     expect(lineOf({ finance: false }).textContent!.trim()).toBe(
-      '2/3 要吃便當的話，請有財務管理權限的人另外訂。',
+      '2/3 要吃便當的話，請找有高級權限的人幫忙訂。',
     );
   });
 
