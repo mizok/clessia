@@ -1,3 +1,4 @@
+import { AuthService } from '@core/auth.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { vi } from 'vitest';
 import { MessageService } from 'primeng/api';
@@ -15,6 +16,11 @@ import { CampusContextService } from '@core/campus-context.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { LIST_PAGE_SIZE } from '@shared/utils/list-page-size';
 import { signal } from '@angular/core';
+
+let permissions = ['basic_operations', 'manage_courses', 'manage_org_settings'];
+afterEach(() => {
+  permissions = ['basic_operations', 'manage_courses', 'manage_org_settings'];
+});
 
 describe('ExamsComponent', () => {
   let component: ExamsComponent;
@@ -35,7 +41,7 @@ describe('ExamsComponent', () => {
       subjectName: '數學',
       classCount: 2,
       classes: [
-        { id: 'k1', name: '國三數學 A' },
+        { id: 'k1', name: '國三數學 A', courseId: 'co1' },
         { id: 'k2', name: '國三數學 B' },
       ],
       scoreCount: 0,
@@ -152,6 +158,10 @@ describe('ExamsComponent', () => {
         provideHttpClientTesting(),
         provideRouter([]),
         provideNoopAnimations(),
+        {
+          provide: AuthService,
+          useValue: { hasPermission: (p: string) => permissions.includes(p) },
+        },
         { provide: ReferenceDataService, useValue: refDataStub },
       ],
     }).compileComponents();
@@ -236,6 +246,21 @@ describe('ExamsComponent', () => {
       classLabel: '國三數學 A、國三數學 B',
       classTitle: '國三數學 A、國三數學 B',
     });
+  });
+
+  it('班名連到班級頁；進不去的人看到的是字（#3705）', () => {
+    const link = () => {
+      const f = TestBed.createComponent(ExamsComponent);
+      f.detectChanges();
+      flushInitialRequests();
+      f.detectChanges();
+      const el = f.nativeElement as HTMLElement;
+      expect(el.textContent).toContain('國三數學 A');
+      return el.querySelector('a[href="/admin/courses/co1/classes/k1"]');
+    };
+    expect(link()).not.toBeNull();
+    permissions = ['basic_operations'];
+    expect(link()).toBeNull();
   });
 
   it('switches to school tab and requests school list from server', () => {

@@ -60,7 +60,7 @@ describe('GlobalSearchComponent', () => {
   const invoices = vi.fn();
   const classes = vi.fn();
   const courses = vi.fn();
-  let permissions: string[] = [];
+  const permissions = signal<string[]>([]);
   const student = (id: string, name: string, extra: Partial<Student> = {}) =>
     ({
       id,
@@ -73,7 +73,7 @@ describe('GlobalSearchComponent', () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
-    permissions = [];
+    permissions.set(['basic_operations', 'manage_students', 'manage_courses']);
     list
       .mockReset()
       .mockReturnValue(of({ data: [student('s1', '王小明'), student('s2', '王大明')] }));
@@ -92,7 +92,7 @@ describe('GlobalSearchComponent', () => {
           provide: AuthService,
           useValue: {
             activeRole: signal('admin'),
-            hasPermission: (p: string) => permissions.includes(p),
+            hasPermission: (p: string) => permissions().includes(p),
           },
         },
       ],
@@ -127,6 +127,20 @@ describe('GlobalSearchComponent', () => {
   it('空白時提示怎麼搜，不打 API', () => {
     expect(el.textContent).toContain('打學生或家長名字、家長電話後四碼、帳單編號、班名或課程名');
     expect(list).not.toHaveBeenCalled();
+  });
+
+  it('普通管理員（#3705）：只找學生，字也只寫學生，別類的 API 不打', () => {
+    permissions.set(['basic_operations']);
+    list.mockReturnValue(of({ data: [] }));
+    fixture.detectChanges();
+    const inputs = [...el.querySelectorAll('input')];
+    expect(inputs.map((i) => i.placeholder)).toEqual(['找學生', '找學生']);
+    expect(el.textContent).toContain('打學生或家長的名字，或家長電話後四碼');
+    type('王');
+    expect(list).toHaveBeenCalledTimes(1);
+    for (const f of [parents, invoices, classes, courses]) expect(f).not.toHaveBeenCalled();
+    expect(el.textContent).toContain('試試只打姓氏或家長電話的後四碼。');
+    expect(el.textContent).not.toContain('帳單編號');
   });
 
   it('停手 250ms 才查一次（每類最多 4 筆）；電話去掉 - 再送', () => {
@@ -179,7 +193,7 @@ describe('GlobalSearchComponent', () => {
   });
 
   it('依類型分組：組名、每組的項目與連結；鍵盤上下跨組走，Enter 帶 queryParams 導過去', () => {
-    permissions = ['manage_finance'];
+    permissions.update((p) => [...p, 'manage_finance']);
     parents.mockReturnValue(of({ data: [{ id: 'p1', name: '王媽', phone: '0912345678' }] }));
     invoices.mockReturnValue(
       of({

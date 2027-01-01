@@ -25,7 +25,8 @@ import { InvoicesService, type Invoice } from '@core/invoices.service';
 import { ClassesService, type Class } from '@core/classes.service';
 import { CoursesService, type Course } from '@core/courses.service';
 import { AuthService } from '@core/auth.service';
-import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
+import { anyPermission } from '@core/permission.guard';
+import { RoutesCatalog, type RouteObj } from '@core/smart-enums/routes-catalog';
 import { leaveOverlay, cancelLeave } from '@shared/utils/overlay-enter.util';
 
 /** 每一類最多幾筆（A6 `search()` 原本學生 6 筆；五類各 6 筆面板會太長） */
@@ -55,6 +56,15 @@ export interface SearchGroup {
   readonly label: string;
   readonly hits: readonly SearchHit[];
 }
+
+/** 每一類的結果點下去到哪一頁 */
+const KIND_PAGE: Record<SearchKind, RouteObj> = {
+  student: RoutesCatalog.ADMIN_STUDENT_DETAIL,
+  parent: RoutesCatalog.ADMIN_PARENTS,
+  invoice: RoutesCatalog.ADMIN_PAYMENTS,
+  class: RoutesCatalog.ADMIN_CLASS_DETAIL,
+  course: RoutesCatalog.ADMIN_COURSES,
+};
 
 /** 一類的回應：`null`＝讀不到（不是沒有） */
 export type SearchSources = Partial<Record<SearchKind, readonly SearchHit[] | null>>;
@@ -136,7 +146,7 @@ export function formatPhone(phone: string): string {
  * 頂欄全站搜尋（A6 `search()`，#1138 H1）：打學生名字或家長電話就出結果，點了進學生檔案。
  * 易用性第 7 線④（擁有者 12-10）：擴到家長、帳單編號、班名、課程名，結果依類型分組，鍵盤上下跨組選。
  * 每類打各自既有的清單 API（唯讀，都有 `search`）；某一類讀不到只那一類寫讀不到，其他照列。
- * 帳單要 `manage_finance` 才查（沒有的話 API 必 403）；帳單的 `search` 也比學生／家長姓名，
+ * 要去的頁進不了的類不查（帳單要 `manage_finance`…）；帳單的 `search` 也比學生／家長姓名，
  * 這裡只留**編號**有中的（名字找人已經在學生、家長兩組）。
  * 桌機是頂欄輸入框、結果浮在它下面；手機是放大鏡鈕，從底部升起同一個面板（面板裡自己有輸入框）。
  * 面板是原生 popover：點外面、Esc 由瀏覽器關。只有管理員看得到（殼決定掛不掛）。
@@ -174,14 +184,22 @@ export class GlobalSearchComponent {
   protected readonly failedLabels = computed(() =>
     (this.results()?.failed ?? []).map((k) => SEARCH_KIND_LABELS[k]).join('、'),
   );
-  /** 這個人查得到哪幾類 */
-  private readonly kinds = computed<SearchKind[]>(() => [
-    'student',
-    'parent',
-    ...(this.auth.hasPermission('manage_finance') ? (['invoice'] as const) : []),
-    'class',
-    'course',
-  ]);
+  /** 這個人查得到哪幾類：結果要去的那一頁進得去才查（普通管理員只有學生，#3705） */
+  private readonly kinds = computed<SearchKind[]>(() =>
+    (Object.keys(KIND_PAGE) as SearchKind[]).filter((k) =>
+      anyPermission(KIND_PAGE[k].permission, (p) => this.auth.hasPermission(p)),
+    ),
+  );
+  protected readonly onlyStudents = computed(() => this.kinds().length === 1);
+  /** 輸入框裡的提示。課程不寫（放不下），底下的說明有寫 */
+  protected readonly placeholder = computed(
+    () =>
+      '找' +
+      this.kinds()
+        .filter((k) => k !== 'course')
+        .map((k) => SEARCH_KIND_LABELS[k])
+        .join('、'),
+  );
   protected readonly active = signal(0);
   protected readonly open = signal(false);
   /** 桌機：面板貼在頂欄輸入框下面（popover 在 top layer，要自己算位置） */

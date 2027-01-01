@@ -15,7 +15,7 @@ updated: 2026-12-11
 **路由**：`/admin/getting-started`
 **角色**：管理員（`admin`）
 **選單位置**：**選單不露出**（只能從別頁導過來或直接打網址）
-**額外權限**：無
+**額外權限**：`manage_org_settings`（`permissionGuard` + 選單隱藏）
 
 <!-- generated:route-facts end -->
 

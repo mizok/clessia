@@ -1,3 +1,4 @@
+import { injectCanOpen } from '@core/page-access';
 import { Component, DestroyRef, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
@@ -83,6 +84,7 @@ export class SchoolExamFormDialogComponent implements OnInit {
   private readonly config = inject(DynamicDialogConfig<SchoolExamFormDialogData>);
   private readonly destroyRef = inject(DestroyRef);
   private readonly router = inject(Router);
+  protected readonly canAddSchool = injectCanOpen()(RoutesCatalog.ADMIN_SCHOOLS.absolutePath);
 
   protected readonly semesterOptions = SEMESTER_OPTIONS;
   protected readonly examTypeOptions = EXAM_TYPE_OPTIONS;

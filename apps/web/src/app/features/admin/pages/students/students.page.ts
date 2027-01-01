@@ -116,6 +116,10 @@ const STATUS_TO_IS_ACTIVE: Record<StudentStatusFilter, boolean | undefined> = {
   all: undefined,
 };
 
+/** 頁面「⋯」的項目只在哪個寬度出現（斷點 640，跟這頁兩顆「⋯」同一條） */
+const MOBILE_ONLY = 'min-[640.02px]:hidden';
+const DESKTOP_ONLY = 'max-[640.02px]:hidden';
+
 @Component({
   selector: 'app-students',
   standalone: true,
@@ -180,6 +184,7 @@ export class StudentsPage implements OnInit, TabLifecycle {
   private readonly canViewAuditLog = this.auth.hasPermission(AUDIT_LOG_PERMISSION);
   /** 新增學生要 manage_students（API 寫入門檻） */
   protected readonly canManageStudents = this.auth.hasPermission('manage_students');
+  protected readonly canManageCourses = this.auth.hasPermission('manage_courses');
   private readonly orgSettings = inject(OrgSettingsService);
   private readonly refData = inject(ReferenceDataService);
 
@@ -196,7 +201,8 @@ export class StudentsPage implements OnInit, TabLifecycle {
     this.canPrintCards
       ? [
           { value: null, label: '全部' },
-          { value: 'without' as const, label: '還沒換新卡' },
+          // 下一步是發新卡，不能發的人不給這個篩選（#3705）
+          ...(this.canManageStudents ? [{ value: 'without' as const, label: '還沒換新卡' }] : []),
           { value: 'today' as const, label: '今天發的卡' },
         ]
       : [],
@@ -418,18 +424,22 @@ export class StudentsPage implements OnInit, TabLifecycle {
   protected readonly pageMenuItems = computed<MenuItem[]>(() => {
     const card = this.cardAction();
     return [
-      {
-        label: this.primaryAction.label,
-        icon: this.primaryAction.icon,
-        styleClass: 'min-[640.02px]:hidden',
-        command: () => this.openCreateDialog(),
-      },
+      ...(this.canManageStudents
+        ? [
+            {
+              label: this.primaryAction.label,
+              icon: this.primaryAction.icon,
+              styleClass: MOBILE_ONLY,
+              command: () => this.openCreateDialog(),
+            },
+          ]
+        : []),
       ...(card
         ? [
             {
               label: card.short,
               icon: 'pi pi-qrcode',
-              styleClass: 'max-[640.02px]:hidden',
+              styleClass: DESKTOP_ONLY,
               command: () => this.requestPrintFiltered(),
             },
           ]
@@ -449,8 +459,13 @@ export class StudentsPage implements OnInit, TabLifecycle {
     ];
   });
 
-  /** 第一項「新增學生」只在手機；桌機要還有別的才放「⋯」 */
-  protected readonly hasDesktopMenu = computed(() => this.pageMenuItems().length > 1);
+  /** 只在另一個寬度出現的不算：這個寬度一項都沒有就不放「⋯」 */
+  protected readonly hasDesktopMenu = computed(() =>
+    this.pageMenuItems().some((i) => i.styleClass !== MOBILE_ONLY),
+  );
+  protected readonly hasMobileMenu = computed(() =>
+    this.pageMenuItems().some((i) => i.styleClass !== DESKTOP_ONLY),
+  );
 
   protected openAuditLog(): void {
     this.dialogService.open(AuditLogDialogComponent, {
@@ -543,6 +558,9 @@ export class StudentsPage implements OnInit, TabLifecycle {
     const student = this.selectedStudent();
     if (!student) return [];
     const phone = student.primaryParentPhone;
+    const manage = this.canManageStudents;
+    // 還沒有卡的要先發卡：不能發的人不給這一項
+    const printable = this.canPrintCards && (manage || student.hasActiveCard !== false);
     return [
       // #2621 C-12：手機上聯絡家長的入口；只撥號，不寫紀錄
       ...(phone
@@ -553,9 +571,11 @@ export class StudentsPage implements OnInit, TabLifecycle {
         icon: 'pi pi-arrow-right',
         command: () => this.navigateToDetail(student),
       },
-      { separator: true },
-      { label: '編輯', icon: 'pi pi-pencil', command: () => this.openEditDialog(student) },
-      ...(this.canPrintCards
+      ...(manage || printable ? [{ separator: true }] : []),
+      ...(manage
+        ? [{ label: '編輯', icon: 'pi pi-pencil', command: () => this.openEditDialog(student) }]
+        : []),
+      ...(printable
         ? [
             {
               // 不用到班卡的學生反灰，原因寫在旁邊（#3241）
@@ -567,20 +587,24 @@ export class StudentsPage implements OnInit, TabLifecycle {
             },
           ]
         : []),
-      ...(student.isActive
+      ...(manage && student.isActive
         ? [
             { separator: true },
             { label: '停用', icon: 'pi pi-lock', command: () => this.confirmDeactivate(student) },
           ]
         : []),
-      { separator: true },
-      {
-        label: student.hasEnrollments ? '已有報名紀錄，無法刪除' : '刪除學生',
-        icon: 'pi pi-trash',
-        disabled: student.hasEnrollments,
-        danger: true,
-        command: () => this.confirmDelete(student),
-      },
+      ...(manage
+        ? [
+            { separator: true },
+            {
+              label: student.hasEnrollments ? '已有報名紀錄，無法刪除' : '刪除學生',
+              icon: 'pi pi-trash',
+              disabled: student.hasEnrollments,
+              danger: true,
+              command: () => this.confirmDelete(student),
+            },
+          ]
+        : []),
     ];
   });
 
@@ -848,8 +872,8 @@ export class StudentsPage implements OnInit, TabLifecycle {
       if (lacking.length > 0) {
         this.messageService.add({
           severity: 'info',
-          summary: `略過 ${lacking.length} 位還沒有到班卡的學生`,
-          detail: '第一次發卡要有「學生管理」權限的人來印',
+          summary: '這位學生還沒有到班卡',
+          detail: '第一次發卡，請找有高級權限的人來印。',
         });
       }
       if (printable.length > 0) this.printCards(printable);

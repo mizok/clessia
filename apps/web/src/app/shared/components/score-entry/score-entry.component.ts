@@ -1,3 +1,4 @@
+import { injectCanOpen } from '@core/page-access';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import {
   ChangeDetectionStrategy,
@@ -100,6 +101,8 @@ export class ScoreEntryComponent implements OnInit {
   private readonly messageService = inject(MessageService);
   private readonly classesService = inject(ClassesService);
   private readonly auth = inject(AuthService);
+  /** 班名要不要連到班級頁：進不去的人只看到字（#3705） */
+  private readonly canOpen = injectCanOpen();
   private readonly clock = inject(SystemClockService);
   private readonly destroyRef = inject(DestroyRef);
 
@@ -284,7 +287,10 @@ export class ScoreEntryComponent implements OnInit {
         ]
           .filter(Boolean)
           .join(' · ') || null,
-      classLink: only && courseId ? ['/admin/courses', courseId, 'classes', only.classId] : null,
+      classLink:
+        only && courseId && this.canOpen(`/admin/courses/${courseId}/classes/${only.classId}`)
+          ? ['/admin/courses', courseId, 'classes', only.classId]
+          : null,
       rest: [
         this.getAcademyTypeLabel(exam.examType),
         exam.subjectName,

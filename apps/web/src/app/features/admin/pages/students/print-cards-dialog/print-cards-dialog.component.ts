@@ -60,7 +60,7 @@ export class PrintCardsDialogComponent {
       text =
         `${scope}，會印 ${n - lacking} 位的到班卡。` +
         (lacking > 0
-          ? `\n略過 ${lacking} 位還沒有到班卡的學生：第一次發卡要有「學生管理」權限的人來印。`
+          ? `\n有 ${lacking} 位學生還沒有到班卡，這次先不印。第一次發卡，請找有高級權限的人來印。`
           : '');
     } else if (lacking === 0) {
       text = n === all.length ? `${scope}，都重印原本那張。` : `${scope}：${n} 位重印原本那張。`;
