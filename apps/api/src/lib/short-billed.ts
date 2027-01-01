@@ -626,7 +626,7 @@ const list = (days: readonly string[]) => [...new Set(days)].map(monthDay).join(
 const these = (count: number) => ['', '這堂', '這兩堂'][count] ?? '這幾堂';
 
 /** 少收的是哪一段（標題與內文同一種寫法）：講過一段的寫沒算到哪幾天，第一次寫只算到哪天 */
-function shortPart(b: ShortBill): { title: string; body: string } {
+function shortPart(b: ShortBill): { title: string; body: string; lacks: string } {
   const next = monthDay(addDaysToDateString(b.toldTo, 1));
   const until = b.until && monthDay(b.until);
   const dates = until && (next === until ? next : `${next} 到 ${until}`);
@@ -646,22 +646,27 @@ function shortPart(b: ShortBill): { title: string; body: string } {
   const fix = fixed
     ? `之前的通知寫${more || apart.length > corrected.length ? ` ${fixed} ` : these(corrected.length)}不用算進去，現在要算了。`
     : '';
+  /** 只講少收哪一段，停權那則用 */
+  const lacks = again
+    ? `${b.periodLabel}學費，沒有算到 ${where}${/後$/.test(where) ? '' : ' '}的課`
+    : billedOnly(b);
   const off = list(stopped);
   if (off && allStopped) {
     return {
       title,
+      lacks,
       body: `${again ? `${b.periodLabel}學費，沒有算到 ${off} 的課` : `${billedOnly(b)}。${off} 的課也還沒有收錢`}，${these(stopped.length)}目前停課，還沒有排補課。${fix}`,
     };
   }
   const gap = again
-    ? `${b.periodLabel}學費，沒有算到 ${where}${/後$/.test(where) ? '' : ' '}的課。`
+    ? `${lacks}。`
     : `${billedOnly(b)}，${dates ? `${dates} ` : '後面'}的課還沒有收錢。`;
   const some = !off
     ? ''
     : owed
       ? `其中 ${off} 的課目前停課，還沒有排補課。`
       : `其中 ${off} 的課停課了，不用算進去。`;
-  return { title, body: `${gap}${some}${fix}` };
+  return { title, lacks, body: `${gap}${some}${fix}` };
 }
 
 /** 要講的全都停課：之後排了補課不會再提醒，補收了一直沒補課會再問 */
@@ -682,14 +687,14 @@ export const shortBilledText =
         url: `/admin/payments?billingRun=${b.monthly ? 'month&month' : 'period&periodId'}=${b.periodKey}`,
       };
     }
+    const part = shortPart(b);
     if (b.suspended) {
       const now = newEnd === null ? `${name}不退班了` : `${name}改成上到 ${monthDay(newEnd)}`;
       return {
-        title: `${name}的${spaced(billedOnly(b))}`,
-        body: `${now}，不過現在停權中。之前開的${spaced(billedOnly(b))}。${whenBack(b)}`,
+        title: `${name}的${spaced(part.title)}`,
+        body: `${now}，不過現在停權中。之前開的${spaced(part.lacks)}。${whenBack(b)}`,
       };
     }
-    const part = shortPart(b);
     return {
       title: `${name}的${spaced(part.title)}`,
       body: `${first}之前開的${spaced(part.body)}請您看看要不要補收。${askAgain(b)}${b.recharged ? '開帳單以後，另外收過錢。請先看看是不是就是這一段的課。' : ''}`,
@@ -701,5 +706,5 @@ export const shortBilledHint = (b: ShortBill): string =>
   b.billedTo === null
     ? `${b.periodLabel}的帳單沒有開到${b.studentName}。請${again(b)}`
     : b.suspended
-      ? `${billedOnly(b)}。${whenBack(b)}`
+      ? `${shortPart(b).lacks}。${whenBack(b)}`
       : `${shortPart(b).body}請到帳單看看要不要補收。${askAgain(b)}`;
