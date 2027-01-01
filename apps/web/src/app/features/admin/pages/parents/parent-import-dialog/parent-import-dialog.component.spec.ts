@@ -607,6 +607,8 @@ describe('ParentImportDialogComponent', () => {
       fixture.detectChanges();
       expect(el().textContent).toContain('還有 1 列的孩子跟系統裡的學生同名');
       expect(el().textContent).toContain('同名待確認');
+      // 待確認的那列不能同時寫「可匯入」；另一列照寫
+      expect(el().textContent!.match(/可匯入/g)).toHaveLength(1);
       expect(submitButton().disabled).toBe(true);
       c().onSubmit();
       expect(parentsServiceMock.batchImport).not.toHaveBeenCalled();

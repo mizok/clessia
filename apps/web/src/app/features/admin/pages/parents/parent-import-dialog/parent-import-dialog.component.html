@@ -199,7 +199,11 @@
                     @if (row.mergeNote) {
                       <p-tag severity="info" value="將合併"></p-tag>
                     }
-                    @if (row.warnings.length === 0 && !row.mergeNote) {
+                    @if (
+                      row.warnings.length === 0 &&
+                      !row.mergeNote &&
+                      !(row.sameName && !row.sameNameChoice)
+                    ) {
                       <p-tag severity="success" value="可匯入"></p-tag>
                     }
                   </div>
