@@ -191,9 +191,9 @@ export class ClassEndLinesComponent {
             }
           </p>
           <p class="m-0 text-sm text-zinc-600">
-            {{ keep() ? '班結束後' : '這些班都停用後' }}，那幾天沒有別的課了，訂了的餐取消{{
-              keep() ? '，並通知那位家長' : ''
-            }}。
+            {{
+              keep() ? '班結束後' : '這些班都停用後'
+            }}，那幾天在這間分校沒有他的課了，訂了的餐取消{{ keep() ? '，並通知那位家長' : '' }}。
           </p>
         }
       </section>

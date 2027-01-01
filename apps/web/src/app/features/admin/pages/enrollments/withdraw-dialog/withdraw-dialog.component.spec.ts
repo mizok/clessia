@@ -425,6 +425,9 @@ describe('WithdrawDialogComponent（#3300）', () => {
     await fill('[data-testid="waive-i1"]', '2500');
     await fill('#withdraw-keep-note', '只上了三堂');
     await fill('#withdraw-reason', '搬家');
+    expect(text()).toContain(
+      '這幾天他在這間分校沒有別的課了。打勾的會取消；沒有打勾的會照原本的安排，不取消。',
+    );
     // 1,500＋160−80（取消）＋80（今天那餐）
     expect(total()).toBe('還要收 1,660 元');
     submit().click();

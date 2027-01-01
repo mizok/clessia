@@ -1467,7 +1467,7 @@ run('退班結算（#3300）', () => {
     const d = (n: number) => addDaysToDateString(day, n);
     await mark(fx.art, d(5), 'on_leave');
     // 4、7 天後只在別校有課：4 天後的餐訂在這校（照列），7 天後的訂在別校（不動）。
-    // 9、10 天後的餐記在別校：9 天後這校有美術課，人會來（不動）；10 天後哪一校都沒課（照列）
+    // 9、10 天後的餐記在別校：由那校決定，那天有沒有課都不動（#3764）
     const campus = await one("insert into campuses (org_id, name) values ($1, '分校')", [
       ctx.orgId,
     ]);
@@ -1514,7 +1514,6 @@ run('退班結算（#3300）', () => {
       { date: ago(3), unitPrice: 80, invoiceId: mealBill },
       { date: d(4), unitPrice: 80, invoiceId: null },
       { date: d(6), unitPrice: 80, invoiceId: null },
-      { date: d(10), unitPrice: 80, invoiceId: null },
       { date: d(11), unitPrice: 0, invoiceId: null }, // 不收費的也列（#3468）
     ]);
     expect(await withdraw(e, { lastDay: ago(5), cancelMeals: [ago(3), d(5)] })).toMatchObject({
@@ -1523,7 +1522,7 @@ run('退班結算（#3300）', () => {
     });
     expect(await withdraw(e, { lastDay: ago(5), cancelMeals: [ago(3)] })).toMatchObject({
       status: 200,
-      data: { due: 240, refund: 0 }, // 4、6、10 天後沒勾，之後照收；11 天後不收費
+      data: { due: 160, refund: 0 }, // 4、6 天後沒勾，之後照收；11 天後不收費；別校的不算進來
     });
     expect((await invoiceOf(mealBill)).total).toBe(80);
     expect(
@@ -2556,7 +2555,7 @@ run('退班結算（#3300）', () => {
       expect((await ask(e)).data.mealsAfter.map((m: any) => m.date)).toEqual([d(1)]);
     });
 
-    it('同一天兩校都有課（#3468）：餐訂在停權那校 → 列；訂在另一校 → 不列', async () => {
+    it('同一天兩校都有課（#3468）：餐訂在停權那校 → 列；訂在另一校 → 不列，那天哪裡都沒課也一樣（#3764）', async () => {
       const e = await term();
       const campus = await one("insert into campuses (org_id, name) values ($1, '停權分校')", [
         ctx.orgId,
@@ -2572,10 +2571,11 @@ run('退班結算（#3300）', () => {
         await mark(far, d(n), 'on_leave');
         await meal(d(n));
       }
-      await q('update meal_records set campus_id = $2 where org_id = $1 and meal_date = $3', [
+      await meal(d(3));
+      await q('update meal_records set campus_id = $2 where org_id = $1 and meal_date = any($3)', [
         ctx.orgId,
         campus,
-        d(2),
+        [d(2), d(3)],
       ]);
       expect((await ask(e)).data.mealsAfter.map((m: any) => m.date)).toEqual([d(1)]);
     });
