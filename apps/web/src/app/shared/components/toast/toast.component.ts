@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  DestroyRef,
   ElementRef,
   inject,
   signal,
@@ -34,6 +35,11 @@ const ICON_PATH: Record<Kind, string> = {
 /** 退場動畫跑完才移除，多留一格的餘裕 */
 const LEAVE_SLACK_MS = 20;
 const MAX = 3;
+/**
+ * 提示要避開的底部列。整頁表單的取消／儲存列出自 `app-dialog-frame`，那個樣板對話框也在用：
+ * 在樣板上加標記，電腦寬的對話框會把提示頂到畫面中間，所以只認整頁的（#3750）
+ */
+const DOCKS = '[data-toast-dock], .form-page .form-dialog__footer';
 
 interface Item {
   readonly id: number;
@@ -65,6 +71,9 @@ interface Clock {
  *
  * **蓋得過對話框**：看得見的那層是 `popover="manual"`，每則新訊息都重新 `showPopover()`，
  * 才會排在最後打開的那層之上（A6 同一招）。
+ *
+ * **不蓋住底部那一列**：手機底部選單、頁面的動作列、整頁表單的取消／儲存列（`DOCKS`），提示一律浮在它上面。
+ * 留著的提示會跟著人換頁，所以還有提示時就盯著那些列，出現、消失、變高都重量（#3750）。
  *
  * **報讀器念的是另一塊**（#2187）：popover 關著是 `display: none`、不在無障礙樹裡，而且每則訊息
  * 都先 hide 再 show —— live region 剛冒出來就帶內容，VoiceOver 常當成初始內容不念。所以 live region
@@ -140,6 +149,11 @@ export class ToastComponent {
   private readonly pop = viewChild.required<ElementRef<HTMLElement>>('pop');
   private readonly clocks = new Map<number, Clock>();
   private nextId = 0;
+  private readonly docks = new Set<Element>();
+  private readonly dockSize =
+    typeof ResizeObserver === 'function' ? new ResizeObserver(() => this.lift()) : null;
+  /** 換頁、資料到了才長出來的列。ponytail: 有提示時才開，每批 DOM 變動查一次選擇器 */
+  private readonly dockAdded = new MutationObserver(() => this.watchDocks());
 
   protected readonly items = signal<Item[]>([]);
   /** live region 的內容：還沒走的那幾則（離場中的不算，免得念完又像是新的） */
@@ -153,6 +167,7 @@ export class ToastComponent {
   };
 
   constructor() {
+    inject(DestroyRef).onDestroy(() => this.unwatchDocks());
     this.messages.messageObserver
       .pipe(takeUntilDestroyed())
       .subscribe((m) => (Array.isArray(m) ? m : [m]).forEach((x) => this.show(x)));
@@ -185,6 +200,7 @@ export class ToastComponent {
     };
 
     this.place();
+    this.dockAdded.observe(document.body, { childList: true, subtree: true });
     const kept = this.items().filter((t) => !t.leaving);
     for (const old of kept.slice(0, Math.max(0, kept.length - MAX + 1))) this.remove(old.id);
     this.items.update((list) => [...list, item]);
@@ -197,16 +213,35 @@ export class ToastComponent {
     this.run(item.id);
   }
 
-  /** 重新放進頂層（蓋過最後打開的對話框）；底部有動作列時浮在它上面 12px（A6 a6.js:296-300） */
+  /** 重新放進頂層（蓋過最後打開的對話框） */
   private place(): void {
     const host = this.pop().nativeElement;
     if (host.matches?.(':popover-open')) host.hidePopover?.();
     host.showPopover?.();
-    const docks = [...document.querySelectorAll<HTMLElement>('[data-toast-dock]')].filter(
-      (d) => d.getClientRects().length > 0,
-    );
-    const top = Math.min(window.innerHeight, ...docks.map((d) => d.getBoundingClientRect().top));
-    host.style.bottom = `${Math.max(16, window.innerHeight - top + 12)}px`;
+    this.watchDocks();
+  }
+
+  /** 底部有列時浮在它上面 12px（A6 a6.js:296-300）；收起來的（電腦寬的選單）不算 */
+  private lift(): void {
+    const shown = [...this.docks].filter((d) => d.getClientRects().length > 0);
+    const top = Math.min(window.innerHeight, ...shown.map((d) => d.getBoundingClientRect().top));
+    this.pop().nativeElement.style.bottom = `${Math.max(16, window.innerHeight - top + 12)}px`;
+  }
+
+  private watchDocks(): void {
+    const now = new Set(document.querySelectorAll(DOCKS));
+    for (const d of this.docks) if (!now.has(d)) this.dockSize?.unobserve(d);
+    // 已經在看的不能再 observe：會再通知一次
+    for (const d of now) if (!this.docks.has(d)) this.dockSize?.observe(d);
+    this.docks.clear();
+    for (const d of now) this.docks.add(d);
+    this.lift();
+  }
+
+  private unwatchDocks(): void {
+    this.dockAdded.disconnect();
+    this.dockSize?.disconnect();
+    this.docks.clear();
   }
 
   protected run(id: number): void {
@@ -246,5 +281,6 @@ export class ToastComponent {
     clearTimeout(this.clocks.get(id)?.timer);
     this.clocks.delete(id);
     this.items.update((list) => list.filter((t) => t.id !== id));
+    if (this.items().length === 0) this.unwatchDocks();
   }
 }
