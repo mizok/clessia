@@ -70,8 +70,12 @@ vi.mock('../middleware/auth', async (importOriginal) => {
   };
 });
 
-/** 明年：試聽與報名都要在今天以後 */
-const Y = new Date().getUTCFullYear() + 1;
+/**
+ * 程式的「今天」整檔固定：一月那期要在開始前 45 天內才開得了帳，試聽與報名也都在今天以後。
+ * 看真的今天的話，只有 11 月中到 12 月底會綠。資料庫的 now() 照真的走
+ */
+const NOW = new Date('2026-12-20T12:00:00+08:00');
+const Y = NOW.getUTCFullYear() + 1;
 const d = (day: string) => `${Y}-${day}`;
 const JAN = ['01-03', '01-06', '01-10', '01-13', '01-17', '01-20', '01-24', '01-27', '01-31'];
 const FEB = ['02-03', '02-10', '02-17', '02-24'];
@@ -277,6 +281,7 @@ run('試聽過的那堂只收試聽費，不算進學費（#3489）', () => {
   };
 
   beforeAll(async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: NOW });
     const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = await one(
@@ -335,6 +340,7 @@ run('試聽過的那堂只收試聽費，不算進學費（#3489）', () => {
     await clear();
   });
   afterAll(async () => {
+    vi.useRealTimers();
     if (!ctx.orgId) return;
     await clear();
     for (const table of [
