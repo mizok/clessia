@@ -1,4 +1,4 @@
-import { Component, input, output } from '@angular/core';
+import { Component, ElementRef, afterNextRender, input, output, viewChild } from '@angular/core';
 import type { SameNameList, SameNameStudent } from '@core/students.service';
 import { gradeSchoolText, studentCode } from '@shared/utils/student-identity.util';
 
@@ -37,11 +37,17 @@ export function sameNameMeta(s: SameNameStudent): string {
       role="group"
       [attr.aria-label]="'同名的學生：' + name()"
     >
-      @if (list().students.length) {
-        <p class="m-0 text-base text-zinc-900">
+      <!-- 表單收起來、只留這個問題時焦點移到這裡（#3762 討論席） -->
+      <h3 #heading tabindex="-1" class="m-0 text-base font-normal text-zinc-900 focus:outline-none">
+        @if (list().students.length) {
           系統裡已經有叫「<b>{{ name() }}</b
           >」的學生。請看看是不是同一位：
-        </p>
+        } @else {
+          別的分校有叫「<b>{{ name() }}</b
+          >」的學生。
+        }
+      </h3>
+      @if (list().students.length) {
         <ul class="m-0 flex list-none flex-col gap-2 p-0">
           @for (s of list().students; track s.studentId) {
             <li
@@ -71,7 +77,7 @@ export function sameNameMeta(s: SameNameStudent): string {
               @if (s.isActive || !blocksInactive()) {
                 <button
                   type="button"
-                  class="inline-flex h-11 min-h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 aria-disabled:opacity-55 wide:h-9"
+                  class="inline-flex h-11 min-h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 aria-disabled:opacity-55 wide:h-9"
                   [attr.aria-disabled]="busy()"
                   [attr.aria-label]="'就是這位：' + meta(s)"
                   (click)="!busy() && pick.emit(s.studentId)"
@@ -90,7 +96,11 @@ export function sameNameMeta(s: SameNameStudent): string {
       }
       @if (list().hiddenElsewhere) {
         <p class="m-0 text-sm text-zinc-700">
-          別的分校也有同名的學生，請先請總管理者確認是不是同一位。
+          {{
+            list().students.length
+              ? '別的分校也有同名的學生，請先請總管理者確認是不是同一位。'
+              : '請先請總管理者確認是不是同一位；不是的話，可以照樣新增。'
+          }}
         </p>
       }
       <div class="flex flex-wrap justify-end gap-2">
@@ -115,9 +125,18 @@ export class SameNameConfirmComponent {
   /** 這次要報名或試聽：停用的學生不能直接選（要先恢復） */
   readonly blocksInactive = input(false);
   readonly busy = input(false);
+  /** 表單收起來、只留這個問題時：出現就把焦點移到問題（匯入一次好幾列，不搶） */
+  readonly autoFocus = input(false);
 
   readonly pick = output<string>();
   readonly createNew = output<void>();
 
   protected readonly meta = sameNameMeta;
+  private readonly heading = viewChild.required<ElementRef<HTMLElement>>('heading');
+
+  constructor() {
+    afterNextRender(() => {
+      if (this.autoFocus()) this.heading().nativeElement.focus();
+    });
+  }
 }

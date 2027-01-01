@@ -760,6 +760,31 @@ describe('ParentFormDialogComponent', () => {
       ).toBeNull();
     });
 
+    it('問的時候表單先收起來、只留問題；「回去改資料」打開原本填好的表單，焦點回學生姓名', () => {
+      const root = fixture.nativeElement as HTMLElement;
+      document.body.appendChild(root);
+      parentsServiceMock.create.mockReturnValueOnce(same() as never);
+      const c = fill();
+      c.updateForm('notes', '只接晚上');
+      c.save();
+      fixture.detectChanges();
+      const fields = () => root.querySelector<HTMLElement>('[data-part="parent-form-fields"]')!;
+      expect(fields().className).toBe('hidden');
+      expect(document.activeElement).toBe(root.querySelector('app-same-name-confirm h3'));
+
+      [...root.querySelectorAll('button')]
+        .find((b) => b.textContent?.trim() === '回去改資料')!
+        .click();
+      fixture.detectChanges();
+      expect(fields().className).toBe('contents');
+      expect(root.querySelector('app-same-name-confirm')).toBeNull();
+      expect(c.formData()).toMatchObject({ name: '王媽媽', notes: '只接晚上' });
+      expect(c.newStudent()).toMatchObject({ name: '王小明', grade: 'J2' });
+      expect(document.activeElement).toBe(root.querySelector('#new-student-name'));
+      expect(root.querySelector('button[type="submit"]')).not.toBeNull();
+      root.remove();
+    });
+
     it('「就是這位」：帶 studentId 再送；之後設為家長那次也還帶著', () => {
       parentsServiceMock.create.mockReturnValueOnce(same() as never);
       const c = fill();

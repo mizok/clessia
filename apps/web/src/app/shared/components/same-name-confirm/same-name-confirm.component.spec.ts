@@ -89,9 +89,40 @@ describe('同名確認（#3762）', () => {
 
   it('只有別的分校有同名：不列人，請總管理者確認，還是可以照樣新增', () => {
     const { el, buttons } = render({ students: [], hiddenElsewhere: true });
-    expect(el.textContent).toContain('別的分校也有同名的學生，請先請總管理者確認是不是同一位。');
+    expect(el.querySelector('h3')!.textContent).toContain('別的分校有叫「王小明」的學生。');
+    expect(el.textContent).toContain('請先請總管理者確認是不是同一位；不是的話，可以照樣新增。');
     expect(el.textContent).not.toContain('系統裡已經有叫');
     expect(buttons().map((b) => b.textContent?.trim())).toEqual(['是另一位，照樣新增']);
+  });
+
+  it('有看得到的人又有別校同名：列人，再補一句別校也有', () => {
+    const { el } = render({ students: [wang()], hiddenElsewhere: true });
+    expect(el.textContent).toContain('別的分校也有同名的學生，請先請總管理者確認是不是同一位。');
+  });
+
+  it('「就是這位」是白底有框，不是主要按鈕的橘色（不要好幾顆橘色）', () => {
+    const { buttons } = render({
+      students: [wang(), wang({ studentId: 'x' })],
+      hiddenElsewhere: false,
+    });
+    for (const b of buttons()) expect(b.className).not.toContain('bg-accent');
+  });
+
+  it('autoFocus：出現就把焦點移到問題；匯入（不帶）不搶焦點', () => {
+    const mount = (autoFocus: boolean) => {
+      const fixture = TestBed.createComponent(SameNameConfirmComponent);
+      document.body.appendChild(fixture.nativeElement);
+      fixture.componentRef.setInput('name', '王小明');
+      fixture.componentRef.setInput('list', { students: [wang()], hiddenElsewhere: false });
+      fixture.componentRef.setInput('autoFocus', autoFocus);
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      const focused = document.activeElement === el.querySelector('h3');
+      el.remove();
+      return focused;
+    };
+    expect(mount(true)).toBe(true);
+    expect(mount(false)).toBe(false);
   });
 
   it('送出中按了不算', () => {

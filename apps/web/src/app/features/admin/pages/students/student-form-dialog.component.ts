@@ -1,4 +1,13 @@
-import { Component, DestroyRef, ElementRef, computed, inject, signal } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -63,6 +72,7 @@ export class StudentFormDialogComponent {
   private readonly config = inject(DynamicDialogConfig);
   private readonly destroyRef = inject(DestroyRef);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
   private readonly router = inject(Router);
 
   /** #3762：後端說有同名的學生（409），等人認 */
@@ -286,6 +296,15 @@ export class StudentFormDialogComponent {
     if (asPage) (this.ref as PageDialogRef).saved = true;
     else this.ref.close();
     void this.router.navigate(['/admin/students', studentId], { replaceUrl: asPage });
+  }
+
+  /** 「回去改資料」（#3762）：收起同名的問題、打開原本填好的表單，焦點回姓名 */
+  protected backToForm(): void {
+    this.sameName.set(null);
+    afterNextRender(
+      () => this.host.nativeElement.querySelector<HTMLElement>('#student-form-dialog-1')?.focus(),
+      { injector: this.injector },
+    );
   }
 
   protected onParentChange(value: Parent | string | null): void {

@@ -55,7 +55,7 @@
 
     @if (step() === 2) {
       <div class="import-dialog__summary">
-        共 {{ rows().length }} 筆、去重後 {{ parentsCount() }} 位家長
+        檔案裡有 {{ rows().length }} 列，一共 {{ parentsCount() }} 位家長。
       </div>
 
       <!-- #2232：衝突預檢沒做成要明說，不能當成「沒有衝突」照樣匯入 -->
@@ -132,9 +132,7 @@
                 <div
                   class="flex flex-wrap items-center justify-between gap-2 rounded-md bg-zinc-100 px-4 py-2"
                 >
-                  <span class="text-sm text-zinc-900"
-                    >{{ row.studentName }}：{{ sameNameChosenText(row) }}</span
-                  >
+                  <span class="text-sm text-zinc-900">{{ sameNameChosenText(row) }}</span>
                   <button
                     type="button"
                     class="inline-flex h-11 min-h-11 cursor-pointer items-center rounded-md border border-solid border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 hover:bg-zinc-50 wide:h-9"
@@ -288,10 +286,10 @@
           <ul class="m-0 grid w-full list-none gap-1 p-0 text-left" data-testid="import-linked">
             @for (r of linkedRows(); track r.index) {
               <li class="text-sm text-zinc-700">
-                第 {{ r.index }} 列 {{ r.name }}：{{
-                  submittedWithEnroll()
-                    ? '已經加到原本的學生，這次沒有報名。要報名的話，請到學生頁。'
-                    : '已經加到原本的學生。'
+                第 {{ r.index }} 列：{{ r.parent }}已經加到原本那位{{
+                  r.name
+                }}，沒有再建一位學生。{{
+                  submittedWithEnroll() ? '這次沒有報名。要報名的話，請到學生頁。' : ''
                 }}
               </li>
             }

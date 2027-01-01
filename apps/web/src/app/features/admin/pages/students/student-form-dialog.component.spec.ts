@@ -460,6 +460,30 @@ describe('StudentFormDialogComponent', () => {
       );
     });
 
+    it('問的時候表單先收起來、只留問題，焦點在問題；「回去改資料」打開原本填好的表單', async () => {
+      const c = await open({});
+      document.body.appendChild(fixture.nativeElement);
+      c.updateForm('notes', '對花生過敏');
+      studentsServiceMock.create.mockReturnValueOnce(throwError(() => same) as never);
+      c.save();
+      fixture.detectChanges();
+      const root = fixture.nativeElement as HTMLElement;
+      const fields = () => root.querySelector<HTMLElement>('[data-part="student-form-fields"]')!;
+      expect(fields().className).toBe('hidden');
+      expect(document.activeElement).toBe(root.querySelector('app-same-name-confirm h3'));
+
+      [...root.querySelectorAll('button')]
+        .find((b) => b.textContent?.trim() === '回去改資料')!
+        .click();
+      fixture.detectChanges();
+      expect(fields().className).toBe('contents');
+      expect(buttons()).toHaveLength(0);
+      expect(c.formData()).toMatchObject({ name: '王小明', notes: '對花生過敏' });
+      expect(document.activeElement).toBe(root.querySelector('#student-form-dialog-1'));
+      expect(root.textContent).toContain('建立學生');
+      root.remove();
+    });
+
     it('改了名字：舊的同名名單收掉', async () => {
       const c = await open({});
       studentsServiceMock.create.mockReturnValueOnce(throwError(() => same) as never);

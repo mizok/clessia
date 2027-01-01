@@ -609,6 +609,9 @@ describe('ParentImportDialogComponent', () => {
       expect(el().textContent).toContain('同名待確認');
       // 待確認的那列不能同時寫「可匯入」；另一列照寫
       expect(el().textContent!.match(/可匯入/g)).toHaveLength(1);
+      expect(el().querySelector('.import-dialog__summary')!.textContent!.trim()).toMatch(
+        /^檔案裡有 \d+ 列，一共 \d+ 位家長。$/,
+      );
       expect(submitButton().disabled).toBe(true);
       c().onSubmit();
       expect(parentsServiceMock.batchImport).not.toHaveBeenCalled();
@@ -619,7 +622,8 @@ describe('ParentImportDialogComponent', () => {
       await parse(csv());
       fixture.detectChanges();
       press('就是這位');
-      expect(el().textContent).toContain('王小明：就是這位：國二 · 景美國中 · 編號 OLD1');
+      expect(el().textContent).toContain('王小明是這位：國二 · 景美國中 · 編號 OLD1');
+      expect(el().textContent).not.toContain('王小明：');
       expect(submitButton().disabled).toBe(false);
       parentsServiceMock.batchImport.mockReturnValueOnce(
         of({
@@ -691,7 +695,7 @@ describe('ParentImportDialogComponent', () => {
       c().onSubmit();
       fixture.detectChanges();
       expect(el().querySelector('[data-testid="import-linked"]')!.textContent).toContain(
-        '第 1 列 王小明：已經加到原本的學生，這次沒有報名。要報名的話，請到學生頁。',
+        '第 1 列：李大華已經加到原本那位王小明，沒有再建一位學生。這次沒有報名。要報名的話，請到學生頁。',
       );
     });
   });

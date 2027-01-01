@@ -7,227 +7,236 @@
     class="grid grid-cols-2 gap-x-3 gap-y-4 max-wide:grid-cols-1"
     (submit)="$event.preventDefault(); save()"
   >
-    <div class="col-span-full min-w-0">
-      <label class="mb-1 block text-md font-semibold text-zinc-700" for="parent-name"
-        >姓名 <span class="text-error-700" aria-hidden="true">*</span></label
-      >
-      <input
-        #nameInput
-        id="parent-name"
-        type="text"
-        autocomplete="off"
-        class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
-        [ngModel]="formData().name"
-        (ngModelChange)="updateForm('name', $event)"
-        [disabled]="loading()"
-      />
-    </div>
-    <div class="min-w-0">
-      <label class="mb-1 block text-md font-semibold text-zinc-700" for="parent-email">Email</label>
-      <input
-        id="parent-email"
-        type="email"
-        autocomplete="off"
-        placeholder="parent@example.com"
-        class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
-        [ngModel]="formData().email"
-        (ngModelChange)="updateForm('email', $event)"
-        [disabled]="loading()"
-      />
-    </div>
-    <div class="min-w-0">
-      <label class="mb-1 block text-md font-semibold text-zinc-700" for="parent-phone">手機</label>
-      <input
-        id="parent-phone"
-        type="tel"
-        autocomplete="off"
-        placeholder="0912-345-678"
-        class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
-        [ngModel]="formData().phone"
-        (ngModelChange)="updateForm('phone', $event)"
-        [disabled]="loading()"
-      />
-    </div>
-    <p class="col-span-full -mt-2 mb-0 text-sm text-zinc-600">
-      Email 和手機至少填一個；兩個都不能跟別的帳號重複
-    </p>
-
-    <!-- 關聯學生：只在新增時（編輯的 studentIds 是全量替換，由詳情對話框管） -->
-    @if (!isEditMode()) {
+    <!-- #3762：問同名時表單先收起來、只留問題（長表單會把問題擠到看不到）；收起不拆，填的都留著 -->
+    <div [class]="sameName() ? 'hidden' : 'contents'" data-part="parent-form-fields">
       <div class="col-span-full min-w-0">
-        <label class="mb-1 block text-md font-semibold text-zinc-700" for="parent-kids"
-          >關聯學生
-          @if (kidsRequired()) {
-            <span class="text-error-700" aria-hidden="true">*</span>
-          }
-        </label>
-        <p-autocomplete
-          appMultiAutocompleteA11y
-          inputId="parent-kids"
-          ariaLabel="關聯學生"
-          [ngModel]="selectedStudents()"
-          (ngModelChange)="
-            selectedStudents.set($event ?? []); studentSearch.clearError(); errorMessage.set(null)
-          "
-          [showEmptyMessage]="!studentSearch.error()"
-          [emptyMessage]="studentSearch.emptyText()"
-          [suggestions]="studentSearch.suggestions()"
-          (completeMethod)="studentSearch.search($event.query)"
-          [multiple]="true"
-          optionLabel="name"
-          placeholder="輸入姓名搜尋，可以選多位"
+        <label class="mb-1 block text-md font-semibold text-zinc-700" for="parent-name"
+          >姓名 <span class="text-error-700" aria-hidden="true">*</span></label
+        >
+        <input
+          #nameInput
+          id="parent-name"
+          type="text"
+          autocomplete="off"
+          class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
+          [ngModel]="formData().name"
+          (ngModelChange)="updateForm('name', $event)"
           [disabled]="loading()"
-          [fluid]="true"
-          appendTo="body"
-        >
-          <ng-template #item let-student>
-            <div class="flex flex-col gap-1">
-              <span>{{ student.name }}</span>
-              <span class="text-[0.8125rem] text-zinc-600">{{ studentMeta(student) }}</span>
-            </div>
-          </ng-template>
-          <ng-template #selecteditem let-student>
-            <span data-part="kid-chip">{{ student.name }}（{{ studentMeta(student) }}）</span>
-          </ng-template>
-        </p-autocomplete>
-        @if (studentElsewhere()) {
-          <p class="mt-1 mb-0 text-sm text-zinc-600" data-part="student-elsewhere">
-            別的分校也有同名的學生，請先請總管理者確認是不是同一位。
-          </p>
-        }
-        @if (studentSearch.error(); as msg) {
-          <span
-            class="mt-1 block text-xs text-error-600"
-            role="alert"
-            data-part="student-search-error"
-            >{{ msg }}</span
-          >
-        }
-        @if (kidsRequired()) {
-          <!-- #2801：受限管理員只看得到孩子在他分校有報名的家長 -->
-          <p class="mt-1 mb-0 text-sm text-zinc-600" data-part="kids-required-hint">
-            你只看得到孩子在你分校有報名的家長，先掛上孩子才找得回來
-          </p>
-        }
-      </div>
-    }
-
-    <!-- #2899：同一次送出新建一位學生（申請轉入時預填並打開）＋與學生的關係 -->
-    @if (!isEditMode()) {
-      @if (newStudentOpen()) {
-        <fieldset
-          class="col-span-full m-0 grid min-w-0 grid-cols-2 gap-x-3 gap-y-4 rounded-md border border-solid border-zinc-200 p-4 max-wide:grid-cols-1"
-          data-part="new-student"
-        >
-          <legend class="px-1 text-md font-semibold text-zinc-900">新建學生</legend>
-          <div class="col-span-full min-w-0">
-            <label class="mb-1 block text-md font-semibold text-zinc-700" for="new-student-name"
-              >學生姓名 <span class="text-error-700" aria-hidden="true">*</span></label
-            >
-            <input
-              id="new-student-name"
-              type="text"
-              autocomplete="off"
-              class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
-              [ngModel]="newStudent().name"
-              (ngModelChange)="updateNewStudent({ name: $event })"
-              [disabled]="loading()"
-            />
-          </div>
-          <div class="min-w-0">
-            <app-select-field
-              label="年級"
-              labelSize="md"
-              placeholder="選年級"
-              [required]="true"
-              [options]="gradeOptions"
-              [value]="newStudent().grade"
-              (valueChange)="updateNewStudent({ grade: $event })"
-            />
-          </div>
-          <div class="min-w-0">
-            <app-select-field
-              label="學校"
-              labelSize="md"
-              placeholder="不填"
-              [options]="schoolOptions()"
-              [value]="newStudent().schoolId"
-              (valueChange)="updateNewStudent({ schoolId: $event })"
-            />
-          </div>
-          @if (enrollTarget; as target) {
-            <div class="col-span-full grid min-w-0 gap-3" data-part="new-student-enroll">
-              <p class="m-0 text-base text-zinc-900">
-                報名到 <b>{{ target.label }}</b
-                >，同時開第一張帳單
-              </p>
-              @if (target.isWaitlist) {
-                <p class="m-0 text-sm text-zinc-700">
-                  申請時這班已經滿了（候補）；還是滿的話會擋下來。
-                </p>
-              }
-              <app-batch-plan-fields
-                idPrefix="parent-plan"
-                [single]="true"
-                [effectiveFrom]="today"
-                [classId]="enrollTarget?.classId ?? null"
-                [(plan)]="plan"
-              />
-            </div>
-          } @else if (trialTarget; as target) {
-            <p class="col-span-full m-0 text-sm text-zinc-700" data-part="new-student-trial">
-              建好後接著安排試聽：{{ target.label }}
-            </p>
-          } @else {
-            <div class="col-span-full">
-              <button
-                type="button"
-                class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"
-                [disabled]="loading()"
-                (click)="newStudentOpen.set(false)"
-              >
-                不建學生
-              </button>
-            </div>
-          }
-        </fieldset>
-      } @else {
-        <div class="col-span-full">
-          <button
-            type="button"
-            class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"
-            data-part="open-new-student"
-            [disabled]="loading()"
-            (click)="newStudentOpen.set(true)"
-          >
-            ＋ 新建學生
-          </button>
-        </div>
-      }
-      <div class="col-span-full min-w-0 wide:max-w-[calc(50%-6px)]">
-        <app-select-field
-          label="與學生的關係"
-          labelSize="md"
-          placeholder="不填"
-          [options]="relationOptions"
-          [value]="relation()"
-          (valueChange)="relation.set($event)"
         />
       </div>
-    }
+      <div class="min-w-0">
+        <label class="mb-1 block text-md font-semibold text-zinc-700" for="parent-email"
+          >Email</label
+        >
+        <input
+          id="parent-email"
+          type="email"
+          autocomplete="off"
+          placeholder="parent@example.com"
+          class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
+          [ngModel]="formData().email"
+          (ngModelChange)="updateForm('email', $event)"
+          [disabled]="loading()"
+        />
+      </div>
+      <div class="min-w-0">
+        <label class="mb-1 block text-md font-semibold text-zinc-700" for="parent-phone"
+          >手機</label
+        >
+        <input
+          id="parent-phone"
+          type="tel"
+          autocomplete="off"
+          placeholder="0912-345-678"
+          class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
+          [ngModel]="formData().phone"
+          (ngModelChange)="updateForm('phone', $event)"
+          [disabled]="loading()"
+        />
+      </div>
+      <p class="col-span-full -mt-2 mb-0 text-sm text-zinc-600">
+        Email 和手機至少填一個；兩個都不能跟別的帳號重複
+      </p>
 
-    <div class="col-span-full min-w-0">
-      <label class="mb-1 block text-md font-semibold text-zinc-700" for="parent-notes">備註</label>
-      <input
-        id="parent-notes"
-        type="text"
-        autocomplete="off"
-        placeholder="例如：只接受晚上的電話"
-        class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
-        [ngModel]="formData().notes"
-        (ngModelChange)="updateForm('notes', $event)"
-        [disabled]="loading()"
-      />
+      <!-- 關聯學生：只在新增時（編輯的 studentIds 是全量替換，由詳情對話框管） -->
+      @if (!isEditMode()) {
+        <div class="col-span-full min-w-0">
+          <label class="mb-1 block text-md font-semibold text-zinc-700" for="parent-kids"
+            >關聯學生
+            @if (kidsRequired()) {
+              <span class="text-error-700" aria-hidden="true">*</span>
+            }
+          </label>
+          <p-autocomplete
+            appMultiAutocompleteA11y
+            inputId="parent-kids"
+            ariaLabel="關聯學生"
+            [ngModel]="selectedStudents()"
+            (ngModelChange)="
+              selectedStudents.set($event ?? []); studentSearch.clearError(); errorMessage.set(null)
+            "
+            [showEmptyMessage]="!studentSearch.error()"
+            [emptyMessage]="studentSearch.emptyText()"
+            [suggestions]="studentSearch.suggestions()"
+            (completeMethod)="studentSearch.search($event.query)"
+            [multiple]="true"
+            optionLabel="name"
+            placeholder="輸入姓名搜尋，可以選多位"
+            [disabled]="loading()"
+            [fluid]="true"
+            appendTo="body"
+          >
+            <ng-template #item let-student>
+              <div class="flex flex-col gap-1">
+                <span>{{ student.name }}</span>
+                <span class="text-[0.8125rem] text-zinc-600">{{ studentMeta(student) }}</span>
+              </div>
+            </ng-template>
+            <ng-template #selecteditem let-student>
+              <span data-part="kid-chip">{{ student.name }}（{{ studentMeta(student) }}）</span>
+            </ng-template>
+          </p-autocomplete>
+          @if (studentElsewhere()) {
+            <p class="mt-1 mb-0 text-sm text-zinc-600" data-part="student-elsewhere">
+              別的分校也有同名的學生，請先請總管理者確認是不是同一位。
+            </p>
+          }
+          @if (studentSearch.error(); as msg) {
+            <span
+              class="mt-1 block text-xs text-error-600"
+              role="alert"
+              data-part="student-search-error"
+              >{{ msg }}</span
+            >
+          }
+          @if (kidsRequired()) {
+            <!-- #2801：受限管理員只看得到孩子在他分校有報名的家長 -->
+            <p class="mt-1 mb-0 text-sm text-zinc-600" data-part="kids-required-hint">
+              你只看得到孩子在你分校有報名的家長，先掛上孩子才找得回來
+            </p>
+          }
+        </div>
+      }
+
+      <!-- #2899：同一次送出新建一位學生（申請轉入時預填並打開）＋與學生的關係 -->
+      @if (!isEditMode()) {
+        @if (newStudentOpen()) {
+          <fieldset
+            class="col-span-full m-0 grid min-w-0 grid-cols-2 gap-x-3 gap-y-4 rounded-md border border-solid border-zinc-200 p-4 max-wide:grid-cols-1"
+            data-part="new-student"
+          >
+            <legend class="px-1 text-md font-semibold text-zinc-900">新建學生</legend>
+            <div class="col-span-full min-w-0">
+              <label class="mb-1 block text-md font-semibold text-zinc-700" for="new-student-name"
+                >學生姓名 <span class="text-error-700" aria-hidden="true">*</span></label
+              >
+              <input
+                id="new-student-name"
+                type="text"
+                autocomplete="off"
+                class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
+                [ngModel]="newStudent().name"
+                (ngModelChange)="updateNewStudent({ name: $event })"
+                [disabled]="loading()"
+              />
+            </div>
+            <div class="min-w-0">
+              <app-select-field
+                label="年級"
+                labelSize="md"
+                placeholder="選年級"
+                [required]="true"
+                [options]="gradeOptions"
+                [value]="newStudent().grade"
+                (valueChange)="updateNewStudent({ grade: $event })"
+              />
+            </div>
+            <div class="min-w-0">
+              <app-select-field
+                label="學校"
+                labelSize="md"
+                placeholder="不填"
+                [options]="schoolOptions()"
+                [value]="newStudent().schoolId"
+                (valueChange)="updateNewStudent({ schoolId: $event })"
+              />
+            </div>
+            @if (enrollTarget; as target) {
+              <div class="col-span-full grid min-w-0 gap-3" data-part="new-student-enroll">
+                <p class="m-0 text-base text-zinc-900">
+                  報名到 <b>{{ target.label }}</b
+                  >，同時開第一張帳單
+                </p>
+                @if (target.isWaitlist) {
+                  <p class="m-0 text-sm text-zinc-700">
+                    申請時這班已經滿了（候補）；還是滿的話會擋下來。
+                  </p>
+                }
+                <app-batch-plan-fields
+                  idPrefix="parent-plan"
+                  [single]="true"
+                  [effectiveFrom]="today"
+                  [classId]="enrollTarget?.classId ?? null"
+                  [(plan)]="plan"
+                />
+              </div>
+            } @else if (trialTarget; as target) {
+              <p class="col-span-full m-0 text-sm text-zinc-700" data-part="new-student-trial">
+                建好後接著安排試聽：{{ target.label }}
+              </p>
+            } @else {
+              <div class="col-span-full">
+                <button
+                  type="button"
+                  class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"
+                  [disabled]="loading()"
+                  (click)="newStudentOpen.set(false)"
+                >
+                  不建學生
+                </button>
+              </div>
+            }
+          </fieldset>
+        } @else {
+          <div class="col-span-full">
+            <button
+              type="button"
+              class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"
+              data-part="open-new-student"
+              [disabled]="loading()"
+              (click)="newStudentOpen.set(true)"
+            >
+              ＋ 新建學生
+            </button>
+          </div>
+        }
+        <div class="col-span-full min-w-0 wide:max-w-[calc(50%-6px)]">
+          <app-select-field
+            label="與學生的關係"
+            labelSize="md"
+            placeholder="不填"
+            [options]="relationOptions"
+            [value]="relation()"
+            (valueChange)="relation.set($event)"
+          />
+        </div>
+      }
+
+      <div class="col-span-full min-w-0">
+        <label class="mb-1 block text-md font-semibold text-zinc-700" for="parent-notes"
+          >備註</label
+        >
+        <input
+          id="parent-notes"
+          type="text"
+          autocomplete="off"
+          placeholder="例如：只接受晚上的電話"
+          class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
+          [ngModel]="formData().notes"
+          (ngModelChange)="updateForm('notes', $event)"
+          [disabled]="loading()"
+        />
+      </div>
     </div>
 
     @if (sameName(); as list) {
@@ -238,6 +247,7 @@
         [linksParent]="true"
         [blocksInactive]="!!enrollTarget || !!trialTarget"
         [busy]="loading()"
+        [autoFocus]="true"
         (pick)="chooseSameName({ studentId: $event })"
         (createNew)="chooseSameName('new')"
       />
@@ -279,9 +289,20 @@
 
   <!-- A6 `.fdlg__foot`：必填沒填不鎖死送出鈕，左邊寫還差什麼；送出失敗也寫這裡，填的內容不清 -->
   <ng-container dialogFoot>
-    <p class="form-dialog__why" [class.text-error-700]="!!errorMessage()" aria-live="polite">
-      {{ errorMessage() ?? missingHint() }}
-    </p>
+    @if (sameName()) {
+      <button
+        type="button"
+        class="mr-auto inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"
+        [disabled]="loading()"
+        (click)="backToForm()"
+      >
+        <i class="pi pi-arrow-left" aria-hidden="true"></i>回去改資料
+      </button>
+    } @else {
+      <p class="form-dialog__why" [class.text-error-700]="!!errorMessage()" aria-live="polite">
+        {{ errorMessage() ?? missingHint() }}
+      </p>
+    }
     <button
       type="button"
       class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"

@@ -205,12 +205,12 @@ export class ParentImportDialogComponent {
       rows.map((row) => (row.index === index ? { ...row, sameNameChoice: choice } : row)),
     );
   }
-  /** 選好的那一列縮成一行：「就是這位：國二 · 景美國中 · 編號 3F2A」或「是另一位，照樣新增」 */
+  /** 選好的那一列縮成一行：「王小明是這位：國二 · 景美國中 · 編號 3F2A」或「王小明是另一位，照樣新增」 */
   protected sameNameChosenText(row: ParsedRow): string {
     const c = row.sameNameChoice;
-    if (!c || c === 'new') return '是另一位，照樣新增';
+    if (!c || c === 'new') return `${row.studentName}是另一位，照樣新增`;
     const s = row.sameName?.students.find((x) => x.studentId === c.studentId);
-    return s ? `就是這位：${sameNameMeta(s)}` : '就是原本那位';
+    return s ? `${row.studentName}是這位：${sameNameMeta(s)}` : `${row.studentName}是原本那位`;
   }
   /** 結果頁：掛到原本學生的列（沒建、沒報名、沒開帳單） */
   protected readonly linkedRows = computed(() =>
@@ -219,6 +219,7 @@ export class ParentImportDialogComponent {
       .map((r) => ({
         index: this.submittedIndexes()[r.rowIndex],
         name: this.submittedRows()[r.rowIndex]?.studentName ?? '',
+        parent: this.submittedRows()[r.rowIndex]?.parentName ?? '',
       })),
   );
   /** 送出時有沒有選班（結果頁的說法不一樣） */

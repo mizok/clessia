@@ -3,6 +3,7 @@ import {
   Component,
   DestroyRef,
   ElementRef,
+  Injector,
   afterNextRender,
   computed,
   inject,
@@ -186,6 +187,8 @@ export class ParentFormDialogComponent {
   });
 
   private readonly nameInput = viewChild.required<ElementRef<HTMLInputElement>>('nameInput');
+  private readonly injector = inject(Injector);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   constructor() {
     if (!this.isEditMode()) {
@@ -258,6 +261,15 @@ export class ParentFormDialogComponent {
   private resetSameName(): void {
     this.sameName.set(null);
     this.sameNameChoice.set(null);
+  }
+
+  /** 「回去改資料」（#3762）：收起同名的問題、打開原本填好的表單，焦點回學生姓名 */
+  protected backToForm(): void {
+    this.resetSameName();
+    afterNextRender(
+      () => this.host.nativeElement.querySelector<HTMLElement>('#new-student-name')?.focus(),
+      { injector: this.injector },
+    );
   }
 
   /** 同名名單上的選擇：記下來、同一份表單再送一次 */
