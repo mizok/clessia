@@ -1,3 +1,4 @@
+import { AuthService } from '@core/auth.service';
 import { signal } from '@angular/core';
 import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -11,6 +12,11 @@ import { SchoolsService } from '@core/schools.service';
 import { SchoolExamsService } from '@core/school-exams.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { SchoolExamFormDialogComponent } from './school-exam-form-dialog.component';
+
+let permissions = ['basic_operations', 'manage_courses', 'manage_org_settings'];
+afterEach(() => {
+  permissions = ['basic_operations', 'manage_courses', 'manage_org_settings'];
+});
 
 describe('SchoolExamFormDialogComponent', () => {
   let fixture: ComponentFixture<SchoolExamFormDialogComponent>;
@@ -51,6 +57,10 @@ describe('SchoolExamFormDialogComponent', () => {
         { provide: DynamicDialogRef, useValue: dialogRefMock },
         { provide: DynamicDialogConfig, useValue: config },
         { provide: Router, useValue: routerMock },
+        {
+          provide: AuthService,
+          useValue: { hasPermission: (p: string) => permissions.includes(p) },
+        },
       ],
     }).compileComponents();
 
@@ -224,6 +234,22 @@ describe('SchoolExamFormDialogComponent', () => {
     // 路徑從 RoutesCatalog 來，不是字面值 —— 學校頁搬進 /admin/settings 之後
     // 字面值那版只會被 redirect 接住（繞一圈），而且沒有任何 gate 會提醒
     expect(routerMock.navigate).toHaveBeenCalledWith(['/admin/settings/schools']);
+  });
+
+  it('還沒有學校，進不了學校管理的人：寫請誰先建立，不放「前往學校管理」（#3705）', async () => {
+    const render = async (perms: string[]) => {
+      permissions = perms;
+      schoolsServiceMock.list.mockReturnValueOnce(
+        of({ data: [], meta: { total: 0, page: 1, pageSize: 50 } }),
+      );
+      await createComponent({ data: { mode: 'create' } });
+      return (fixture.nativeElement as HTMLElement).textContent!;
+    };
+    const basic = await render(['basic_operations']);
+    expect(basic).toContain('還沒有學校資料，請找有高級權限的人先新增。');
+    expect(basic).not.toContain('學校管理');
+    TestBed.resetTestingModule();
+    expect(await render(['manage_org_settings'])).toContain('前往學校管理');
   });
 
   it('edit mode locks metadata and only updates examDate/name', async () => {

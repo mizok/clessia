@@ -1,6 +1,6 @@
 ---
 title: 權限變體矩陣（管理端）
-summary: 九個細部權限各自改變什麼 —— 側欄、進得去哪些頁、頁內按鈕、資料範圍；以及前端只擋四條路由這件事。
+summary: 管理員普通與高級各進得去哪些頁（由路由目錄產生），以及分級之前逐項權限的量測紀錄。
 category: spec
 status: developing
 tags: [sitemap, _shared, admin, authorization]
@@ -235,7 +235,64 @@ updated: 2027-01-01
 它們看到的清單都是**分校窄化過**的，那是 `all_campuses` 缺席造成的，
 不是它們各自那個權限造成的。分辨用 `admin09`（只有 `all_campuses`）當對照。
 
+## 普通與高級：頁面（#3705）
+
+管理員只分普通、高級兩級。普通做不了的一律不出現：選單沒有那一項、打網址會回到儀表板、別頁連過去的地方只留文字。
+下表由路由目錄（`routes-catalog.ts`）產生，`app.routes.spec.ts` 逐頁對守衛，`admin-levels.spec.ts` 手寫普通進得去的那幾頁、並用兩級各把每一頁走一次。
+
+<!-- generated:admin-levels start —— 這一段由 tools/sitemap 生成，不要手改 -->
+
+| 頁             | 路由                                             | 要的權限                             | 普通 | 高級 |
+| -------------- | ------------------------------------------------ | ------------------------------------ | ---- | ---- |
+| 管理員         | `/admin`                                         | 不用                                 | ✓    | ✓    |
+| 儀表板         | `/admin/dashboard`                               | 不用                                 | ✓    | ✓    |
+| 通知中心       | `/admin/notifications`                           | 不用                                 | ✓    | ✓    |
+| 個人設定       | `/admin/me`                                      | 不用                                 | ✓    | ✓    |
+| 課程管理       | `/admin/courses`                                 | `manage_courses`                     |      | ✓    |
+| 新增班級       | `/admin/courses/:courseId/classes/new`           | `manage_courses`                     |      | ✓    |
+| 編輯班級       | `/admin/courses/:courseId/classes/:classId/edit` | `manage_courses`                     |      | ✓    |
+| 開課班詳情     | `/admin/courses/:courseId/classes/:classId`      | `manage_courses`                     |      | ✓    |
+| 課堂管理       | `/admin/sessions`                                | `basic_operations`                   | ✓    | ✓    |
+| 停課沒補課     | `/admin/cancelled-unmade`                        | `manage_courses` 或 `manage_finance` |      | ✓    |
+| 週總覽         | `/admin/sessions/week`                           | `basic_operations`                   | ✓    | ✓    |
+| 課務異動       | `/admin/changes`                                 | `basic_operations`                   | ✓    | ✓    |
+| 課堂出勤紀錄   | `/admin/attendance`                              | 不用                                 | ✓    | ✓    |
+| 學生管理       | `/admin/students`                                | `basic_operations`                   | ✓    | ✓    |
+| 新增學生       | `/admin/students/new`                            | `manage_students`                    |      | ✓    |
+| 編輯學生資料   | `/admin/students/:id/edit`                       | `manage_students`                    |      | ✓    |
+| 學生詳情       | `/admin/students/:id`                            | `basic_operations`                   | ✓    | ✓    |
+| 家長管理       | `/admin/parents`                                 | `manage_students`                    |      | ✓    |
+| 公開申請       | `/admin/applications`                            | `manage_students`                    |      | ✓    |
+| 報名進出       | `/admin/enrollments`                             | `manage_students`                    |      | ✓    |
+| 學生請假管理   | `/admin/leave`                                   | `basic_operations`                   | ✓    | ✓    |
+| 聯絡簿         | `/admin/contact-book`                            | `basic_operations`                   | ✓    | ✓    |
+| 到班打卡       | `/admin/checkin`                                 | `basic_operations`                   | ✓    | ✓    |
+| 考務與成績     | `/admin/grades`                                  | `basic_operations`                   | ✓    | ✓    |
+| 考試管理       | `/admin/grades/exams`                            | `basic_operations`                   | ✓    | ✓    |
+| 成績登錄       | `/admin/grades/exams/:type/:id/scores`           | `basic_operations`                   | ✓    | ✓    |
+| 成績總覽       | `/admin/grades/overview`                         | `basic_operations`                   | ✓    | ✓    |
+| 學生視角       | `/admin/grades/overview/student`                 | `basic_operations`                   | ✓    | ✓    |
+| 班級視角       | `/admin/grades/overview/class`                   | `basic_operations`                   | ✓    | ✓    |
+| 考試視角       | `/admin/grades/overview/exam`                    | `basic_operations`                   | ✓    | ✓    |
+| 費用方案管理   | `/admin/fee-templates`                           | `manage_finance`                     |      | ✓    |
+| 餐費管理       | `/admin/meals`                                   | `manage_finance`                     |      | ✓    |
+| 繳費紀錄       | `/admin/payments`                                | `manage_finance`                     |      | ✓    |
+| 班結束後要處理 | `/admin/payments/class-end`                      | `manage_finance`                     |      | ✓    |
+| 營收報表       | `/admin/reports`                                 | `view_reports`                       |      | ✓    |
+| 人員管理       | `/admin/staff`                                   | `manage_staff`                       |      | ✓    |
+| 系統設定       | `/admin/settings`                                | `manage_org_settings`                |      | ✓    |
+| 分校設定       | `/admin/settings/campuses`                       | `manage_org_settings`                |      | ✓    |
+| 學校管理       | `/admin/settings/schools`                        | `manage_org_settings`                |      | ✓    |
+| 學校行事曆     | `/admin/settings/schools/:id/calendar`           | `manage_org_settings`                |      | ✓    |
+| 科目管理       | `/admin/settings/subjects`                       | `manage_org_settings`                |      | ✓    |
+| 一般設定       | `/admin/settings/general`                        | `manage_org_settings`                |      | ✓    |
+| 開始使用       | `/admin/getting-started`                         | `manage_org_settings`                |      | ✓    |
+
+<!-- generated:admin-levels end -->
+
 ## 矩陣
+
+> 以下是 #3705 之前逐項給權限時的量測，只留作紀錄；現在哪一級看得到什麼以上面那張表為準。
 
 **每一格都是量到的**（`驗`）。推導出來的東西集中在下一節，**不混進這張表**。
 

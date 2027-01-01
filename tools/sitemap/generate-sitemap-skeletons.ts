@@ -181,6 +181,40 @@ function refresh(existing: string, f: RouteFacts): string {
   return existing.slice(0, start) + generatedBlock(f) + existing.slice(end + GEN_END.length);
 }
 
+const LEVELS_FILE = join(OUT_ROOT, '_shared', 'permission-matrix.md');
+const LEVELS_START =
+  '<!-- generated:admin-levels start —— 這一段由 tools/sitemap 生成，不要手改 -->';
+const LEVELS_END = '<!-- generated:admin-levels end -->';
+
+/**
+ * 權限矩陣頁的「哪一級進得去哪一頁」（#3705）。普通只有 `basic_operations`；
+ * 高級有目錄會用到的全部權限（`owner` 那兩個不擋頁）。
+ */
+function levelsPage(facts: readonly RouteFacts[]): string {
+  const rows = facts
+    .filter((f) => f.role === 'admin')
+    .map(({ route }) => {
+      const needs = [route.permission ?? []].flat();
+      const basic = needs.length === 0 || needs.includes('basic_operations');
+      const text = needs.map((p) => `\`${p}\``).join(' 或 ') || '不用';
+      return `| ${route.label} | \`${route.absolutePath}\` | ${text} | ${basic ? '✓' : ''} | ✓ |`;
+    });
+  const block = [
+    LEVELS_START,
+    '',
+    '| 頁 | 路由 | 要的權限 | 普通 | 高級 |',
+    '| --- | --- | --- | --- | --- |',
+    ...rows,
+    '',
+    LEVELS_END,
+  ].join('\n');
+  const existing = readFileSync(LEVELS_FILE, 'utf8');
+  const start = existing.indexOf(LEVELS_START);
+  const end = existing.indexOf(LEVELS_END);
+  if (start === -1 || end === -1) throw new Error(`${LEVELS_FILE} 找不到 generated 標記`);
+  return existing.slice(0, start) + block + existing.slice(end + LEVELS_END.length);
+}
+
 function main(): void {
   const check = process.argv.includes('--check');
   const facts = collect();
@@ -220,7 +254,17 @@ function main(): void {
     exists ? updated++ : created++;
   }
 
+  const levels = levelsPage(facts);
+  // 不比空白與表格線的長度：prettier 會把表格對齊
+  const flat = (text: string) => text.replace(/ +|-{3,}/g, '');
+  const levelsStale = flat(levels) !== flat(readFileSync(LEVELS_FILE, 'utf8'));
+  if (!check && levelsStale) writeFileSync(LEVELS_FILE, levels, 'utf8');
+
   if (check) {
+    if (levelsStale) {
+      console.error('✖ 權限矩陣的頁面表跟路由目錄對不上，重跑這支腳本（不帶 --check）');
+      process.exit(1);
+    }
     console.log(`路由總數：${facts.length}`);
     if (missing.length > 0) {
       console.error(`✖ ${missing.length} 條路由沒有地圖檔：`);

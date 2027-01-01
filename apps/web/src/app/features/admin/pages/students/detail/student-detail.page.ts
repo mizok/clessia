@@ -150,6 +150,7 @@ export class StudentDetailPage implements OnInit {
   /** 補發、作廢到班卡＝發放／收回身分憑證（#1100 #42，計畫席 10-28）；報名新班也看它（API 掛載同一條，#2924 A3） */
   private readonly auth = inject(AuthService);
   protected readonly canManageCards = this.auth.hasPermission('manage_students');
+  protected readonly canManageCourses = this.auth.hasPermission('manage_courses');
   /** 帳單 API 要 manage_finance：沒有就整章不畫（跟選單一致），不畫一章「載入失敗」（#2867） */
   protected readonly canFinance = this.auth.hasPermission('manage_finance');
   /** 到班卡現況（計畫席 10-28：櫃台補發前要看得到）。API 只給後 4 碼，完整碼只在印卡時出現 */
@@ -240,7 +241,9 @@ export class StudentDetailPage implements OnInit {
   );
 
   protected readonly menuItems = computed<MenuItem[]>(() => [
-    { label: '編輯資料', icon: 'pi pi-pencil', command: () => this.openEditDialog() },
+    ...(this.canManageCards
+      ? [{ label: '編輯資料', icon: 'pi pi-pencil', command: () => this.openEditDialog() }]
+      : []),
     // 補登到班（#3283）：打卡 API 寫入要 basic_operations；到班資料還沒讀到就沒得列課，先不畫
     ...(this.canBackfill && this.attendance()
       ? [
@@ -531,8 +534,13 @@ export class StudentDetailPage implements OnInit {
     this.student.update((s) => (s ? { ...s, account } : s));
   }
 
+  /** 點得進班級頁：班在範圍內、又看得到班級頁（#3705） */
+  protected opensClass(e: Enrollment): boolean {
+    return this.canManageCourses && this.inScope(e);
+  }
+
   protected navigateToClass(e: Enrollment): void {
-    if (!this.inScope(e)) return;
+    if (!this.opensClass(e)) return;
     this.router.navigate(['/admin/courses', e.courseId, 'classes', e.classId]);
   }
 

@@ -431,13 +431,20 @@ describe('StudentsPage', () => {
       const { empty } = emptyFor(['basic_operations']);
       expect(empty.querySelector('button')).toBeNull();
       expect(empty.querySelector('[data-testid="empty-who"]')!.textContent).toContain(
-        '需要「學生管理」權限的管理員才能新增學生',
+        '要加學生，請找有高級權限的人幫忙。',
       );
     });
   });
 
   it('完全沒有學生：空狀態有圖（#2701 b1）', () => {
-    pending[0].subject.next(emptyRes([]));
+    const before = permissions;
+    permissions = [...before, 'manage_courses']; // 「上一步：開班」進得去課程頁的人才有（#3705）
+    const page = fixture.componentRef.instance['page']();
+    fixture = TestBed.createComponent(StudentsPage);
+    permissions = before;
+    fixture.componentRef.setInput('page', page);
+    fixture.detectChanges();
+    pending.at(-1)!.subject.next(emptyRes([]));
     fixture.detectChanges();
 
     const el = fixture.nativeElement as HTMLElement;
@@ -495,6 +502,19 @@ describe('StudentsPage', () => {
       return other;
     };
     afterEach(() => (permissions = ['manage_students', 'view_reports']));
+
+    it('普通管理員（#3705）：沒有新增學生，寫改資料要找誰；手機沒有可做的就不放「⋯」', () => {
+      const f = createWith(['basic_operations']);
+      const el = f.nativeElement as HTMLElement;
+      expect(el.querySelector('.page-actions__header-primary')).toBeNull();
+      expect(el.querySelector('[data-testid="students-page-menu-mobile"]')).toBeNull();
+      expect(el.querySelector('[data-testid="ask-advanced"]')!.textContent!.trim()).toBe(
+        '要調課、停課，或是改學生資料，請找有高級權限的人幫忙。',
+      );
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector('[data-testid="ask-advanced"]'),
+      ).toBeNull();
+    });
 
     it('工具列只有「⋯」一顆（念得出「更多動作」），發卡、匯入不再各佔一顆鈕', () => {
       answer([{ id: 's0', name: '王小明', grade: 'J3', isActive: true, parentNames: [] }]);
@@ -559,23 +579,22 @@ describe('StudentsPage', () => {
       expect(root.querySelector('.page-actions__dock')).toBeNull();
     });
 
-    it('沒有權限看操作紀錄：⋯ 裡沒有它；桌機一項都不剩時不放「⋯」，手機還有新增學生（#3394）', () => {
-      const other = createWith([]);
-      expect(labels(other.componentInstance)).toEqual(['新增學生']);
+    it('沒有權限看操作紀錄：⋯ 裡沒有它；一項都不剩時兩個寬度都不放「⋯」（#3394）', () => {
+      const other = createWith(['manage_students']);
+      expect(labels(other.componentInstance)).toEqual(['新增學生', '匯入學生與家長']);
       const el = other.nativeElement as HTMLElement;
-      expect(el.querySelector('[data-testid="students-page-menu"]')).toBeNull();
+      expect(el.querySelector('[data-testid="students-page-menu"]')).not.toBeNull();
       expect(el.querySelector('[data-testid="students-page-menu-mobile"]')).not.toBeNull();
+      const none = createWith([]).nativeElement as HTMLElement;
+      expect(none.querySelector('[data-testid="students-page-menu"]')).toBeNull();
+      expect(none.querySelector('[data-testid="students-page-menu-mobile"]')).toBeNull();
     });
 
-    it('只有日常行政＋看報表：重印到班卡、操作紀錄；不能匯入', () => {
+    it('只有日常行政＋看報表：重印到班卡、操作紀錄；不能新增、匯入', () => {
       const other = createWith(['basic_operations', 'view_reports']);
       pending.at(-1)!.subject.next(emptyRes(['王小明']));
       other.detectChanges();
-      expect(labels(other.componentInstance)).toEqual([
-        '新增學生',
-        '列印到班卡 · 1 位',
-        '操作紀錄',
-      ]);
+      expect(labels(other.componentInstance)).toEqual(['列印到班卡 · 1 位', '操作紀錄']);
     });
 
     it('操作紀錄開的是學生的紀錄', () => {
@@ -790,12 +809,25 @@ describe('StudentsPage', () => {
       return other.componentInstance;
     };
 
+    it('普通管理員（#3705）：⋯ 只剩聯絡、詳情、重印；沒有卡的連重印也不列', () => {
+      const page = createWith(['basic_operations']);
+      const menu = (hasActiveCard: boolean) => {
+        (page as any).selectedStudent.set({ ...(student as object), hasActiveCard });
+        return ((page as any).actionMenuItems() as Array<{ label?: string; separator?: boolean }>)
+          .map((i) => (i.separator ? '—' : i.label))
+          .filter((l) => !l?.startsWith('打給家長'));
+      };
+      expect(menu(true)).toEqual(['學生詳情', '—', '列印到班卡']);
+      expect(menu(false)).toEqual(['學生詳情']);
+    });
+
     it('卡片篩選三個選項（全部／還沒換新卡／今天發的卡）只給有卡片權限的人（#2267）', () => {
       const labels = (page: StudentsPage) =>
         ((page as any).cardFilterOptions() as Array<{ label: string }>).map((o) => o.label);
       const all = ['全部', '還沒換新卡', '今天發的卡'];
       expect(labels(createWith(['manage_students']))).toEqual(all);
-      expect(labels(createWith(['basic_operations']))).toEqual(all);
+      // 還沒換新卡的下一步是發新卡，普通管理員不能發
+      expect(labels(createWith(['basic_operations']))).toEqual(['全部', '今天發的卡']);
       expect(labels(createWith(['view_reports']))).toEqual([]);
     });
 
@@ -881,31 +913,34 @@ describe('StudentsPage', () => {
       expect(checkinCardsMock.print).toHaveBeenCalledWith(['s1']);
     });
 
-    it('有學生要第一次發卡而沒有權限：關掉空視窗，說是幾位、要誰來印', async () => {
-      const win = { document: document.implementation.createHTMLDocument(''), close: vi.fn() };
-      vi.spyOn(window, 'open').mockReturnValue(win as never);
-      const add = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');
-      checkinCardsMock.print.mockReturnValue(
-        throwError(
-          () =>
-            new HttpErrorResponse({
-              status: 403,
-              error: { code: 'NEEDS_MANAGE_STUDENTS', studentIds: ['s1'] },
-            }),
-        ),
-      );
+    it.each([[['s1']], [['s1', 's2']]])(
+      '%j 要第一次發卡而沒有權限：關掉空視窗，說幾位、要誰來印',
+      async (studentIds) => {
+        const win = { document: document.implementation.createHTMLDocument(''), close: vi.fn() };
+        vi.spyOn(window, 'open').mockReturnValue(win as never);
+        const add = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');
+        checkinCardsMock.print.mockReturnValue(
+          throwError(
+            () =>
+              new HttpErrorResponse({
+                status: 403,
+                error: { code: 'NEEDS_MANAGE_STUDENTS', studentIds },
+              }),
+          ),
+        );
 
-      (component as any).printCards([student]);
-      await vi.waitFor(() =>
-        expect(add).toHaveBeenCalledWith(
-          expect.objectContaining({
-            summary: '有學生還沒有到班卡',
-            detail: expect.stringContaining('1 位'),
-          }),
-        ),
-      );
-      expect(win.close).toHaveBeenCalled();
-    });
+        (component as any).printCards([student]);
+        await vi.waitFor(() =>
+          expect(add).toHaveBeenCalledWith(
+            expect.objectContaining({
+              summary: `有 ${studentIds.length} 位學生還沒有到班卡`,
+              detail: '第一次發卡，請找有高級權限的人來印。已經有卡的，您可以重印。',
+            }),
+          ),
+        );
+        expect(win.close).toHaveBeenCalled();
+      },
+    );
 
     it('印卡回 409 不用到班卡：關掉空視窗，說這位學生不用發卡與原因，不是「印卡失敗」（#3241）', async () => {
       const win = { document: document.implementation.createHTMLDocument(''), close: vi.fn() };
@@ -995,7 +1030,7 @@ describe('StudentsPage', () => {
 
         expect(print).toHaveBeenCalledWith([has]);
         expect(add).toHaveBeenCalledWith(
-          expect.objectContaining({ summary: '略過 1 位還沒有到班卡的學生' }),
+          expect.objectContaining({ summary: '這位學生還沒有到班卡' }),
         );
       });
 

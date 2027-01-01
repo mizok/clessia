@@ -65,10 +65,14 @@ tags: [specs, admin, system, campuses]
 - 畫面過期（別人先改了、跨了月）：關掉對話框、重讀，寫「點名方式或日期跟畫面上的不一樣了，請重新確認」
 - API：`GET／POST /api/campuses/{id}/attendance-mode`、`DELETE …/scheduled`，都要 `manage_org_settings` 與分校範圍；`PUT /api/campuses/{id}` 不收點名方式。規則見 [[rules/attendance-rules]] §1
 
+### 誰能做（#3705）
+
+- 這一頁要 `manage_org_settings`（高級）；新增分校另要看得到全部分校（`all_campuses`），沒有的人工具列、手機 ⋯、空狀態都沒有這顆
+
 ### 家長付款帳戶資訊（#1073）
 
 - 多行文字，分校表單（新增、編輯）裡填；**留白＝沿用系統設定裡的機構帳戶資訊**
-- 只有「財務管理」（`manage_finance`）權限看得到、改得了 —— 改帳號等於改家長匯款的去向
+- 要 `manage_finance`（高級有）才看得到、改得了，沒有的人編輯視窗裡沒有這一格 —— 改帳號等於改家長匯款的去向
 - 家長端待付款帳單顯示孩子在籍分校的值，見 [[architecture/payment-info]]
 
 ### 教室管理（分校 ⋮ › 教室，#1314 SE3）

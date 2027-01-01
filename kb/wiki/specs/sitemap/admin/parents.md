@@ -15,7 +15,7 @@ updated: 2026-12-21
 **路由**：`/admin/parents`
 **角色**：管理員（`admin`）
 **選單位置**：學務管理 › 家長管理
-**額外權限**：無
+**額外權限**：`manage_students`（`permissionGuard` + 選單隱藏）
 
 <!-- generated:route-facts end -->
 
