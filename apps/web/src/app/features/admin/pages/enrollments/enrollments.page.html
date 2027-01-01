@@ -39,9 +39,8 @@
         ariaLabel="學生"
         placeholder="找學生"
         [value]="studentValue()"
-        [suggestions]="studentSuggestions()"
+        [search]="studentSearch"
         [forceSelection]="false"
-        (queryChange)="onStudentQuery($event)"
         (valueChange)="onStudentChange($event)"
       />
     </div>

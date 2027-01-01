@@ -2,8 +2,10 @@ import { ToastComponent } from '@shared/components/toast/toast.component';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { of } from 'rxjs';
-import { vi } from 'vitest';
+import { of, Subject, throwError } from 'rxjs';
+import { afterEach, vi } from 'vitest';
+
+import { typeSearch } from '../../../../../testing/type-search';
 
 import { SchoolsService } from '@core/schools.service';
 import { StudentsService } from '@core/students.service';
@@ -119,6 +121,68 @@ describe('StudentFormDialogComponent', () => {
     expect(studentsServiceMock.create).toHaveBeenCalledWith(
       expect.objectContaining({ parentId: 'parent-1' }),
     );
+  });
+
+  /** 沒搜成寫成「找不到」，使用者會再建一位重複的家長；只有搜成功且 0 筆才算找不到 */
+  describe('搜尋家長：找不到跟沒搜成要分開寫', () => {
+    const NOT_FOUND = '找不到這位家長';
+
+    beforeEach(async () => {
+      vi.useFakeTimers();
+      await setup({ student: null });
+      fixture = TestBed.createComponent(StudentFormDialogComponent);
+      fixture.detectChanges();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      fixture.destroy();
+      vi.unstubAllGlobals(); // 清單收起時也會問 matchMedia，要在拆掉畫面之後
+    });
+
+    const type = (text: string) => typeSearch(fixture, '#student-form-dialog-2', text);
+    const alert = () =>
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-part="parent-search-error"]')
+        ?.textContent?.trim();
+    const fail = (status: number, error: unknown = null) =>
+      parentsServiceMock.list.mockReturnValueOnce(throwError(() => ({ status, error })) as never);
+
+    it('搜尋成功、0 筆：才寫找不到，沒有錯誤', async () => {
+      await type('林');
+      expect(document.body.textContent).toContain(NOT_FOUND);
+      expect(document.body.textContent).not.toContain('No results found');
+      expect(alert()).toBeUndefined();
+    });
+
+    it.each([
+      ['沒有權限', 403, '你沒有搜尋家長的權限，請找有權限的管理員。'],
+      ['連不上', 0, '連不上伺服器，搜尋家長沒有完成。檢查網路後再試一次。'],
+      ['伺服器出錯', 500, '系統出了點問題，還不知道有沒有這位家長。請稍後再搜尋一次。'],
+    ])('%s（%i）：寫原因，不寫找不到', async (_name, status, text) => {
+      fail(status, { error: 'Internal Server Error' });
+      await type('林');
+      expect(alert()).toBe(text);
+      expect(document.body.textContent).not.toContain(NOT_FOUND);
+    });
+
+    it('改字再搜、這次搜成功：錯誤收掉', async () => {
+      fail(500);
+      await type('林');
+      expect(alert()).toBeDefined();
+      await type('林淑');
+      expect(alert()).toBeUndefined();
+      expect(document.body.textContent).toContain(NOT_FOUND);
+    });
+
+    it('上一次搜尋比較晚才失敗：不蓋掉新的結果', async () => {
+      const slow = new Subject<never>();
+      parentsServiceMock.list.mockReturnValueOnce(slow as never);
+      await type('林');
+      await type('林淑');
+      slow.error({ status: 500 });
+      fixture.detectChanges();
+      expect(alert()).toBeUndefined();
+    });
   });
 
   it('已預填 parentId（從家長頁開啟）時不顯示家長選擇器，直接用預填值', async () => {

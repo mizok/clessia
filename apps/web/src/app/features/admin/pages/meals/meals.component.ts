@@ -83,6 +83,7 @@ import { currentSemester, rangeLabel } from '../grades/overview/student-view/sem
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 import { leaveOverlay } from '@shared/utils/overlay-enter.util';
+import { injectPersonSearch } from '@shared/utils/person-search.util';
 
 /** 區間模式的每頁筆數。後端 pageSize 上限 100 */
 const RANGE_PAGE_SIZE = 50;
@@ -588,7 +589,9 @@ export class MealsComponent {
   protected readonly periodPick = signal<
     'month' | 'last-month' | 'semester' | '7' | '30' | 'custom'
   >('month');
-  protected readonly studentSuggestions = signal<Student[]>([]);
+  protected readonly studentSearch = injectPersonSearch('學生', (search) =>
+    this.studentsService.list({ search, searchScope: 'student_name', pageSize: 20 }),
+  );
   /** 自訂期間的 p-datepicker 值（range 模式：選第一下時第二個是 null） */
   protected readonly customRange = signal<(Date | null)[] | null>(null);
   protected readonly rangeFields = computed<FilterBarField[]>(() => [
@@ -741,19 +744,6 @@ export class MealsComponent {
       return;
     }
     this.pickStudent({ id: value.id, name: value.name });
-  }
-
-  protected onStudentQuery(query: string): void {
-    if (!query.trim()) {
-      this.studentSuggestions.set([]);
-      return;
-    }
-    this.studentsService
-      .list({ search: query, searchScope: 'student_name', pageSize: 20 })
-      .subscribe({
-        next: (res) => this.studentSuggestions.set(res.data),
-        error: () => this.studentSuggestions.set([]),
-      });
   }
 
   protected onStudentFieldChange({ key, value }: FilterBarChange): void {

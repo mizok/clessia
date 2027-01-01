@@ -77,7 +77,7 @@ export interface Enrollment {
   /** 停權／退班／作廢的原因；不再寫進 notes */
   statusReason?: string | null;
   /** 預定退班（#3405）：上到哪天、原因。已經退班還有值＝帳還沒算 */
-  scheduledWithdrawal?: { lastDay: string; reason: string } | null;
+  scheduledWithdrawal?: { lastDay: string; reason: string | null } | null;
   /** 跟著班結束的（收班或上到結束日，#3476）：班結束前的狀態；自己辦退班的、還沒結束的是 null */
   statusBeforeClassEnd?: EnrollmentStatus | null;
   /** 停權過幾次就幾段，舊到新（#3402）。`to`＝恢復那天，null＝沒恢復；沒有財務管理權限的拿不到 */

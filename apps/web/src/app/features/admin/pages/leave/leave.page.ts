@@ -68,6 +68,7 @@ import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
+import { injectPersonSearch } from '@shared/utils/person-search.util';
 
 @Component({
   selector: 'app-leave',
@@ -158,7 +159,9 @@ export class LeavePage implements OnInit {
 
   protected filterDateRange: Date[] | null = null;
   protected readonly studentValue = signal<Student | string | null>(null);
-  protected readonly studentSuggestions = signal<Student[]>([]);
+  protected readonly studentSearch = injectPersonSearch('學生', (search) =>
+    this.studentsService.list({ search, pageSize: 10 }),
+  );
   private readonly studentId = signal<string | null>(null);
   /** 課程／開課班（#1100 #31，A6 `.ff` 的另外兩欄）：選了課程，開課班只列那門課的班 */
   protected readonly courseId = signal<string | null>(null);
@@ -402,16 +405,6 @@ export class LeavePage implements OnInit {
       this.currentPage.set(1);
       this.loadRecords();
     });
-  }
-
-  protected onStudentQuery(query: string): void {
-    this.studentsService
-      .list({ search: query, pageSize: 10 })
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (res) => this.studentSuggestions.set(res.data),
-        error: () => this.studentSuggestions.set([]),
-      });
   }
 
   /** 選到人（物件）才帶 studentId；打字中或清空就不篩 */

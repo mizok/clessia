@@ -47,7 +47,8 @@ async function primaryParentByStudent(
        from public.parent_student_relations r
        join public.parents p on p.id = r.parent_id and p.org_id = $1::uuid
        left join public.ba_user u on u.id = p.user_id
-      where r.student_id = any($2::uuid[])`,
+      where r.student_id = any($2::uuid[])
+      order by r.is_primary desc, r.created_at, r.id`,
     [orgId, studentIds],
   );
   const picked = new Map<string, { name: string; relation: string | null; phone: string | null }>();

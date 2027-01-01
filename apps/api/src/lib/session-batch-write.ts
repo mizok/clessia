@@ -1,6 +1,12 @@
 import type { Pool, PoolClient } from 'pg';
 
 import { clearKeepsInTx } from './cancelled-unmade';
+import {
+  findMissedBills,
+  missedByMakeups,
+  type MissedBill,
+  type MissedMakeup,
+} from './missed-bill-notice';
 import { withTx } from './pg-tx';
 import {
   planSessionMeals,
@@ -55,6 +61,29 @@ export interface SessionBatchResult {
   readonly reverted: AttendanceMark[];
   /** 沒帶 `meals` 就是 null */
   readonly meals: SessionMealPlan | null;
+  /** 排回來的課裡，開帳時沒算到的（#3697）；不是復課＝空 */
+  readonly missedBills: MissedBill[];
+  /** 恢復的補課，補的那堂開帳時沒算到（#3743） */
+  readonly missedMakeups: MissedMakeup[];
+}
+
+/** 排回來的課裡開帳時沒算到的（#3697）。補課另外查（`missedByMakeups`）；有名單的只算名單上的人 */
+async function missedInRestored(
+  db: PoolClient,
+  orgId: string,
+  ids: readonly string[],
+): Promise<MissedBill[]> {
+  const { rows } = await db.query(
+    `select s.id as "sessionId", s.attendee_ids as students from public.sessions s
+      where s.org_id = $1::uuid and s.id = any($2::uuid[]) and s.makeup_for_session_id is null`,
+    [orgId, ids],
+  );
+  const rosters = rows as Array<{ sessionId: string; students: string[] | null }>;
+  return findMissedBills(
+    db,
+    { orgId, sessionIds: rosters.map((r) => r.sessionId), rosters },
+    'back',
+  );
 }
 
 /** 預覽：丟出來讓交易整筆退回，結果帶在身上 */
@@ -149,7 +178,17 @@ export async function writeSessionBatchInTx(
       [orgId, p.updates.flatMap((u) => u.ids)],
     );
   }
+  const missedBills = p.uncancelledBy
+    ? await missedInRestored(
+        db,
+        orgId,
+        p.updates.flatMap((u) => u.ids),
+      )
+    : [];
   await updateSessions(db, orgId, p.updates);
+  const missedMakeups = p.uncancelledBy
+    ? await missedByMakeups(db, { orgId, makeupIds: p.updates.flatMap((u) => u.ids) })
+    : [];
   if (p.uncancelledBy) {
     const sessionIds = p.updates.flatMap((u) => u.ids);
     await clearClassEndKeepsInTx(db, { orgId, sessionIds, ...p.uncancelledBy });
@@ -177,9 +216,9 @@ export async function writeSessionBatchInTx(
       [JSON.stringify(changes)],
     );
   }
-  if (!p.meals) return { reverted, meals: null };
+  if (!p.meals) return { reverted, meals: null, missedBills, missedMakeups };
   const { batchId, today, days, choice } = p.meals;
   const plan = await planSessionMeals(db, { orgId, today, changes: days });
   await writeSessionMeals(db, { orgId, batchId, plan, choice });
-  return { reverted, meals: plan };
+  return { reverted, meals: plan, missedBills, missedMakeups };
 }

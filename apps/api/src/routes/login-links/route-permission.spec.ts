@@ -103,3 +103,54 @@ describe('POST /api/login-links —— 依對象要求權限（#464）', () => {
     expect(res.status).toBe(403);
   });
 });
+
+describe('POST /api/login-links —— 查對象失敗不放行（#3705）', () => {
+  function failingDb(failOn: 'ba_user' | 'user_roles') {
+    const make = (table: string) => {
+      const builder: Record<string, unknown> = {};
+      const chain = () => builder as never;
+      const error = table === failOn ? { message: 'boom' } : null;
+      Object.assign(builder, {
+        select: () => chain(),
+        eq: () => chain(),
+        in: () => chain(),
+        maybeSingle: () =>
+          Promise.resolve({
+            data: error ? null : { email: 'x@example.test', orgId: 'org' },
+            error,
+          }),
+        then: (resolve: (v: unknown) => unknown) =>
+          resolve({ data: error ? null : [{ role: 'parent' }], error }),
+      });
+      return builder;
+    };
+    return { from: (table: string) => make(table) };
+  }
+
+  it.each(['ba_user', 'user_roles'] as const)(
+    '%s 查失敗 → 500 LOOKUP_FAILED，沒有連結',
+    async (t) => {
+      const app = new Hono();
+      app.use('*', async (c, next) => {
+        const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+        set('supabase', failingDb(t));
+        set('orgId', 'org');
+        set('userId', 'caller');
+        set('roles', ['admin']);
+        set('permissions', ['*']);
+        set('campusScope', null);
+        await next();
+      });
+      app.route('/', loginLinksRoute as unknown as Hono);
+      const res = await app.request('/', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ userId: 'target-user' }),
+      });
+      const body = (await res.json()) as { code?: string; url?: string };
+      expect(res.status).toBe(500);
+      expect(body.code).toBe('LOOKUP_FAILED');
+      expect(body.url).toBeUndefined();
+    },
+  );
+});

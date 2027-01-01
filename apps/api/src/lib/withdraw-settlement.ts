@@ -38,6 +38,7 @@ import {
   type PeriodSession,
 } from './period-sessions';
 import {
+  billedFrom,
   countDays,
   monthRange,
   notOpenYet,
@@ -791,9 +792,7 @@ export function itemCover(
       ? { start: item.period_start, end: item.period_end }
       : null;
   if (!period) return null;
-  // 改方式之前開的那張（整期都在起算日以前），照報名日算
-  const from =
-    enrollment.billable_from <= period.end ? enrollment.billable_from : enrollment.effective_from;
+  const from = billedFrom(enrollment, period);
   const to = item.billed_to ?? earliest(enrollment.original_to, item.billed_run_end);
   // 頭尾也看班：開帳當時的結束日，不是收班前的（收班後才開的那張已經只算到收班那天，再除一次會扣兩次）
   const start = [from, period.start, classStart ?? from].sort().at(-1)!;

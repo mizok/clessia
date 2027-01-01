@@ -1,21 +1,30 @@
-import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  effect,
+  input,
+  output,
+  untracked,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AutoCompleteModule, type AutoCompleteCompleteEvent } from 'primeng/autocomplete';
 import type { OverlayOptions } from 'primeng/api';
 
 import { GRADE_LEVEL_LABELS, type Student } from '@core/students.service';
+import type { PersonSearch } from '@shared/utils/person-search.util';
 
 @Component({
   selector: 'app-student-autocomplete',
   standalone: true,
   imports: [FormsModule, AutoCompleteModule],
   templateUrl: './student-autocomplete.component.html',
-  host: { class: 'block w-full' },
+  host: { class: 'relative block w-full' },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class StudentAutocompleteComponent {
   readonly value = input<Student | string | null>(null);
-  readonly suggestions = input<Student[]>([]);
+  /** `injectPersonSearch('學生', …)`：建議清單、找不到、沒搜成的原因都由這裡顯示（#3734） */
+  readonly search = input.required<PersonSearch<Student>>();
   readonly placeholder = input('輸入姓名模糊搜尋');
   /**
    * 可及名稱（#2468）：placeholder 不是名稱。有 `<label for>` 就給 `inputId` 讓它指到真正的 input；
@@ -47,14 +56,25 @@ export class StudentAutocompleteComponent {
   };
 
   readonly valueChange = output<Student | string | null>();
-  readonly queryChange = output<string>();
+
+  constructor() {
+    // 欄位剛建好（對話框重開）、或頁面把值清掉（清除篩選）：上一次的原因與還沒回來的查詢都不算了。
+    // 搜尋物件放在頁面上，活得比這個欄位久
+    effect(() => {
+      const search = this.search();
+      if (this.value() === null) untracked(() => search.reset());
+    });
+  }
 
   protected onValueChange(value: Student | string | null): void {
+    // 只打空白時 PrimeNG 不發 completeMethod，也要當成清空
+    if (typeof value === 'string' && !value.trim()) this.search().reset();
+    else this.search().clearError();
     this.valueChange.emit(value);
   }
 
   protected onComplete(event: AutoCompleteCompleteEvent): void {
-    this.queryChange.emit(event.query);
+    this.search().search(event.query);
   }
 
   protected formatStudentContact(student: Student): string {

@@ -9,7 +9,8 @@ import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * **收款日、開立日、繳費期限、訂餐日期的邊界**（擁有者 12-25 R31，#3368），走真的路由、對真的本機 DB 跑。
- * 每條邊界：可以的那天寫得進去、多一天 400 而且沒有寫入。今天用台北日期現算，不寫死。
+ * 每條邊界：可以的那天寫得進去、多一天 400 而且沒有寫入。今天用台北日期現算，不寫死；
+ * 時鐘停在那天中午，跑到一半跨過午夜時 API 的今天才不會跟測試的差一天（#3711）。
  */
 
 const URL = process.env['SUPABASE_URL'];
@@ -74,6 +75,7 @@ run('日期邊界（#3368）', () => {
   let campusId = '';
 
   beforeAll(async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${today}T12:00:00+08:00`) });
     ctx.userId = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
     ctx.orgId = await one('insert into organizations (name) values ($1)', ['#3368 契約：日期邊界']);
     campusId = await one("insert into campuses (org_id, name) values ($1, '總校')", [ctx.orgId]);
@@ -100,6 +102,7 @@ run('日期邊界（#3368）', () => {
   }, 120_000);
 
   afterAll(async () => {
+    vi.useRealTimers();
     if (!ctx.orgId) return;
     const db = await pool!.connect();
     try {

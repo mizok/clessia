@@ -40,16 +40,27 @@
       -->
         <div class="mb-3">
           <p-autocomplete
+            inputId="parent-bind-student"
             [ngModel]="null"
-            (ngModelChange)="bindExistingStudent($event)"
-            [suggestions]="studentSuggestions()"
-            (completeMethod)="searchStudents($event)"
+            (ngModelChange)="studentSearch.clearError(); bindExistingStudent($event)"
+            [showEmptyMessage]="!studentSearch.error()"
+            [emptyMessage]="studentSearch.emptyText()"
+            [suggestions]="studentSearch.suggestions()"
+            (completeMethod)="studentSearch.search($event.query)"
             optionLabel="name"
             placeholder="輸入姓名綁定既有學生"
             [disabled]="binding()"
             [fluid]="true"
             [appendTo]="'body'"
           />
+          @if (studentSearch.error(); as msg) {
+            <span
+              class="mt-1 block text-xs text-error-600"
+              role="alert"
+              data-part="student-search-error"
+              >{{ msg }}</span
+            >
+          }
         </div>
 
         @if (parentDetail.students.length === 0) {

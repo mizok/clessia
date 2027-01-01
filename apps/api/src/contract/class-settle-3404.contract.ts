@@ -16,7 +16,7 @@ import { overpaidQueue } from '../lib/overpaid-queue';
 import { completeRequestsOnInvoice } from '../lib/record-payment';
 import { checkRevoke, rechargeActionInTx, rechargeSessionsInTx } from '../lib/refund-revoke';
 import { createServiceClientFromEnv } from '../lib/supabase';
-import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { BORROW_SEED_ADMIN, SEED_ORG_ID } from '../test-utils/seed-borrow';
 
 /**
  * **班結束後要處理的名單與決定（R49，#3404 的 1a、1b）**，對真的本機 PostgREST＋Postgres 跑。
@@ -566,7 +566,10 @@ run('班結束後要處理的名單（#3404）', () => {
     it('課沒排過、沒有固定課表：寫數不出幾堂；有課表涵蓋到月底的不寫', async () => {
       const klass = await newClass('沒課表', null);
       const known = await newClass('有課表', null);
-      const teacher = await q<{ id: string }>('select id from staff limit 1');
+      const teacher = await q<{ id: string }>(
+        'select id from staff where org_id = $1 order by id limit 1',
+        [SEED_ORG_ID],
+      );
       await q(
         `insert into schedules (class_id, weekday, start_time, end_time, teacher_id, effective_from)
          values ($1, 5, '18:00', '20:00', $2, '2025-09-01')`,
@@ -1739,9 +1742,11 @@ run('班結束後要處理的名單（#3404）', () => {
     const seen = async (scope: string[] | null) => {
       ctx.campusScope = scope;
       const settled = await app.request(`/api/class-settlements/settled?classId=${klass}`, {}, env);
+      // 先讀完再發下一個：GET 回應被 jsonEtag clone 過，還沒讀就遇到 GC，Node 會把內容收掉（#3701）
+      const { data } = (await settled.json()) as { data: unknown[] };
       const one = await app.request(url, {}, env);
       ctx.campusScope = null;
-      return [((await settled.json()) as { data: unknown[] }).data.length, one.status];
+      return [data.length, one.status];
     };
     expect(await seen([fx.campus])).toEqual([1, 200]);
     expect(await seen([fx.other])).toEqual([0, 404]);

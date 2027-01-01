@@ -4,18 +4,29 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { onTestFinished, vi } from 'vitest';
 import { By } from '@angular/platform-browser';
 import { AutoComplete } from 'primeng/autocomplete';
+import { Subject, of, throwError } from 'rxjs';
 
+import type { Student } from '@core/students.service';
+import { injectPersonSearch } from '@shared/utils/person-search.util';
+
+import { typeSearch } from '../../../../testing/type-search';
 import { StudentAutocompleteComponent } from './student-autocomplete.component';
 
 describe('StudentAutocompleteComponent', () => {
   let fixture: ComponentFixture<StudentAutocompleteComponent>;
+  const list = vi.fn((_search: string) => of({ data: [] as Student[] }));
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [StudentAutocompleteComponent],
     }).compileComponents();
 
+    list.mockReset().mockReturnValue(of({ data: [] }));
     fixture = TestBed.createComponent(StudentAutocompleteComponent);
+    fixture.componentRef.setInput(
+      'search',
+      TestBed.runInInjectionContext(() => injectPersonSearch('學生', list)),
+    );
     fixture.detectChanges();
   });
 
@@ -37,6 +48,96 @@ describe('StudentAutocompleteComponent', () => {
     expect(input().id).toBe('stu-x');
     expect(input().getAttribute('aria-labelledby')).toBe('lbl-x');
     expect(input().getAttribute('aria-label')).toBe('篩選學生');
+  });
+
+  // 沒搜成跟搜到 0 筆長得一樣，會讓人以為沒有這位學生（#3734）
+  describe('找不到跟沒搜成分開寫', () => {
+    const type = (text: string) => typeSearch(fixture, 'input', text);
+    const reason = () =>
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-part="student-search-error"][role="alert"]')
+        ?.textContent?.trim();
+    const NOT_FOUND = '找不到這位學生，換個字再找一次。';
+    beforeEach(() => {
+      vi.useFakeTimers();
+      onTestFinished(() => {
+        vi.useRealTimers();
+        fixture.destroy();
+      });
+    });
+
+    it.each([
+      ['沒有權限', 403, '你沒有搜尋學生的權限，請找有權限的管理員。'],
+      ['連不上', 0, '連不上伺服器，搜尋學生沒有完成。檢查網路後再試一次。'],
+      ['伺服器出錯', 500, '系統出了點問題，還不知道有沒有這位學生。請稍後再搜尋一次。'],
+    ])('%s（%i）：欄位下方寫原因，不寫找不到', async (_name, status, text) => {
+      list.mockReturnValue(throwError(() => ({ status })));
+      await type('王');
+      expect(reason()).toBe(text);
+      expect(document.body.textContent).not.toContain('找不到');
+    });
+
+    // PrimeNG 收起清單時會清掉沒選到的字，連帶把原因也收掉（直接報名）
+    it('只能從清單選的欄位：沒搜成時打的字和原因都留著', async () => {
+      fixture.componentRef.setInput('forceSelection', true);
+      list.mockReturnValue(throwError(() => ({ status: 500 })));
+      await type('王');
+      await vi.advanceTimersByTimeAsync(50);
+      fixture.detectChanges();
+      expect((fixture.nativeElement as HTMLElement).querySelector('input')!.value).toBe('王');
+      expect(reason()).toBeDefined();
+    });
+
+    it('搜尋成功、0 筆：才寫找不到，沒有原因', async () => {
+      await type('王');
+      expect(document.body.textContent).toContain(NOT_FOUND);
+      expect(reason()).toBeUndefined();
+    });
+
+    it('沒搜成後再搜一次成功：原因收掉', async () => {
+      list.mockReturnValueOnce(throwError(() => ({ status: 500 })));
+      await type('王');
+      expect(reason()).toBeDefined();
+      await type('王小');
+      expect(reason()).toBeUndefined();
+    });
+
+    it.each([
+      ['清空', ''],
+      ['只有空白', '  '],
+    ])('%s：不查、原因收掉、不寫找不到；還沒回來的那次也不算', async (_name, text) => {
+      const slow = new Subject<{ data: Student[] }>();
+      list.mockReturnValueOnce(throwError(() => ({ status: 500 }))).mockReturnValueOnce(slow);
+      await type('王');
+      await type('王小');
+      await type(text);
+      slow.error({ status: 500 });
+      fixture.detectChanges();
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(reason()).toBeUndefined();
+      expect(document.body.textContent).not.toContain('找不到');
+    });
+
+    it('還沒查回來就重來（換分校、重開）：根本沒查完，不寫找不到', async () => {
+      list.mockReturnValue(new Subject());
+      await type('王');
+      fixture.componentInstance.search().reset();
+      fixture.detectChanges();
+      await vi.advanceTimersByTimeAsync(50);
+      fixture.detectChanges();
+      expect(list).toHaveBeenCalledTimes(1);
+      expect(document.body.textContent).not.toContain('找不到');
+    });
+
+    it('頁面把欄位清掉（清除篩選）：原因一起收掉', async () => {
+      fixture.componentRef.setInput('value', '王');
+      list.mockReturnValue(throwError(() => ({ status: 500 })));
+      await type('王小');
+      expect(reason()).toBeDefined();
+      fixture.componentRef.setInput('value', null);
+      fixture.detectChanges();
+      expect(reason()).toBeUndefined();
+    });
   });
 
   // #2205（使用者 11-03 裁定）：登記請假彈窗是 showModal() 的 top layer，手機改成內嵌清單
@@ -77,7 +178,8 @@ describe('StudentAutocompleteComponent', () => {
       const picked: unknown[] = [];
       fixture.componentInstance.valueChange.subscribe((v) => picked.push(v));
       fixture.componentRef.setInput('inline', true);
-      fixture.componentRef.setInput('suggestions', students);
+      list.mockReturnValue(of({ data: students }));
+      fixture.componentInstance.search().search('王');
       fixture.detectChanges();
       const input = (fixture.nativeElement as HTMLElement).querySelector('input')!;
       input.focus();

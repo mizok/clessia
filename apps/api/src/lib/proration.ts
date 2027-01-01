@@ -45,6 +45,13 @@ export function notOpenYet(cls: ClassDays | null, period: DateRange): boolean {
   return !!cls?.opensOn && cls.opensOn > period.end;
 }
 
+/** 一筆學費從哪天起算：改方式之前開的那張（整期都在起算日以前）照報名日，其餘照 `billable_from` */
+export const billedFrom = (
+  enrollment: { readonly billable_from: string; readonly effective_from: string },
+  period: DateRange,
+): string =>
+  enrollment.billable_from <= period.end ? enrollment.billable_from : enrollment.effective_from;
+
 /**
  * 某個月的第一天到最後一天。`'2026-03'` 與 `'2026-03-01'` 都收。
  *

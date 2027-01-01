@@ -50,25 +50,26 @@ BEGIN
 
   -- ── 哨兵 2：admin 角色的列數 ──────────────────────────────────────────────
   --
-  -- **13，不是 15。** 算法（2026-09-13 從兩支 seed 逐項算出來，不是量出來的）：
+  -- **15。** 算法（從兩支 seed 逐項算出來，不是量出來的）：
   --
   --   1  `demo_admin`（admin@demo）           seed.sql:92
   --  11  迴圈 `FOR staff_index IN 1..11`       seed.sql:239
   --   1  寫死 UUID 的「老師兼行政」（#247）    seed.sql:354
+  --   2  標準的普通、高級各一位（#3705）      seed-demo.sql 第 2 段
   --  ──
-  --  13
+  --  15
   --
   -- `seed-demo.sql:619` 給的 `["view_reports"]` 是**改上面第 3 列**
-  -- （`ON CONFLICT DO UPDATE`），**不是新增第 14 個** —— `seed.sql:1588` 的註解
+  -- （`ON CONFLICT DO UPDATE`），**不是再多一個** —— `seed.sql:1588` 的註解
   -- 自己寫了這件事：「同一支 seed 裡兩個區塊寫同一列，後面那個贏」。
   --
-  -- ⚠️ issue #841 原本寫「15 列」，那是 **#838 修好之前**的環境量的 ——
+  -- ⚠️ issue #841 原本也寫「15 列」，但那是巧合：那是 **#838 修好之前**的環境量的 ——
   -- 那個環境是「seed.sql ＋ 某人手動套過的東西 ＋ QA 殘留」，**不可重現**。
-  -- 那正是 #838 要消滅的東西，所以基線用算出來的 13。
+  -- 那正是 #838 要消滅的東西，所以基線一律用算出來的。
   SELECT count(*) INTO v_admin_count FROM public.user_roles WHERE role = 'admin';
-  IF v_admin_count <> 13 THEN
+  IF v_admin_count <> 15 THEN
     v_missing := v_missing || E'\n  - user_roles 的 admin 有 ' || v_admin_count
-      || ' 列，期望 13（算法見本檔註解；多出來的通常是手動建立的殘留，少的話是某段 seed 沒跑）';
+      || ' 列，期望 15（算法見本檔註解；多出來的通常是手動建立的殘留，少的話是某段 seed 沒跑）';
   END IF;
 
   -- ── 哨兵 3：`admin10` 是空權限 ────────────────────────────────────────────
@@ -123,5 +124,5 @@ BEGIN
     RAISE EXCEPTION E'seed 哨兵不通過：%\n\n這代表 `db:reset` 造出來的資料跟預期不符。\n「沒有報錯」證不出「資料在」—— 這支檔案存在的理由就是那件事（#838 / #841）。', v_missing;
   END IF;
 
-  RAISE NOTICE 'seed 哨兵全數通過：seed-demo 已套用、admin 13 列、admin10 空權限、每堂課都有代課候選';
+  RAISE NOTICE 'seed 哨兵全數通過：seed-demo 已套用、admin 15 列、admin10 空權限、每堂課都有代課候選';
 END $$;

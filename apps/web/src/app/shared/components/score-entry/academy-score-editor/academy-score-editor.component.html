@@ -41,8 +41,7 @@
       <app-dialog-frame title="加入其他學生" (closed)="addingStudent.set(false)">
         <app-student-autocomplete
           ariaLabel="要加入的學生"
-          [suggestions]="studentSuggestions()"
-          (queryChange)="onStudentQuery($event)"
+          [search]="studentSearch"
           (valueChange)="onStudentPicked($event)"
           placeholder="輸入姓名搜尋"
           appendTo="body"

@@ -19,11 +19,11 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { getCurrentTaipeiDateString } from '../../apps/api/src/lib/taipei-date';
 import {
   RoutesCatalog,
   type RouteObj,
 } from '../../apps/web/src/app/core/smart-enums/routes-catalog';
-import { todayLocal } from '../../apps/web/src/app/shared/utils/session-time.util';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..', '..');
@@ -35,15 +35,14 @@ const GEN_END = '<!-- generated:route-facts end -->';
 /**
  * 新建骨架的 `created:` / `updated:`。
  *
- * **本地日期，不是 `toISOString().slice(0, 10)`**（#702）—— 後者是 UTC，
- * 在 UTC+8 的凌晨 0–8 點會寫成前一天。`refresh()` 不碰日期，所以這只影響新建的頁面，
+ * **台灣日期，不是 `toISOString().slice(0, 10)`**（#702）—— 後者是 UTC，
+ * 台灣凌晨 0–8 點會寫成前一天。`refresh()` 不碰日期，所以這只影響新建的頁面，
  * 但一個寫錯的 `created:` 沒有任何東西會叫。
  *
- * 用 `todayLocal` 而不是 date-fns 的 `format`：它是這個 repo 對「本地的今天」的
- * **具名單一定義**，而且那個檔零 import（跟 `RoutesCatalog` 一樣 import 得動）。
- * 再寫一種格式化法就是第二份定義。
+ * 借後端那支：它零 import，這裡 import 得動；web 的 `taipeiDateString` 那個檔要 Angular，不行。
+ * 原本用的 `todayLocal` 被 #3440 刪掉，這支就壞了（#3700）—— `tools/` 不在型別檢查範圍，沒有東西會叫。
  */
-const TODAY = todayLocal();
+const TODAY = getCurrentTaipeiDateString();
 
 interface RouteFacts {
   readonly route: RouteObj;
