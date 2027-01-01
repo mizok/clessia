@@ -1,6 +1,6 @@
 import { planTuitionItems } from './billing-run';
 import { monthRunNote, PERIOD_RUN_NOTE_LIKE } from './billing-run-note';
-import { laterRecharges, lessonLogs, stoppedUnmadeAt } from './cancelled-unmade';
+import { laterRecharges, lessonLogs, stoppedUnmadeAt, wasStoppedAt } from './cancelled-unmade';
 import { classDays, classesAwaitingSchedule } from './class-days';
 import type { Queryable } from './identity-sql';
 import { periodMoves } from './period-moves';
@@ -57,9 +57,11 @@ export interface ShortBill {
 
 /** 按堂：這次要講的是哪幾堂 */
 interface Lessons {
-  /** 之前的通知說不用算、現在要算的那幾堂 */
+  /** 講過那天以前、還沒講的那幾堂，要寫出日期 */
+  readonly apart: readonly string[];
+  /** 其中之前的通知寫過不用算、現在要算的 */
   readonly corrected: readonly string[];
-  /** 除了那幾堂，還有別的課要講 */
+  /** 講過那天以後還有課要講 */
   readonly more: boolean;
   /** 要寫出來的停課、沒有他的補課的堂 */
   readonly stopped: readonly string[];
@@ -103,6 +105,8 @@ interface Item {
   readonly campus_id: string;
   readonly voided: boolean;
   readonly billed_at: string;
+  /** 同 `billed_at`，寫法跟停課紀錄一樣（`::text`） */
+  readonly billed_text: string;
   /** 開帳那刻班已經收到哪天；沒有收班是 null */
   readonly run_end: string | null;
   readonly period_month: string | null;
@@ -118,7 +122,10 @@ const monthPeriod = (month: string): Period => ({
   range: monthRange(month),
 });
 const periodOf = (
-  r: Omit<Item, 'id' | 'invoice_id' | 'amount' | 'campus_id' | 'voided' | 'run_end'>,
+  r: Omit<
+    Item,
+    'id' | 'billed_text' | 'invoice_id' | 'amount' | 'campus_id' | 'voided' | 'run_end'
+  >,
 ): Period =>
   r.period_month
     ? monthPeriod(r.period_month)
@@ -181,6 +188,7 @@ async function load(db: Queryable, orgId: string, enrollmentId: string) {
     `select ii.id, ii.invoice_id, ii.amount::float8 as amount, i.campus_id, i.voided_at is not null as voided,
             -- 作廢重開的照第一張開帳的時間（#3501）
             ${iso('coalesce(ii.priced_at, i.created_at)')} as billed_at,
+            coalesce(ii.priced_at, i.created_at)::text as billed_text,
             ii.period_month::text as period_month, ii.billing_period_id, bp.name as period_name,
             bp.start_date::text as period_start, bp.end_date::text as period_end,
             -- 同 readInvoiceItems 的 billed_run_end
@@ -235,13 +243,14 @@ async function load(db: Queryable, orgId: string, enrollmentId: string) {
    *
    * 每次往後改，新日子以前的堂都講過了；只有當時停著、沒有他的補課，而且改了還是提早走的不算
    * （那時不用收，沒發通知、或通知寫「不用算進去」）。
-   * ponytail: 補課名單與調課只看現在，改日期以後才動過的可能多講或少講一次
+   * ponytail: 補課名單與調課只看現在，改日期以後才動過的可能多講或少講一次；改日期那次停權中的，
+   * 那則沒寫「不用算進去」，之後仍會多一句更正
    */
   const toTell = async (
     period: Period,
     moved: Moved,
     newEnd: string | null,
-    billed: Billed,
+    item: Item,
   ): Promise<{
     readonly toldTo: string;
     readonly lessons: Lessons | null;
@@ -250,6 +259,7 @@ async function load(db: Queryable, orgId: string, enrollmentId: string) {
     const rows = countableRows(await lessonsOf(period));
     if (head.basis !== 'sessions' || rows.length === 0) return null;
     const student = enrollment.student_id;
+    const billed: Billed = { at: item.billed_at, cancelled: 'charge' };
     const logs = await lessonLogs(
       db,
       orgId,
@@ -259,7 +269,12 @@ async function load(db: Queryable, orgId: string, enrollmentId: string) {
       payableSessions(rows, termsUntil(to, billed), period.range, {
         cancelledBeforeLastDay: 'charge',
       });
-    const told = until(moved.from).map((s) => s.payable);
+    const logOf = (i: number) => logs.get(rows[i]!.sessionId ?? '');
+    // 開帳以後才停、補課排到後面的，帳單收過了；開帳時就停著的沒收過
+    const told = until(moved.from).map((s, i) => {
+      const paid = s.state === 'made_up' && s.originalDate <= moved.from;
+      return s.payable || (paid && !wasStoppedAt(logOf(i)!, item.billed_text));
+    });
     const corrected = rows.map(() => false);
     let toldTo = moved.from;
     // #3758 第 3 種做好後，恢復上課或排補課當下就會通知：這裡要改成「改日期以後、還預定離開的期間恢復過、
@@ -268,19 +283,20 @@ async function load(db: Queryable, orgId: string, enrollmentId: string) {
       const early = cancelledRule(step.to, period) === 'waive';
       const fresh = until(step.to).flatMap((s, i) => (s.payable && !told[i] ? [i] : []));
       const skipped = fresh.filter((i) => {
-        const log = early && logs.get(rows[i]!.sessionId ?? '');
+        const log = early && logOf(i);
         return !!log && stoppedUnmadeAt(log, student, step.at);
       });
       for (const i of fresh) told[i] = !skipped.includes(i);
       // 有一堂要收才有發那則
       if (fresh.length === skipped.length) continue;
       if (step.to > toldTo) toldTo = step.to;
-      for (const i of skipped) corrected[i] = true;
+      // 那則只寫帳單算到那天以後的；更早的（補課排到後面才算進來）沒提過
+      for (const i of skipped) corrected[i] = rows[i]!.originalDate > moved.from;
     }
     const isStopped = rows.map(
       (s) => s.sessionId !== null && forStudent(s, student).state === 'cancelled',
     );
-    const owed = billed.cancelled === 'charge';
+    const owed = cancelledRule(newEnd, period) === 'charge';
     const fresh = until(newEnd).flatMap((s, i) => (s.payable && !told[i] ? [i] : []));
     const tell = fresh.filter((i) => owed || !isStopped[i]);
     const days = (list: readonly number[]) => list.map((i) => rows[i]!.originalDate);
@@ -288,8 +304,9 @@ async function load(db: Queryable, orgId: string, enrollmentId: string) {
       toldTo,
       any: tell.length > 0,
       lessons: {
+        apart: days(tell.filter((i) => rows[i]!.originalDate <= toldTo)),
         corrected: days(tell.filter((i) => corrected[i])),
-        more: tell.some((i) => !corrected[i]),
+        more: tell.some((i) => rows[i]!.originalDate > toldTo),
         stopped: days(fresh.filter((i) => isStopped[i] && (owed || !corrected[i]))),
         allStopped: tell.every((i) => isStopped[i]),
         owed,
@@ -448,10 +465,12 @@ export async function shortBilled(
       plan.last_day >= period.range.end ? plan.last_day : billedTo,
     );
     if (!moved) continue;
-    const billed = { at: item.billed_at, cancelled: all.cancelledRule(newEnd, period) };
+    // 這一關只擋帳單已經改成夠高的金額；停課沒補的收不收由 `toTell` 逐堂看，這裡一律算進去，
+    // 不然往後改那次會少發、之後又當成講過
+    const billed: Billed = { at: item.billed_at, cancelled: 'charge' };
     const now = await feeUntil(period, newEnd, billed);
     if (item.amount >= now || (newEnd !== null && newEnd <= current)) continue;
-    const tell = await all.toTell(period, moved, newEnd, billed);
+    const tell = await all.toTell(period, moved, newEnd, item);
     const toldTo = tell?.toldTo ?? toldUntil(moved);
     if (tell ? !tell.any : !later(toldTo) || now <= (await feeUntil(period, toldTo, billed)))
       continue;
@@ -613,6 +632,7 @@ function shortPart(b: ShortBill): { title: string; body: string } {
   const dates = until && (next === until ? next : `${next} 到 ${until}`);
   const rest = dates ?? `${next} 以後`;
   const {
+    apart = [],
     corrected = [],
     more = true,
     stopped = [],
@@ -620,11 +640,11 @@ function shortPart(b: ShortBill): { title: string; body: string } {
     owed = true,
   } = b.lessons ?? {};
   const fixed = list(corrected);
-  const where = !fixed ? rest : more ? `${fixed} 和 ${rest}` : fixed;
+  const where = [list(apart), more && rest].filter(Boolean).join(' 和 ');
   const again = b.toldTo > b.billedTo!;
   const title = again ? `${b.periodLabel}學費沒有算到 ${where}` : billedOnly(b);
   const fix = fixed
-    ? `之前的通知寫${more ? ` ${fixed} ` : these(corrected.length)}不用算進去，現在要算了。`
+    ? `之前的通知寫${more || apart.length > corrected.length ? ` ${fixed} ` : these(corrected.length)}不用算進去，現在要算了。`
     : '';
   const off = list(stopped);
   if (off && allStopped) {

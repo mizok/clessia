@@ -757,6 +757,44 @@ run('預定退班取消或往後改，之前少收的學費（#3755）', () => {
       ]);
     });
 
+    it('開帳後 1/13 停課，改到 1/22 的金額剛好跟帳單一樣：照樣講 1/20；取消只講後面的', async () => {
+      const id = await billed('sessions', 3000);
+      await lessonRoute('2026-01-06', '2026-01-13', 'cancel');
+      await plan('2026-01-07', id, '2026-01-22');
+      expect(await texts()).toEqual([
+        `甲改成上到 1/22。之前開的 1 月學費只算到 1/15，1/16 到 1/22 的課還沒有收錢。${LOOK}`,
+      ]);
+      await cancel('2026-01-08', id);
+      expect(await texts()).toEqual([`${BACK} 1 月學費，沒有算到 1/23 以後的課。${LOOK}`]);
+    });
+
+    it.each([
+      ['開帳以後才停（收過了）：不再講', '2026-01-06', 1500],
+      ['開帳以前就停（沒收過）：寫出 1/13，沒有更正那句', '2026-01-04', 750],
+    ])('1/13 %s；改到 1/28 以後才排在 1/21 補，再取消', async (_, stopped, half) => {
+      await klass('sessions', DAYS);
+      const id = await enroll('甲', { fee: 3000 });
+      await plan('2026-01-03', id, '2026-01-15');
+      const stop13 = () => lessonRoute(stopped, '2026-01-13', 'cancel');
+      const before = half === 750 ? await stop13() : null;
+      await bill('2026-01-05');
+      expect(await paidFor(id)).toEqual([half]);
+      const lesson = before ?? (await stop13());
+      await plan('2026-01-07', id, '2026-01-28');
+      await texts();
+      await q(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status,
+           makeup_for_session_id, attendee_ids, created_at)
+         select $1, $2, '2026-01-21', '18:00', '20:00', 'scheduled', 'unassigned', $3, array[student_id], $5
+           from enrollments where id = $4`,
+        [ctx.orgId, fx.klass, lesson, id, at('2026-01-08')],
+      );
+      await cancel('2026-01-09', id);
+      expect(await texts()).toEqual(
+        half === 750 ? [`${BACK} 1 月學費，沒有算到 1/13 的課。${LOOK}`] : [],
+      );
+    });
+
     it('說過 1/20 不用算，再取消：只補講 1/20、更正前一則；再預定、再取消不重講', async () => {
       const { id } = await toldNotOwed('sessions', 3000);
       expect(await cancel('2026-01-08', id)).toHaveLength(1);

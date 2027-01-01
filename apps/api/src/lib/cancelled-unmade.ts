@@ -478,10 +478,13 @@ export async function lessonLogs(
   return new Map((rows as Array<LessonLog & { id: string }>).map((l) => [l.id, l]));
 }
 
+/** `at` 那一刻，這堂停著 */
+export const wasStoppedAt = (l: StopLog, at: string): boolean =>
+  !!l.log.filter((x) => x.at < at).at(-1)?.stop;
+
 /** `at` 那一刻，這堂停著、也沒有他的補課 */
 export const stoppedUnmadeAt = (l: LessonLog, studentId: string, at: string): boolean =>
-  !!l.log.filter((x) => x.at < at).at(-1)?.stop &&
-  !l.makeups.some((m) => heldMakeup(m, studentId, at));
+  wasStoppedAt(l, at) && !l.makeups.some((m) => heldMakeup(m, studentId, at));
 
 async function scanSessions(
   db: Queryable,
