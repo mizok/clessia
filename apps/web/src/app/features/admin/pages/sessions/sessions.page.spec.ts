@@ -19,6 +19,7 @@ import { SessionsService, type Session } from '@core/sessions.service';
 import type { Staff } from '@core/staff.service';
 import { StudentsService } from '@core/students.service';
 
+import { SessionUncancelDialogComponent } from './dialogs/session-uncancel-dialog/session-uncancel-dialog.component';
 import { SessionsPage } from './sessions.page';
 import { CampusContextService } from '@core/campus-context.service';
 import { SessionAssignDialogComponent } from './dialogs/session-assign-dialog/session-assign-dialog.component';
@@ -26,7 +27,6 @@ import { AttendanceRosterPanelComponent } from '@shared/components/attendance-ro
 import { SessionDetailDialogComponent } from './dialogs/session-detail-dialog/session-detail-dialog.component';
 import { AuditLogDialogComponent } from '@shared/components/audit-log-dialog/audit-log-dialog.component';
 import { SessionAddMakeupDialogComponent } from './dialogs/session-add-makeup-dialog/session-add-makeup-dialog.component';
-import { ConfirmDialogComponent } from '@shared/components/confirm-dialog/confirm-dialog.component';
 import { SessionMakeupDialogComponent } from './dialogs/session-makeup-dialog/session-makeup-dialog.component';
 import { SessionAdvancedFiltersDialogComponent } from '@shared/components/session-advanced-filters-dialog/session-advanced-filters-dialog.component';
 
@@ -1664,13 +1664,6 @@ describe('SessionsPage', () => {
           'open',
         )
         .mockReturnValue({ onClose: of(result) });
-    const actions = () =>
-      (
-        component as unknown as {
-          sessionsActionsService: { uncancelSingle: (id: string) => unknown };
-        }
-      ).sessionsActionsService;
-
     it('停課那堂的選單叫「恢復上課」（最後一組、不標紅：#2651 N-4），不是「取消停課」', () => {
       const items = menuFor(cancelled()) as Array<{
         label?: string;
@@ -1683,21 +1676,15 @@ describe('SessionsPage', () => {
       expect(items.at(-2)?.separator).toBe(true);
     });
 
-    it('先問；按「不恢復」不送 API', () => {
-      const spy = open(false);
-      const send = vi.spyOn(actions(), 'uncancelSingle');
+    it('先開「恢復上課」的視窗；沒恢復就關窗：不提示', () => {
+      const spy = open(undefined);
+      const add = vi.spyOn(TestBed.inject(MessageService), 'add');
       menuFor(cancelled()).find((i) => i.label === '恢復上課')!.command!();
       expect(spy).toHaveBeenCalledWith(
-        ConfirmDialogComponent,
-        expect.objectContaining({
-          data: expect.objectContaining({
-            message: '恢復 國二英文 B 班 12/1 19:00 上課？家長會收到恢復通知。',
-            acceptLabel: '恢復上課',
-            rejectLabel: '不恢復',
-          }),
-        }),
+        SessionUncancelDialogComponent,
+        expect.objectContaining({ data: { session: cancelled() } }),
       );
-      expect(send).not.toHaveBeenCalled();
+      expect(add).not.toHaveBeenCalled();
     });
 
     it('停課成功的 toast 指向「加開補課」（C-08；#2651 統一名稱）', () => {
@@ -1716,13 +1703,13 @@ describe('SessionsPage', () => {
       );
     });
 
-    it('按「恢復上課」才送，成功 toast「已恢復上課」', () => {
-      open(true);
-      const send = vi.spyOn(actions(), 'uncancelSingle').mockReturnValue(of({}) as never);
+    it('恢復成功：toast「已恢復上課」', () => {
+      open({});
       const add = vi.spyOn(TestBed.inject(MessageService), 'add');
       menuFor(cancelled()).find((i) => i.label === '恢復上課')!.command!();
-      expect(send).toHaveBeenCalledWith(cancelled().id);
-      expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '已恢復上課' }));
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({ severity: 'success', summary: '已恢復上課' }),
+      );
     });
 
     // #3229：課恢復了，但刷過卡的學生出席沒補到 —— 不能只說成功
@@ -1730,32 +1717,11 @@ describe('SessionsPage', () => {
       [2, '國二英文 B 班 12/1 19:00：2 位出席回補失敗，請重刷或補點。'],
       [null, '國二英文 B 班 12/1 19:00：有學生出席回補失敗，請重刷或補點。'],
     ])('恢復成功但回補失敗 %s 位 → warn 提示寫下一步', (attendanceBackfillFailed, detail) => {
-      open(true);
-      vi.spyOn(actions(), 'uncancelSingle').mockReturnValue(
-        of({ attendanceBackfillFailed }) as never,
-      );
+      open({ attendanceBackfillFailed });
       const add = vi.spyOn(TestBed.inject(MessageService), 'add');
       menuFor(cancelled()).find((i) => i.label === '恢復上課')!.command!();
       expect(add).toHaveBeenCalledWith(
         expect.objectContaining({ severity: 'warn', summary: '已恢復上課', detail }),
-      );
-    });
-
-    // #2646 二讀：失敗要帶原因（ui-wording「操作失敗」）
-    it.each([
-      [{ status: 0, error: null }, '連不上伺服器，恢復上課沒有完成。檢查網路後再試一次。'],
-      [
-        { status: 403, error: { error: 'Forbidden' } },
-        '你沒有恢復上課的權限，請找有權限的管理員。',
-      ],
-      [{ status: 409, error: { error: '這堂已經恢復了' } }, '這堂已經恢復了'],
-    ])('恢復失敗（%o）：toast 寫原因與下一步', (err, detail) => {
-      open(true);
-      vi.spyOn(actions(), 'uncancelSingle').mockReturnValue(throwError(() => err) as never);
-      const add = vi.spyOn(TestBed.inject(MessageService), 'add');
-      menuFor(cancelled()).find((i) => i.label === '恢復上課')!.command!();
-      expect(add).toHaveBeenCalledWith(
-        expect.objectContaining({ severity: 'error', summary: '沒能恢復上課', detail }),
       );
     });
   });

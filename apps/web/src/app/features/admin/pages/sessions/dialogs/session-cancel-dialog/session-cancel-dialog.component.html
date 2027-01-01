@@ -1,6 +1,13 @@
 <!-- 共用殼（#2290）。A6 課表走批次步驟頁，沒畫單堂的這支；標題沿用產品原本的 header -->
 <app-dialog-frame title="停課" (closed)="closeDialog()">
   <form id="session-cancel-form" [formGroup]="form" (ngSubmit)="submit()" class="session-op-form">
+    @if (submitError()) {
+      <app-inline-notice
+        severity="error"
+        [detail]="submitError()"
+        (dismissed)="submitError.set(null)"
+      />
+    }
     <div
       class="session-op-form__warning rounded-l-none rounded-r-md border-l-[3px] border-l-warning-600 bg-[linear-gradient(135deg,color-mix(in_srgb,var(--warning-100)_70%,var(--color-white)),var(--color-white))]"
     >
@@ -15,9 +22,10 @@
         <br />
         （時間：{{ session()?.sessionDate }} {{ session()?.startTime }}–{{ session()?.endTime }}）
         <br />
-        學生與家長會看到停課通知。之後可以在這堂的 ⋯ 選「恢復上課」。
+        學生與家長會看到停課通知。之後可以在這堂的 ⋯ 選「<strong>恢復上課</strong>」。
       </p>
     </div>
+    <app-session-meal-picks [meals]="meals" (retry)="loadMeals()" />
     <div class="session-op-form__field">
       <label for="cancelReason" class="session-op-form__label">停課原因（選填）</label>
       <textarea
@@ -43,7 +51,7 @@
       form="session-cancel-form"
       class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid px-4 text-md leading-normal font-semibold whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50 wide:h-9 border-error-700 bg-error-700 text-white"
       data-testid="op-submit"
-      [disabled]="isSubmitting()"
+      [disabled]="isSubmitting() || !meals.ready()"
     >
       {{ isSubmitting() ? '處理中…' : '確認停課' }}
     </button>

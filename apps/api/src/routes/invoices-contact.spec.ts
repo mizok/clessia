@@ -9,6 +9,11 @@ vi.mock('../lib/taipei-date', async (importOriginal) => ({
 import { createMultiOrgDb } from '../test-utils/multi-org-db';
 import invoicesRoute from './invoices';
 
+// 單張帳單會查預定退班（#3755）；這支只看家長聯絡方式，一律查不到
+vi.mock('../lib/get-auth', () => ({
+  getAuth: () => ({ pool: { query: async () => ({ rows: [] }) } }),
+}));
+
 /**
  * #1625 快速聯絡家長：**單張**帳單帶這位學生的家長聯絡方式與匯款資料。
  * 授權跟著帳單走 —— 帳單過了 `findScopedInvoice`（org＋分校範圍）才讀家長；範圍外 404，什麼都不給。

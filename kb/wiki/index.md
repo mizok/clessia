@@ -208,7 +208,7 @@
 - [[specs/sitemap/_shared/contact-book-entry-dialog]] — ContactBookEntryDialogComponent 的 UI 地圖：管理端與老師端各開一次，而兩邊傳的 data 形狀不同。
 - [[specs/sitemap/_shared/mobile-subtraction]] — 管理端手機功能減法：24 頁 121 項逐一判留／折／砍＋信心＋依據；高信心才砍、低信心一律折；整頁候選的導覽不收、頁內動作照表折。手機上哪個動作出現在哪裡以這頁為準。
 - [[specs/sitemap/_shared/parent-child-switcher]] — 家長端橘色頁首上的孩子徽章與切換下拉；三種形態（可切換／靜態／讀取失敗）由 ChildScopeService 決定。
-- [[specs/sitemap/_shared/permission-matrix]] — 九個細部權限各自改變什麼 —— 側欄、進得去哪些頁、頁內按鈕、資料範圍；以及前端只擋四條路由這件事。
+- [[specs/sitemap/_shared/permission-matrix]] — 管理員普通與高級各進得去哪些頁（由路由目錄產生），以及分級之前逐項權限的量測紀錄。
 - [[specs/sitemap/_shared/public-shell]] — 六個公開頁共用的外框：橘色品牌面（字標、標語、流場動畫、四條輕量連結、版權）+ 白色主面。
 - [[specs/sitemap/_shared/shell-layout]] — 三個角色共用的外框：左側選單與右上角色徽章；選單項目依角色與 permissions 動態產生。640px 以下換成底欄 + 「更多」面板。
 - [[specs/sitemap/_shared/student-form-dialog]] — StudentFormDialogComponent 的 UI 地圖：新增與編輯共用一支，而三個開啟點傳的 data 不同、欄位也不同。

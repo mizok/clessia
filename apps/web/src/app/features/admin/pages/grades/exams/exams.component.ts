@@ -1,3 +1,4 @@
+import { injectCanOpen } from '@core/page-access';
 import { MobileMoreComponent } from '@shared/components/mobile-more/mobile-more.component';
 import {
   ChangeDetectionStrategy,
@@ -209,6 +210,7 @@ export class ExamsComponent implements OnInit {
   readonly page = input<RouteObj>();
 
   private readonly academyExamsService = inject(AcademyExamsService);
+  protected readonly canOpen = injectCanOpen();
   private readonly schoolExamsService = inject(SchoolExamsService);
   private readonly schoolsService = inject(SchoolsService);
   private readonly refData = inject(ReferenceDataService);

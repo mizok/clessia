@@ -16,7 +16,9 @@ const rp = vi.hoisted(() => ({
     completed: [],
   })),
 }));
-vi.mock('../lib/get-auth', () => ({ getAuth: () => ({ pool: {} }) }));
+vi.mock('../lib/get-auth', () => ({
+  getAuth: () => ({ pool: { query: async () => ({ rows: [] }) } }),
+}));
 vi.mock('../lib/record-payment', () => ({ recordPayment: rp.record }));
 
 import { createMultiOrgDb, withMaxRows } from '../test-utils/multi-org-db';
