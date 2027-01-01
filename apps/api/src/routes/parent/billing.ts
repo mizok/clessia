@@ -516,23 +516,20 @@ app.openapi(
       .reduce((sum, invoice) => sum + (invoice.netPaid - invoice.total), 0);
 
     const period = ((termResult.data ?? []) as unknown as Array<Record<string, string>>)[0];
-    // 每張淨收照命中的正項明細比例分攤（#2962 第 14 列）：跨期／跨班合開的單只算命中那份，部分繳照比例，
-    // 折扣（負項）按比例攤掉，不超過淨收；作廢不算
+    // 每一項已繳多少（#3754）：跟提早結束班級的預覽同一份算法
+    const itemPaid = await childDb.paidByItem(
+      childId,
+      allInvoices.filter((invoice) => invoice.status !== 'void').map((invoice) => invoice.id),
+    );
+    if (itemPaid.error) {
+      console.error('[me/billing] 各項已繳讀取失敗', itemPaid.error);
+      return c.json({ error: '讀取帳單失敗', code: 'FETCH_BILLING_FAILED' }, 500);
+    }
     const paidShare = (hit: (item: InvoiceResponse['items'][number]) => boolean) =>
       allInvoices
-        .filter((invoice) => invoice.status !== 'void')
-        .reduce((sum, invoice) => {
-          // 補收是把少收的加回來，不是另外買的東西：算進來會把已繳攤薄（#3404）
-          const charges = invoice.items.filter(
-            (item) => item.amount > 0 && item.waiverRole !== 'recharge',
-          );
-          const chargeTotal = charges.reduce((acc, item) => acc + item.amount, 0);
-          const part = charges.filter(hit).reduce((acc, item) => acc + item.amount, 0);
-          if (part === 0 || invoice.netPaid <= 0) return sum;
-          return (
-            sum + Math.min(Math.round((invoice.netPaid * part) / chargeTotal), invoice.netPaid)
-          );
-        }, 0);
+        .flatMap((invoice) => invoice.items)
+        .filter(hit)
+        .reduce((sum, item) => sum + (itemPaid.rows.get(item.id) ?? 0), 0);
 
     type LineRow = {
       id: string;
@@ -673,12 +670,14 @@ app.openapi(
           b.statuses,
           Boolean(e.classes?.leave_deducts_session),
         ),
-        // ponytail: 分不出「堂數少收但沒退到錢、同一張又退過餐費」；要分得看 refund_actions 每筆退的是什麼
+        // ponytail: 分不出「堂數少收但沒退到錢、也沒有多繳，同一張又退過別的」；要分得看 refund_actions 每筆退的是什麼
         refunded: allInvoices.some(
           (i) =>
             i.status !== 'void' &&
             i.items.some(ownPack) &&
             lowered(i) &&
+            // 還多繳著＝這次少收的錢還沒退（#3754）
+            i.netPaid <= i.total &&
             i.payments.some((p) => p.kind === 'refund'),
         ),
         // 決定退的當下剩堂就收回了，所以處理過又還有剩＝保留
