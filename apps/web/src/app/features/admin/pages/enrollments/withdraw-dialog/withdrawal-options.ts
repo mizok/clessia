@@ -140,10 +140,12 @@ export function moneyLines(
           full: '家長已經繳清了。',
           part: `家長已經繳了 ${money(netPaid)}。`,
         }[paidState(invoice)];
-  const fee = `${type === 'session_pack' ? '買堂數' : '學費'} ${money(amount)}`;
-  if (othersAmount <= 0) return [`${fee}，${paid}`, ...meals];
+  const pack = type === 'session_pack';
+  if (othersAmount <= 0) {
+    return [`${pack ? '這包堂數' : '學費'} ${money(amount)}，${paid}`, ...meals];
+  }
   return [
-    `這班${type === 'session_pack' ? '' : '的'}${fee}，同一張帳單還有其他項目 ${money(othersAmount)}。`,
+    `${pack ? '這包堂數' : '這班的學費'} ${money(amount)}，同一張帳單還有其他項目 ${money(othersAmount)}。`,
     `整張帳單${paid}`,
     ...meals,
   ];

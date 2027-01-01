@@ -463,11 +463,19 @@ describe('WithdrawDialogComponent（#3300）', () => {
     const pack = { ...BILL, type: 'session_pack' as const, laterSessions: 0 };
     await open({
       invoices: [
-        { ...pack, usage: { ...BILL.usage, used: 8 } },
+        { ...pack, netPaid: 4000, usage: { ...BILL.usage, used: 8 } },
+        { ...pack, id: 'i3', othersAmount: 800, netPaid: 4800 },
         { ...pack, id: 'i2', usage: { ...BILL.usage, used: 0, total: 0 } },
       ],
     });
-    expect(lines('[data-invoice="i1"]')[0]).toBe('這包的堂數都用完了，金額不變。');
+    expect(lines('[data-invoice="i1"]')).toEqual([
+      '這包的堂數都用完了，金額不變。',
+      '這包堂數 4,000 元，家長已經繳清了。',
+    ]);
+    expect(lines('[data-invoice="i3"]').slice(1)).toEqual([
+      '這包堂數 4,000 元，同一張帳單還有其他項目 800 元。',
+      '整張帳單家長已經繳清了。',
+    ]);
     expect(lines('[data-invoice="i2"]').slice(0, 2)).toEqual([
       '系統看不出用了幾堂，所以金額先不變。',
       '要退錢的話，退班以後請到帳單按「退費」。',
