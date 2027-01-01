@@ -245,18 +245,19 @@
                           [attr.data-testid]="'staff-level-' + staff.id"
                           (click)="openEdit(staff)"
                         >
-                          <ng-container
-                            [ngTemplateOutlet]="levelTag"
-                            [ngTemplateOutletContext]="{ $implicit: staff }"
-                          />
+                          <span
+                            class="inline-flex h-5.5 items-center rounded-full px-2 text-sm font-semibold whitespace-nowrap group-hover/level:underline"
+                            [class]="levelTone(staff)"
+                            >{{ levelText(staff) }}</span
+                          >
                         </button>
                       } @else {
-                        <span class="inline-flex" [attr.data-testid]="'staff-level-' + staff.id">
-                          <ng-container
-                            [ngTemplateOutlet]="levelTag"
-                            [ngTemplateOutletContext]="{ $implicit: staff }"
-                          />
-                        </span>
+                        <span
+                          class="inline-flex h-5.5 items-center rounded-full px-2 text-sm font-semibold whitespace-nowrap"
+                          [class]="levelTone(staff)"
+                          [attr.data-testid]="'staff-level-' + staff.id"
+                          >{{ levelText(staff) }}</span
+                        >
                       }
                     }
                   </div>
@@ -337,19 +338,3 @@
     }
   </app-reload-veil>
 </div>
-
-<!-- 普通／高級／還沒選（#3772）：顏色只是輔助，字照寫 -->
-<ng-template #levelTag let-staff>
-  @let level = levelOf(staff.permissions);
-  <span
-    class="inline-flex h-5.5 items-center rounded-full px-2 text-sm font-semibold whitespace-nowrap group-hover/level:underline"
-    [class]="
-      level === 'advanced'
-        ? 'bg-accent-50 text-accent-700'
-        : level === 'basic'
-          ? 'bg-zinc-100 text-zinc-800'
-          : 'bg-warning-100 text-warning-800'
-    "
-    >{{ level ? LEVEL_LABEL[level] : '還沒選權限' }}</span
-  >
-</ng-template>
