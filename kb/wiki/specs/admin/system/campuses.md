@@ -3,7 +3,7 @@ title: 分校設定
 summary: 管理分校資訊與教室。
 category: spec
 status: active
-updated: 2026-12-31
+updated: 2027-01-01
 tags: [specs, admin, system, campuses]
 ---
 

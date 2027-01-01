@@ -23,6 +23,7 @@ import {
   type InvoiceItem,
   type ReceiptInfo,
 } from '@core/invoices.service';
+import { signedAmount } from '@shared/utils/signed-amount.util';
 
 import { headerMissing, outstanding, periodSpan, periodText, receiptNoOf } from '../payments.util';
 import { PrintHeaderComponent } from '../print-header/print-header.component';
@@ -46,6 +47,7 @@ export class ReceiptPrintComponent {
 
   protected readonly PAYMENT_METHOD_LABELS = PAYMENT_METHOD_LABELS;
   protected readonly invoiceItemLabel = invoiceItemLabel;
+  protected readonly signedAmount = signedAmount;
   protected readonly today = inject(SystemClockService).todayTaipei;
   protected readonly info = signal<ReceiptInfo | null>(null);
   protected readonly receiptNo = computed(() => receiptNoOf(this.invoice()));

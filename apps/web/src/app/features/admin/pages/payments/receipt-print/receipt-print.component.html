@@ -33,7 +33,7 @@
         <tr>
           <td>{{ invoiceItemLabel(item) }}</td>
           <td>{{ describe(item) }}</td>
-          <td class="print-doc__amount">{{ item.amount | number }}</td>
+          <td class="print-doc__amount">{{ signedAmount(item.amount) }}</td>
         </tr>
       }
     </tbody>
@@ -61,14 +61,14 @@
           </td>
           <td>{{ payment.kind === 'refund' ? '退費證明 ' : '' }}{{ payment.receiptNo ?? '—' }}</td>
           <td class="print-doc__amount">
-            {{ payment.kind === 'refund' ? '−' : '' }}{{ payment.amount | number }}
+            {{ signedAmount(payment.kind === 'refund' ? -payment.amount : payment.amount) }}
           </td>
         </tr>
       }
     </tbody>
   </table>
 
-  <p class="print-doc__total">實收合計 {{ invoice().netPaid | number }} 元</p>
+  <p class="print-doc__total">實收合計 {{ signedAmount(invoice().netPaid) }} 元</p>
   @if (outstandingAmount() > 0) {
     <p class="print-doc__note">本張帳單尚欠 {{ outstandingAmount() | number }} 元。</p>
   }

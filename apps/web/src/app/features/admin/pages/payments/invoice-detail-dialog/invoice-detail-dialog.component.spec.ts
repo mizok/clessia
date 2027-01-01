@@ -844,8 +844,10 @@ describe('InvoiceDetailDialog 的負數金額', () => {
     expect(texts(mount({ items }), 'td[appRtColCell="amount"]')).toEqual(['3,600', '−3,600']);
   });
 
-  it('列印的收費單', () => {
+  it('列印的收費單，跟後面的收據', () => {
     expect(texts(mount({ items }), '.print-doc__table tbody .print-doc__amount')).toEqual([
+      '3,600',
+      '−3,600',
       '3,600',
       '−3,600',
     ]);
