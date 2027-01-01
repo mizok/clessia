@@ -107,6 +107,7 @@ export async function lockForMakeupInTx(
 export type MakeupNote =
   | 'refunded'
   | 'not_enrolled_then'
+  | 'not_listed_then'
   | 'suspended_then'
   | 'no_sessions_left'
   | 'class_end_unbilled'
@@ -156,6 +157,12 @@ const onCancelledSql = (suspended: boolean) => `exists (
      and not (${JOINED_AFTER_CANCEL_SQL})
      and ${suspended ? '' : 'not '}${pausedOnSessionSql(SUSPENSIONS_SQL)})`;
 
+/** 停掉的那堂（`t`）自己就是補課、名單上沒有他（`st`）。停課以後才報名的不算，那是另一個原因 */
+const NOT_LISTED_THEN_SQL = `(st.id <> all(t.attendee_ids) and exists (
+  select 1 from public.sessions s
+    join public.enrollments e on e.class_id = s.class_id and e.student_id = st.id
+   where s.id = t.id and e.effective_from <= s.session_date and not (${JOINED_AFTER_CANCEL_SQL})))`;
+
 /** 離開 `sessionParam` 那堂之後，那天還有沒有別的課。`m`＝餐、`xc`＝那堂的班 */
 const staysForMealSql = (sessionParam: string) =>
   hasOtherClassSql({
@@ -190,6 +197,7 @@ export async function makeupCandidates(
               e.id as enrollment_id, st.id as student_id, st.name, e.billing_mode::text as billing_mode,
               t.id = $6::uuid or ${onCancelledSql(false)} as was_in,
               ${onCancelledSql(true)} as suspended_then,
+              ${NOT_LISTED_THEN_SQL} as not_listed_then,
               ${REFUNDED_SQL} as refunded,
               ${CLASS_END_UNBILLED_SQL} as class_end_unbilled,
               ${SUSPENDED_UNBILLED_SQL} as suspended_unbilled,
@@ -249,6 +257,8 @@ export async function makeupCandidates(
       billing_mode: string;
       was_in: boolean;
       suspended_then: boolean;
+      /** 那堂沒有名單＝null */
+      not_listed_then: boolean | null;
       refunded: boolean;
       class_end_unbilled: boolean;
       suspended_unbilled: boolean;
@@ -274,7 +284,13 @@ export async function makeupCandidates(
           ...(p.refunded ? (['refunded'] as const) : []),
           ...(p.was_in
             ? []
-            : ([p.suspended_then ? 'suspended_then' : 'not_enrolled_then'] as const)),
+            : ([
+                p.not_listed_then
+                  ? 'not_listed_then'
+                  : p.suspended_then
+                    ? 'suspended_then'
+                    : 'not_enrolled_then',
+              ] as const)),
           ...(left !== null && left <= 0 ? (['no_sessions_left'] as const) : []),
         ];
         return {

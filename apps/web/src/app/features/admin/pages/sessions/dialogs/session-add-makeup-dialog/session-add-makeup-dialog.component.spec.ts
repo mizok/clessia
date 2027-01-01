@@ -201,6 +201,7 @@ describe('SessionAddMakeupDialogComponent（#1314 S7）', () => {
             kid('hua', '小華', false, { notes: ['refunded'] }),
             kid('ting', '小婷', false, { notes: ['refunded', 'no_sessions_left'] }),
             kid('xin', '小新', false, { notes: ['not_enrolled_then'] }),
+            kid('jie', '小傑', false, { notes: ['not_listed_then'] }),
             kid('mei', '小美', false, { notes: ['suspended_then'] }),
             kid('ming', '小明', false, { notes: ['no_sessions_left'], sessionsLeft: 0 }),
           ],
@@ -214,9 +215,16 @@ describe('SessionAddMakeupDialogComponent（#1314 S7）', () => {
         '小明的堂數用完了，這次沒有排進來。要來補課的話，請他先續買，再按「加進來」。',
         '小華、小婷不用補，這堂已經退錢了。',
         '小新不用補，停課以後才報名。',
+        '小傑不用補，停掉的那堂本來就沒有排他。',
         '小美、小強那天停權中，這次沒有排進來。',
       ]);
-      expect(why.map((x) => !!x.querySelector('button'))).toEqual([true, false, false, false]);
+      expect(why.map((x) => !!x.querySelector('button'))).toEqual([
+        true,
+        false,
+        false,
+        false,
+        false,
+      ]);
       expect(text('roster-effects')).toEqual([
         '小安的家長沒有帳號，收不到通知，請打電話告訴家長，小安要來補課。' +
           '小安這堂原本決定不退。排進補課以後，這個決定會取消；之後請假的話，會再問一次要不要退。',
@@ -228,6 +236,7 @@ describe('SessionAddMakeupDialogComponent（#1314 S7）', () => {
         '小華這堂已經退過錢，來補課不會自動收回加進來',
         '小婷這堂已經退過錢，來補課不會自動收回・堂數用完加進來',
         '小新停課以後才報名加進來',
+        '小傑停掉的那堂沒有排他加進來',
         '小美停課那天停權中加進來',
       ]);
       why[0]!.querySelector('button')!.click();

@@ -144,7 +144,7 @@ export function whyNot(
   afterClass: boolean,
 ): WhyNot[] {
   const reason = (p: MakeupAttendee) =>
-    (['refunded', 'not_enrolled_then', 'suspended_then'] as const).find((n) =>
+    (['refunded', 'not_listed_then', 'not_enrolled_then', 'suspended_then'] as const).find((n) =>
       p.notes.includes(n),
     ) ?? (afterClass ? 'absent' : p.notes.includes('no_sessions_left') ? 'no_sessions_left' : null);
   const of = (r: ReturnType<typeof reason>) => off.filter((p) => reason(p) === r);
@@ -162,6 +162,7 @@ export function whyNot(
     })),
     ...one(named('refunded'), '不用補，這堂已經退錢了。'),
     ...one(named('not_enrolled_then'), '不用補，停課以後才報名。'),
+    ...one(named('not_listed_then'), '不用補，停掉的那堂本來就沒有排他。'),
     ...one([...named('suspended_then'), ...suspended], '那天停權中，這次沒有排進來。'),
   ];
 }

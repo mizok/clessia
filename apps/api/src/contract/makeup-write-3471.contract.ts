@@ -263,6 +263,39 @@ run('#3471 ② 排補課的共用寫入', () => {
       expect(picked.sort()).toEqual(['小明', '小華'].sort());
     }));
 
+  it('停掉的那堂自己就是補課：名單上沒有的人另寫原因，停課那天停權的也是；停課以後才報名的照原本的', () =>
+    world(async (w) => {
+      await w.q('update sessions set attendee_ids = $2 where id = $1', [
+        w.cancelled,
+        [w.student.hua],
+      ]);
+      await w.insert('enrollment_pauses', {
+        org_id: w.org,
+        enrollment_id: w.enrollment.ming,
+        kind: 'suspended',
+        started_at: day(-20),
+        ended_at: day(-8),
+      });
+      // 二十天前就停了；小新十五天前才報名，那堂上課時已經在班上
+      await w.insert('schedule_changes', {
+        org_id: w.org,
+        session_id: w.cancelled,
+        change_type: 'cancellation',
+        created_at: `${day(-20)}T12:00:00+08:00`,
+      });
+      await w.q(
+        `update enrollments set effective_from = case when id = $2 then $3::date else $4::date end,
+                created_at = case when id = $2 then $3::date else $4::date end
+          where id = any($1::uuid[])`,
+        [Object.values(w.enrollment), w.enrollment.xin, day(-15), day(-30)],
+      );
+      expect(await w.candidates()).toEqual({
+        小華: [true, []],
+        小明: [false, ['not_listed_then']],
+        小新: [false, ['not_enrolled_then']],
+      });
+    }));
+
   it('停課那天停權的、補課那天停權的都不算要補；還沒繳費但照收學費的照算', () =>
     world(async (w) => {
       const pause = (who: 'hua' | 'ming', over: Record<string, unknown>) =>

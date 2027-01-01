@@ -14,6 +14,7 @@ import { type MakeupRoster, whyNot } from './makeup-roster';
 const NOTE: Record<MakeupNote, string> = {
   refunded: '這堂已經退過錢，來補課不會自動收回',
   not_enrolled_then: '停課以後才報名',
+  not_listed_then: '停掉的那堂沒有排他',
   suspended_then: '停課那天停權中',
   no_sessions_left: '堂數用完',
   class_end_unbilled: '班結束時那堂沒收費',

@@ -234,6 +234,7 @@ const MakeupAttendeeSchema = z
       z.enum([
         'refunded',
         'not_enrolled_then',
+        'not_listed_then',
         'suspended_then',
         'no_sessions_left',
         'class_end_unbilled',

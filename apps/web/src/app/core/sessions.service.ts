@@ -147,6 +147,8 @@ export interface MakeupAttendees {
 export type MakeupNote =
   | 'refunded'
   | 'not_enrolled_then'
+  /** 停掉的那堂自己就是補課，名單上沒有他 */
+  | 'not_listed_then'
   | 'suspended_then'
   | 'no_sessions_left'
   | 'class_end_unbilled'
