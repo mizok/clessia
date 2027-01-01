@@ -1522,7 +1522,7 @@ run('退班結算（#3300）', () => {
     });
     expect(await withdraw(e, { lastDay: ago(5), cancelMeals: [ago(3)] })).toMatchObject({
       status: 200,
-      data: { due: 240, refund: 0 }, // 4、6 天後沒勾，之後照收；11 天後不收費
+      data: { due: 160, refund: 0 }, // 4、6 天後沒勾，之後照收；11 天後不收費；別校的不算進來
     });
     expect((await invoiceOf(mealBill)).total).toBe(80);
     expect(
