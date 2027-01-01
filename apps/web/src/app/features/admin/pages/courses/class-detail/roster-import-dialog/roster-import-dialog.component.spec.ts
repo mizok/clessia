@@ -664,6 +664,55 @@ describe('RosterImportDialogComponent', () => {
     expect(batchCreateMock.mock.calls.at(-1)![0]).toMatchObject({ skipConflictCheck: false });
   });
 
+  it('按了「匯入」等回覆時，逐列選單、確認鈕、開始日都不能改（reviewer3）', async () => {
+    await setup();
+    batchMatchMock.mockReturnValue(
+      of({
+        results: [
+          M1,
+          {
+            index: 1,
+            status: 'ambiguous',
+            candidates: [cand('a'), cand('b')],
+            reasons: ['same_name'],
+            elsewhere: false,
+          },
+        ],
+      }),
+    );
+    seedRows([row(1, '陳大同', '文山國中'), row(2, '周子芸', '景美國中')]);
+    component['busy'].set(true);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('p-select')?.classList).toContain('p-disabled');
+    const cancel = Array.from(
+      root.querySelectorAll('[data-testid="roster-import-confirm"] button'),
+    );
+    expect(cancel.length).toBeGreaterThan(0);
+    expect(cancel.every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+    expect((root.querySelector('#roster-import-date') as HTMLInputElement).disabled).toBe(true);
+  });
+
+  it('衝堂提醒出來以後改開始日：提醒收起來，回到「匯入」重查（reviewer3）', async () => {
+    await setup();
+    batchMatchMock.mockReturnValue(of({ results: [M1] }));
+    seedRows([row(1, '陳大同', '文山國中')]);
+    component['conflicts'].set([
+      {
+        studentId: 'stu-1',
+        conflictingClassId: 'c9',
+        conflictingClassName: '英文班',
+        conflictingCourseName: '英文',
+        weekday: 3,
+        startTime: '19:00',
+        endTime: '21:00',
+      },
+    ]);
+    component['onEffectiveFromChange'](new Date(2027, 0, 5));
+    expect(component['conflicts']()).toEqual([]);
+    expect(component['effectiveFromText']()).toBe('2027-01-05');
+  });
+
   it('確認後強制匯入會帶 skipConflictCheck', async () => {
     await setup();
     batchMatchMock.mockReturnValue(of({ results: [M1] }));

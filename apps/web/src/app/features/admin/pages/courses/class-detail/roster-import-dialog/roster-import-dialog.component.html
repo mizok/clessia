@@ -98,7 +98,8 @@
           <p-datepicker
             inputId="roster-import-date"
             [ngModel]="effectiveFrom()"
-            (ngModelChange)="effectiveFrom.set($event)"
+            (ngModelChange)="onEffectiveFromChange($event)"
+            [disabled]="busy()"
             dateFormat="yy-mm-dd"
             [maxDate]="maxDate"
             appendTo="body"
@@ -137,6 +138,7 @@
                 severity="secondary"
                 [text]="true"
                 size="small"
+                [disabled]="busy()"
                 (onClick)="setMatchedConfirmed(false)"
               />
             } @else {
@@ -145,6 +147,7 @@
                 [label]="'這些都對（' + matchedCount() + ' 位）'"
                 severity="secondary"
                 size="small"
+                [disabled]="busy()"
                 (onClick)="setMatchedConfirmed(true)"
               />
             }
@@ -188,6 +191,7 @@
                   optionDisabled="disabled"
                   [ngModel]="ambiguousChoice()[item.row.index]"
                   (ngModelChange)="onCandidateChoice(item.row.index, $event)"
+                  [disabled]="busy()"
                   placeholder="請選是哪一位"
                   appendTo="body"
                 />

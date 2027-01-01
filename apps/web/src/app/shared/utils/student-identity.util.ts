@@ -48,7 +48,9 @@ export function whoTexts(list: readonly WhoFields[]): string[] {
   const codeLength = new Map<string, number>();
   for (const group of groups.values()) {
     let length = 4;
-    while (new Set(group.map((s) => studentCode(s.id, length))).size < group.length) length += 1;
+    // 上限 32 碼＝整個 id：同一位在清單裡出現兩次時，再多取也不會不一樣，不能一直轉下去（reviewer3）
+    while (length < 32 && new Set(group.map((s) => studentCode(s.id, length))).size < group.length)
+      length += 1;
     codeLength.set(nameKey(group[0].name), length);
   }
   return list.map((s) => {

@@ -483,6 +483,12 @@ export class RosterImportDialogComponent {
     this.conflicts.set([]);
   }
 
+  /** 開始日換了，衝堂要重查（舊提醒是照舊日期查的，reviewer3） */
+  protected onEffectiveFromChange(date: Date): void {
+    this.effectiveFrom.set(date);
+    this.conflicts.set([]);
+  }
+
   protected setMatchedConfirmed(confirmed: boolean): void {
     this.matchedConfirmed.set(confirmed);
     this.conflicts.set([]);
