@@ -152,13 +152,13 @@ export class DeactivateCourseDialogComponent {
     }`;
   }
 
-  /** 能不能反悔（#3616）。沒有要結束的班就沒有東西回不來 */
+  /** 按錯了怎麼反悔（#3616、#3469）：課程停用著班不能恢復開班；還在上的班要改結束日 */
   protected readonly undo = computed(() => {
-    const back = '取消的課、餐和結束的報名';
-    if (this.mode() === 'end_classes' && this.openClasses().length > 0)
-      return `之後可以再啟用課程，但班不會跟著恢復，${back}也不會自動回來，要自己恢復開班、改結束日、把取消的課恢復上課、加人。`;
+    const n = this.openClasses().length;
+    if (this.mode() === 'end_classes' && n > 0)
+      return `按錯了的話，請先啟用課程，再到${n > 1 ? '每個班' : '班級'}的「⋯」選「恢復開班」。`;
     return this.openClasses().some((c) => !c.endDate)
-      ? `之後可以再啟用課程，但${back}不會自動回來，要自己改結束日、把取消的課恢復上課、加人。`
+      ? '按錯了的話，請先啟用課程，再到「編輯班級」把結束日改晚。'
       : '之後可以再啟用課程。';
   });
 

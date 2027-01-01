@@ -167,7 +167,7 @@ describe('DeactivateCourseDialogComponent', () => {
     expect(t.text('end-many-classes')).toContain('一共取消 4 堂課、結束 4 筆報名');
     expect(t.button().textContent!.trim()).toBe('停用課程和 3 個班');
     expect(t.text('deactivate-undo')).toBe(
-      '之後可以再啟用課程，但班不會跟著恢復，取消的課、餐和結束的報名也不會自動回來，要自己恢復開班、改結束日、把取消的課恢復上課、加人。',
+      '按錯了的話，請先啟用課程，再到每個班的「⋯」選「恢復開班」。',
     );
     expect(t.button().previousElementSibling!.textContent!.trim()).toBe('先不停用');
     t.submit();
@@ -241,7 +241,7 @@ describe('DeactivateCourseDialogComponent', () => {
     expect(t.rows()[2]).toContain('結束。不會通知這班的家長，需要的話請自己聯絡');
     expect(t.rows()[1]).not.toContain('不會通知');
     expect(t.text('deactivate-undo')).toBe(
-      '之後可以再啟用課程，但取消的課、餐和結束的報名不會自動回來，要自己改結束日、把取消的課恢復上課、加人。',
+      '按錯了的話，請先啟用課程，再到「編輯班級」把結束日改晚。',
     );
     expect(t.el.textContent).toContain('沒有要取消的餐');
     expect(t.button().disabled).toBe(false);
@@ -337,6 +337,13 @@ describe('DeactivateCourseDialogComponent', () => {
     expect(boxes().map((b) => b.checked)).toEqual([false, true, true]);
     t.submit();
     expect(t.deactivate.mock.calls[0]![2]).toEqual(['m2', 'm3']);
+  });
+
+  it('只有一個班：按錯了那句寫「班級」，不寫「每個班」', () => {
+    const t = setup({ openClasses: openClasses.slice(0, 1) });
+    expect(t.text('deactivate-undo')).toBe(
+      '按錯了的話，請先啟用課程，再到班級的「⋯」選「恢復開班」。',
+    );
   });
 
   it('超過 50 班：那個選項寫原因、不能送；改選班繼續上到結束日就可以', () => {

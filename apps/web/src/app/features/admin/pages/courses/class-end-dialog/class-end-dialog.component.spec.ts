@@ -189,9 +189,7 @@ describe('ClassEndDialogComponent（提前結束）', () => {
       [...e.querySelectorAll('button')].map((b) => b.textContent!.trim()).filter(Boolean);
     const stop = setup({ ...base, via: 'deactivate' });
     expect(stop.text('end-sessions')).toContain('今天還沒開始的課也會取消');
-    expect(stop.text('class-end-undo')).toBe(
-      '之後可以「恢復開班」，但取消的課、餐和結束的報名不會自動回來，要自己改結束日、把取消的課恢復上課、加人。',
-    );
+    expect(stop.text('class-end-undo')).toBe('按錯了的話，請到「⋯」選「恢復開班」。');
     expect(buttons(stop.el)).toEqual(['先不停用', '停用班級']);
 
     TestBed.resetTestingModule();
@@ -203,7 +201,7 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     TestBed.resetTestingModule();
     const two = setup(many);
     expect(two.text('end-many-classes')).toContain('今天還沒開始的課也會取消');
-    expect(two.text('class-end-undo')).toContain('不會自動回來');
+    expect(two.text('class-end-undo')).toBe('按錯了的話，請到「⋯」選「恢復開班」。');
     expect(buttons(two.el)).toEqual(['先不停用', '停用 2 個班']);
   });
 
