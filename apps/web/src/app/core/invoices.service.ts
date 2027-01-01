@@ -187,6 +187,32 @@ export function invoiceItemDescription(
   return parts.length ? parts.join(' · ') : null;
 }
 
+/**
+ * 退費紀錄一列（#3560）。原因的字由 API 給（畫面與匯出共用一份對照表，apps/api lib/refund-log.ts）。
+ * `status`：`revoked_paid`＝撤回但錢已給家長（算合計、能補印）；`revoked_unpaid`＝錢沒給就撤回（不算、不能補印）
+ */
+export interface RefundLogRow {
+  readonly paymentId: string | null;
+  readonly invoiceId: string;
+  readonly date: string;
+  readonly studentName: string;
+  readonly classLabel: string;
+  readonly amount: number;
+  readonly method: PaymentMethod | null;
+  readonly reason: string;
+  readonly detail: readonly string[];
+  readonly receiptNo: number | null;
+  readonly handlerName: string;
+  readonly status: 'normal' | 'revoked_paid' | 'revoked_unpaid';
+  readonly canReprint: boolean;
+}
+
+export interface RefundLog {
+  readonly data: readonly RefundLogRow[];
+  /** 算進合計的（錢沒給就撤回的不算） */
+  readonly summary: { readonly total: number; readonly count: number };
+}
+
 export const PAYMENT_METHOD_LABELS: Readonly<Record<PaymentMethod, string>> = {
   cash: '現金',
   transfer: '轉帳',
@@ -710,6 +736,21 @@ export class InvoicesService {
 
   recordPaymentsBatch(input: RecordPaymentsBatchInput): Observable<RecordPaymentsBatchResult> {
     return this.http.post<RecordPaymentsBatchResult>(`${this.endpoint}/payments/batch`, input);
+  }
+
+  /** 退費紀錄（#3560）：這個月已經退出去的錢；`campusId` 是頂欄分校 */
+  refundLog(month: string, campusId?: string): Observable<RefundLog> {
+    return this.http.get<RefundLog>(`${this.endpoint}/refund-log`, {
+      params: { month, ...(campusId ? { campusId } : {}) },
+    });
+  }
+
+  /** 退費紀錄匯出：欄位、筆數跟畫面一樣（伺服器產生，lib/csv.ts） */
+  refundLogCsv(month: string, campusId?: string): Observable<Blob> {
+    return this.http.get(`${this.endpoint}/refund-log.csv`, {
+      params: { month, ...(campusId ? { campusId } : {}) },
+      responseType: 'blob',
+    });
   }
 
   /** 待退清單；待辦列的數字就是這支的筆數（同一支查詢） */

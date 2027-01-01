@@ -224,6 +224,15 @@ export const ADMIN_ROUTES: Routes = [
     canActivate: [permissionGuard('manage_finance')],
   },
   {
+    path: RoutesCatalog.ADMIN_PAYMENT_REFUNDS.relativePath,
+    loadComponent: () =>
+      import('@features/admin/pages/payments/refund-log/refund-log.page').then(
+        (m) => m.RefundLogPage,
+      ),
+    data: { page: RoutesCatalog.ADMIN_PAYMENT_REFUNDS },
+    canActivate: [permissionGuard('manage_finance')],
+  },
+  {
     path: RoutesCatalog.ADMIN_PAYMENTS.relativePath,
     loadComponent: () =>
       import('@features/admin/pages/payments/payments.page').then((m) => m.PaymentsPage),

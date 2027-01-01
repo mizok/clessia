@@ -1,0 +1,254 @@
+<!--
+  退費紀錄（#3560）。照擁有者 12-30 看過的稿（artifact 1798608210-59b0）：桌機一張表、手機一張張卡；
+  分校只跟頂欄；錢沒給就撤回的灰字刪除線、不算合計、不能補印；錢已給又撤回的照算、能補印。
+-->
+<app-page-open>
+  <a
+    openBack
+    class="mb-4 inline-flex min-h-11 items-center gap-1 text-md font-medium text-band-ink-muted no-underline hover:text-band-ink wide:min-h-0 group/link"
+    routerLink="/admin/payments"
+  >
+    <i class="pi pi-arrow-left text-sm" aria-hidden="true"></i
+    ><span class="group-hover/link:underline group-hover/link:underline-offset-[3px]">帳單</span>
+  </a>
+  <ng-container openTitle>退費紀錄</ng-container>
+  <ng-container openSub>
+    @if (log(); as l) {
+      <span data-testid="refund-log-summary"
+        >{{ monthShort() }}退出去 {{ l.summary.count }} 筆，合計 {{ l.summary.total | number }} 元。
+        @if (unpaidCount()) {
+          錢沒給就撤回的 {{ unpaidCount() }} 筆不算進去。
+        }
+      </span>
+    }
+  </ng-container>
+</app-page-open>
+
+<div class="page-wrap flex flex-col gap-4 py-6 max-wide:gap-3 max-wide:py-4">
+  <p class="m-0 text-base text-zinc-700">
+    這裡是已經退出去的錢。只減帳單、還沒退的不在這裡。<button
+      type="button"
+      class="ml-1 inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 align-middle text-base font-semibold text-zinc-900 underline underline-offset-[3px] hover:text-zinc-700"
+      data-testid="refund-log-overpaid"
+      (click)="openOverpaid()"
+    >
+      看待退的
+    </button>
+  </p>
+
+  <div class="flex items-center justify-between gap-3">
+    <div class="flex items-center gap-1" role="group" aria-label="月份">
+      <button
+        type="button"
+        class="inline-flex size-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-50"
+        aria-label="上個月"
+        data-testid="refund-log-prev"
+        (click)="step(-1)"
+      >
+        <i class="pi pi-angle-left" aria-hidden="true"></i>
+      </button>
+      <span
+        class="px-2 text-base font-semibold whitespace-nowrap text-zinc-900"
+        aria-live="polite"
+        data-testid="refund-log-month"
+        >{{ monthLabel() }}</span
+      >
+      <button
+        type="button"
+        class="inline-flex size-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:text-zinc-300"
+        aria-label="下個月"
+        data-testid="refund-log-next"
+        [disabled]="atLatest()"
+        (click)="step(1)"
+      >
+        <i class="pi pi-angle-right" aria-hidden="true"></i>
+      </button>
+    </div>
+    <button
+      type="button"
+      class="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-base font-semibold text-zinc-900 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:text-zinc-400"
+      data-testid="refund-log-export"
+      [disabled]="exporting() || !rows().length"
+      (click)="exportCsv()"
+    >
+      <i class="pi pi-download" aria-hidden="true"></i>{{ exporting() ? '匯出中…' : '匯出' }}
+    </button>
+  </div>
+
+  @if (loading()) {
+    <app-skeleton label="退費紀錄載入中" [lines]="1" [count]="4" />
+  } @else if (failed()) {
+    <app-load-failed description="沒有讀到退費紀錄，可能是連線問題" (retry)="load()" />
+  } @else if (!rows().length) {
+    <div
+      class="flex flex-col gap-2 rounded-lg border border-solid border-zinc-200 bg-white px-6 py-10 text-center"
+      data-testid="refund-log-empty"
+    >
+      <p class="m-0 text-lg font-semibold text-zinc-900">
+        {{ monthShort() }}{{ campusName() }}沒有退出去的錢。
+      </p>
+      <p class="m-0 text-base text-zinc-600">
+        只減帳單、還沒退的不會出現在這裡。換個月份或分校看看。
+      </p>
+    </div>
+  } @else {
+    <!-- 桌機：一張表 -->
+    <div
+      class="overflow-x-auto rounded-lg border border-solid border-zinc-200 bg-white max-wide:hidden"
+    >
+      <table
+        class="w-full border-separate border-spacing-0 text-base"
+        data-testid="refund-log-table"
+      >
+        <thead>
+          <tr class="bg-zinc-100 text-left text-md text-zinc-600">
+            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">
+              退費日
+            </th>
+            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">
+              學生
+            </th>
+            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">
+              班
+            </th>
+            <th
+              class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 text-right font-semibold"
+            >
+              金額
+            </th>
+            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">
+              方式
+            </th>
+            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">
+              原因
+            </th>
+            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">
+              退費證明
+            </th>
+            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">
+              誰退的
+            </th>
+            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">
+              <span class="sr-only">補印</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (r of rows(); track $index) {
+            <tr class="align-top" data-testid="refund-log-row" [attr.data-status]="r.status">
+              <td class="border-0 border-b border-solid border-zinc-200 px-3 py-3 tabular-nums">
+                {{ md(r.date) }}
+              </td>
+              <td class="border-0 border-b border-solid border-zinc-200 px-3 py-3">
+                {{ r.studentName }}
+              </td>
+              <td class="border-0 border-b border-solid border-zinc-200 px-3 py-3">
+                {{ r.classLabel }}
+              </td>
+              <td class="border-0 border-b border-solid border-zinc-200 px-3 py-3 text-right">
+                <span
+                  class="tabular-nums"
+                  [class.text-zinc-500]="r.status === 'revoked_unpaid'"
+                  [class.line-through]="r.status === 'revoked_unpaid'"
+                  >{{ r.amount | number }}</span
+                >
+                @if (r.status === 'revoked_unpaid') {
+                  <span class="block text-sm text-zinc-600" data-testid="refund-log-status"
+                    >已撤回，錢沒給</span
+                  >
+                } @else if (r.status === 'revoked_paid') {
+                  <span class="block text-sm text-zinc-700" data-testid="refund-log-status"
+                    >已撤回，錢已給，家長要再繳</span
+                  >
+                }
+              </td>
+              <td class="border-0 border-b border-solid border-zinc-200 px-3 py-3">
+                {{ r.method ? METHOD[r.method] : '—' }}
+              </td>
+              <td class="border-0 border-b border-solid border-zinc-200 px-3 py-3">
+                {{ r.reason }}
+                @for (line of r.detail; track $index) {
+                  <span class="block text-sm text-zinc-600" data-testid="refund-log-detail">{{
+                    line
+                  }}</span>
+                }
+              </td>
+              <td
+                class="border-0 border-b border-solid border-zinc-200 px-3 py-3 whitespace-nowrap"
+              >
+                {{ r.receiptNo !== null ? '第 ' + r.receiptNo + ' 號' : '—' }}
+              </td>
+              <td class="border-0 border-b border-solid border-zinc-200 px-3 py-3">
+                {{ r.handlerName || '—' }}
+              </td>
+              <td class="border-0 border-b border-solid border-zinc-200 px-3 py-2">
+                @if (r.canReprint) {
+                  <button
+                    type="button"
+                    class="inline-flex min-h-11 cursor-pointer items-center rounded-md border border-solid border-zinc-300 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:bg-zinc-50"
+                    data-testid="refund-log-reprint"
+                    (click)="reprint(r, printer)"
+                  >
+                    補印
+                  </button>
+                }
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+
+    <!-- 手機：一張張卡 -->
+    <ul class="m-0 flex list-none flex-col gap-0 p-0 wide:hidden" data-testid="refund-log-cards">
+      @for (r of rows(); track $index) {
+        <li
+          class="flex flex-col gap-1 border-0 border-b border-solid border-zinc-200 py-3"
+          [attr.data-status]="r.status"
+        >
+          <div class="flex items-baseline justify-between gap-3">
+            <span
+              class="text-lg font-semibold"
+              [class.text-zinc-900]="r.status !== 'revoked_unpaid'"
+              [class.text-zinc-600]="r.status === 'revoked_unpaid'"
+              >{{ r.studentName }}</span
+            >
+            <span
+              class="text-lg font-semibold tabular-nums whitespace-nowrap"
+              [class.text-zinc-500]="r.status === 'revoked_unpaid'"
+              [class.line-through]="r.status === 'revoked_unpaid'"
+              >{{ r.amount | number }} 元</span
+            >
+          </div>
+          @if (r.status === 'revoked_unpaid') {
+            <span class="text-sm text-zinc-600">已撤回，錢沒給・不算進合計</span>
+          } @else if (r.status === 'revoked_paid') {
+            <span class="text-sm text-zinc-700">已撤回，錢已給，家長要再繳</span>
+          }
+          <span class="text-base text-zinc-800">{{ r.classLabel }}・{{ r.reason }}</span>
+          @for (line of r.detail; track $index) {
+            <span class="text-sm text-zinc-600">{{ line }}</span>
+          }
+          <div class="flex items-center justify-between gap-3">
+            <span class="text-sm text-zinc-600"
+              >{{ md(r.date) }}・{{ r.method ? METHOD[r.method] : '—' }}・{{
+                r.receiptNo !== null ? '第 ' + r.receiptNo + ' 號' : '沒有證明'
+              }}・{{ r.handlerName || '—' }}</span
+            >
+            @if (r.canReprint) {
+              <button
+                type="button"
+                class="inline-flex min-h-11 shrink-0 cursor-pointer items-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-base font-semibold text-zinc-900 hover:bg-zinc-50"
+                (click)="reprint(r, printer)"
+              >
+                補印
+              </button>
+            }
+          </div>
+        </li>
+      }
+    </ul>
+  }
+</div>
+
+<app-refund-proof-print #printer />

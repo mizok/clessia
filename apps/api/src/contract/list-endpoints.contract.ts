@@ -99,7 +99,7 @@ const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).form
 /**
  * 文件標 required 的 query 參數要帶什麼值 —— `<path> <param>` → 值。
  * `{teacher}`／`{student}`／`{enrollment}` 在 beforeAll 換成 seed 裡撈到的 id，
- * `{today}`／`{monthStart}` 是台北日期。
+ * `{today}`／`{monthStart}` 是台北日期，`{month}` 是台北的這個月（YYYY-MM）。
  */
 const REQUIRED: Record<string, string> = {
   '/api/sessions/substituted-away teacherId': '{teacher}',
@@ -123,6 +123,8 @@ const REQUIRED: Record<string, string> = {
   '/api/reports/revenue dateTo': '{today}',
   '/api/reports/revenue.csv dateFrom': '{monthStart}',
   '/api/reports/revenue.csv dateTo': '{today}',
+  '/api/invoices/refund-log month': '{month}',
+  '/api/invoices/refund-log.csv month': '{month}',
   '/api/scores/exams dateFrom': '{monthStart}',
   '/api/scores/exams dateTo': '{today}',
   '/api/students/{id}/attendance-days from': '{monthStart}',
@@ -619,6 +621,7 @@ run('GET 列表與單筆端點對真 PostgREST 回 200（#1435）', () => {
     publicSlug = org.slug as string;
     ids['{today}'] = TODAY;
     ids['{monthStart}'] = `${TODAY.slice(0, 7)}-01`;
+    ids['{month}'] = TODAY.slice(0, 7);
 
     app = (await appModule).default as never;
     doc = (await app.request('/openapi.json', {}, env).then((r) => r.json())) as never;

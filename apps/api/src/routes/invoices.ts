@@ -64,6 +64,8 @@ import {
   recordPaymentsBatch,
 } from '../lib/record-payments-batch';
 import { keepOverpaidInTx, type KeepOverpaidResult, overpaidQueue } from '../lib/overpaid-queue';
+import { toCsv, TAIPEI_TIME_NOTE } from '../lib/csv';
+import { REFUND_LOG_CSV_COLUMNS, refundLog, refundLogCsvRow } from '../lib/refund-log';
 import { withTx } from '../lib/pg-tx';
 import { refundProof } from '../lib/refund-proof';
 import {
@@ -918,6 +920,105 @@ app.openapi(
       campusIds: campusFilterIds(getCampusScope(c), campusId),
     });
     return c.json({ data: data.map((r) => ({ ...r, classNames: [...r.classNames] })) }, 200);
+  },
+);
+
+// 退費紀錄（#3560）：一列一筆已經退出去的錢；權限跟整支 /api/invoices 一樣是 manage_finance（index.ts mount），
+// 範圍外的 campusId 由全域 campusRequestGuard 擋，這裡再跟登入者的範圍取交集
+const RefundLogQuerySchema = z.object({
+  month: z
+    .string()
+    .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+    .openapi({ description: '退費日所在的月份 YYYY-MM' }),
+  campusId: CampusIdQuerySchema,
+});
+
+const RefundLogRowSchema = z.object({
+  paymentId: z.string().nullable(),
+  invoiceId: z.string(),
+  date: z.string(),
+  studentName: z.string(),
+  classLabel: z.string(),
+  amount: z.number(),
+  method: z.string().nullable(),
+  reason: z.string(),
+  detail: z.array(z.string()),
+  receiptNo: z.number().nullable(),
+  handlerName: z.string(),
+  status: z.enum(['normal', 'revoked_paid', 'revoked_unpaid']),
+  canReprint: z.boolean(),
+});
+
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/refund-log',
+    tags: ['Invoices'],
+    summary: '退費紀錄：這個月已經退出去的錢（含兩種撤回；錢沒給就撤回的不算合計）',
+    request: { query: RefundLogQuerySchema },
+    responses: {
+      200: {
+        description: '成功',
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: z.array(RefundLogRowSchema),
+              summary: z.object({ total: z.number(), count: z.number() }),
+            }),
+          },
+        },
+      },
+      500: { description: '讀取失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '讀取失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const { month, campusId } = c.req.valid('query');
+    const log = await refundLog(pool, {
+      orgId: c.get('orgId'),
+      month,
+      campusIds: campusFilterIds(getCampusScope(c), campusId),
+    });
+    return c.json(
+      {
+        data: log.rows.map((r) => ({ ...r, detail: [...r.detail] })),
+        summary: { total: log.total, count: log.count },
+      },
+      200,
+    );
+  },
+);
+
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/refund-log.csv',
+    tags: ['Invoices'],
+    summary: '退費紀錄匯出：欄位與筆數跟畫面一致；錢沒給就撤回的金額欄留空',
+    request: { query: RefundLogQuerySchema },
+    responses: {
+      200: { description: 'CSV', content: { 'text/csv': { schema: z.string() } } },
+      500: { description: '讀取失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '讀取失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const { month, campusId } = c.req.valid('query');
+    const log = await refundLog(pool, {
+      orgId: c.get('orgId'),
+      month,
+      campusIds: campusFilterIds(getCampusScope(c), campusId),
+    });
+    const csv = toCsv(
+      [...REFUND_LOG_CSV_COLUMNS],
+      [...log.rows.map(refundLogCsvRow), [TAIPEI_TIME_NOTE]],
+    );
+    return c.body(csv, 200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="refunds-${month}.csv"`,
+    });
   },
 );
 

@@ -143,6 +143,16 @@
         <i class="pi pi-download" aria-hidden="true"></i
         ><span class="min-[640.02px]:hidden">匯出</span>
       </button>
+      <!-- 退費紀錄（#3560）：一列一筆退出去的錢，另一頁；手機在搜尋那一行的 ⋯ -->
+      <a
+        class="tbar-control-square inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white text-md leading-normal font-semibold text-zinc-900 no-underline hover:border-zinc-400 hover:bg-zinc-50 max-[640.02px]:hidden wide:w-auto wide:px-4"
+        routerLink="/admin/payments/refunds"
+        title="退費紀錄"
+        data-testid="open-refund-log"
+      >
+        <i class="pi pi-replay" aria-hidden="true"></i
+        ><span class="min-[640.02px]:max-wide:sr-only">退費紀錄</span>
+      </a>
       <!-- 操作紀錄：全站同一顆時鐘圖示鈕（#2006；原本收在「⋯」選單，選單裡只有它） -->
       <app-audit-log-button class="max-[640.02px]:hidden" (opened)="openAuditLog()" />
     </app-page-actions>
