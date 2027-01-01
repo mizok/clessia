@@ -244,13 +244,15 @@ export async function noticeMissedMakeups(
   }
 }
 
-/** 寫入成功之後呼叫。**不丟例外**：課與班已經存好，通知失敗只記 log。`operation`＝這次操作，同一次不重發 */
-export async function noticeMissedBills(
+/** 寫入成功之後呼叫。**不丟例外**：要通知的事已經存好，通知失敗只記 log。`operation`＝這次操作，同一次不重發 */
+export async function noticeMissedBills<
+  B extends Pick<MissedBill, 'campusId' | 'classId' | 'periodKey' | 'invoiceIds'>,
+>(
   supabase: SupabaseClient,
   orgId: string,
-  bills: readonly MissedBill[],
+  bills: readonly B[],
   operation: string,
-  text: (bill: MissedBill) => { title: string; body: string },
+  text: (bill: B) => { title: string; body: string },
 ): Promise<void> {
   try {
     for (const b of bills) {
@@ -275,7 +277,7 @@ export async function noticeMissedBills(
     }
   } catch (err) {
     console.error(
-      '[missed-bill] 通知失敗（課已經存好）:',
+      '[missed-bill] 通知失敗（要通知的事已經存好）:',
       err instanceof Error ? err.message : err,
     );
   }

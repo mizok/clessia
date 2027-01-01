@@ -15,7 +15,7 @@ const SUMMARY: Record<WithdrawResult['kind'], string> = {
 };
 
 /** 存成之後還要記得做的事 */
-function nextSteps(result: WithdrawResult): string[] {
+function nextSteps(result: WithdrawResult, name: string): string[] {
   if (result.kind === 'withdrawn') {
     const { due, refund } = result;
     return [
@@ -25,9 +25,12 @@ function nextSteps(result: WithdrawResult): string[] {
   }
   return [
     result.kind === 'scheduled' ? `上到 ${shortDate(result.lastDay)}，帳單先不動` : '',
-    result.shortBilledTo
-      ? `預定期間開的學費只算到 ${shortDate(result.shortBilledTo)}，請到帳單補收`
-      : '',
+    // 句子之間外面會補「。」，這裡不寫句尾
+    ...result.shortBilled.map(({ periodLabel: p, billedTo }) =>
+      billedTo
+        ? `${p}學費只算到 ${shortDate(billedTo)}，請到帳單補收`
+        : `${p}的帳單沒有開到${name}。請到「開帳」選${/^\d/.test(p) ? ` ${p}` : p}再開一次，已經開過的人不會重複`,
+    ),
   ].filter(Boolean);
 }
 
@@ -54,9 +57,10 @@ export function openWithdrawal(
     map((result) => ({
       severity: 'success' as const,
       summary: SUMMARY[result.kind],
-      detail: [`${enrollment.studentName}・${enrollment.className}`, ...nextSteps(result)].join(
-        '。',
-      ),
+      detail: [
+        `${enrollment.studentName}・${enrollment.className}`,
+        ...nextSteps(result, enrollment.studentName),
+      ].join('。'),
     })),
   );
 }

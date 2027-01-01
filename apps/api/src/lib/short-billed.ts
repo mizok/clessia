@@ -1,0 +1,505 @@
+import { planTuitionItems } from './billing-run';
+import { monthRunNote, PERIOD_RUN_NOTE_LIKE } from './billing-run-note';
+import { laterRecharges } from './cancelled-unmade';
+import { classDays, classesAwaitingSchedule } from './class-days';
+import type { Queryable } from './identity-sql';
+import { periodMoves } from './period-moves';
+import {
+  billableCounts,
+  billableSessions,
+  countableRows,
+  payableSessions,
+  type BillableSessions,
+} from './period-sessions';
+import { monthRange, type DateRange, type ProrationBasis } from './proration';
+import { countSuspended } from './suspension-misses';
+import { addDaysToDateString } from './taipei-date';
+import { readEnrollment } from './withdraw-settlement';
+
+/**
+ * 預定退班期間開的學費只算到那天；之後取消預定、或日子往後改，就少收了（#3755）。
+ *
+ * 兩種：帳單只算到一半；那期整批開過了、當時他要離開所以沒開到。金額跟整批開帳同一支（`planTuitionItems`），
+ * 舊、新結束日各算一次，新的比較多、帳單又比新的少才算。只提醒，不動帳單。
+ *
+ * **不能叫財務收兩次**：從開帳那刻起看結束日最晚到過哪天，只算比那天更晚的。中間曾經沒有預定＝已經到底，
+ * 那次就提醒過了。收班關掉的預定不算：那時他的結束日是班結束日，沒有到底。
+ * 班收著時開的帳單也看，從班結束的隔天講起。
+ */
+export interface ShortBill {
+  /** 月繳「1 月」、期繳是期名 */
+  readonly periodLabel: string;
+  readonly periodKey: string;
+  /** 帳單只算到哪天；整期沒開到是 null */
+  readonly billedTo: string | null;
+  /** 開帳那刻預定上到哪天 */
+  readonly plannedTo: string;
+  /** 之前提醒過（或開帳算過）到哪天，這次講它的隔天起 */
+  readonly toldTo: string;
+  /** 這次講到哪天；null＝之後都是 */
+  readonly until: string | null;
+  readonly campusId: string;
+  readonly classId: string;
+  readonly studentName: string;
+  readonly invoiceIds: readonly string[];
+  /** 開帳以後另外收過錢 */
+  readonly recharged: boolean;
+  /** 現在停權中：先不催，等他回來 */
+  readonly suspended: boolean;
+}
+
+interface Period {
+  readonly key: string;
+  readonly label: string;
+  readonly range: DateRange;
+}
+
+interface Plan {
+  readonly last_day: string;
+  readonly prior: string | null;
+  readonly from: string;
+  readonly to: string | null;
+  /** 因為收班才關掉的 */
+  readonly by_class_end: boolean;
+}
+
+interface Head {
+  readonly student_name: string;
+  readonly campus_id: string;
+  readonly calendar_id: string | null;
+  readonly amount: number;
+  readonly basis: ProrationBasis;
+}
+
+interface Item {
+  readonly id: string;
+  readonly invoice_id: string;
+  readonly amount: number;
+  readonly campus_id: string;
+  readonly voided: boolean;
+  readonly billed_at: string;
+  /** 開帳那刻班已經收到哪天；沒有收班是 null */
+  readonly run_end: string | null;
+  readonly period_month: string | null;
+  readonly billing_period_id: string | null;
+  readonly period_name: string | null;
+  readonly period_start: string | null;
+  readonly period_end: string | null;
+}
+
+const monthPeriod = (month: string): Period => ({
+  key: month.slice(0, 7),
+  label: `${Number(month.slice(5, 7))} 月`,
+  range: monthRange(month),
+});
+const periodOf = (
+  r: Omit<Item, 'id' | 'invoice_id' | 'amount' | 'campus_id' | 'voided' | 'run_end'>,
+): Period =>
+  r.period_month
+    ? monthPeriod(r.period_month)
+    : {
+        key: r.billing_period_id!,
+        label: r.period_name!,
+        range: { start: r.period_start!, end: r.period_end! },
+      };
+
+/** 時間由 SQL 給同一種 ISO 字串（UTC、到微秒），才能直接比大小 */
+const iso = (column: string) =>
+  `to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+
+/** 這筆報名的預定歷史、學費，與「上到某天的話那期要收多少」 */
+async function load(db: Queryable, orgId: string, enrollmentId: string) {
+  const enrollment = await readEnrollment(db, orgId, enrollmentId);
+  if (!enrollment || !['monthly', 'period'].includes(enrollment.billing_mode ?? '')) return null;
+  const { rows: planRows } = await db.query(
+    `select w.last_day::text as last_day, w.prior_effective_to::text as prior,
+            ${iso('w.created_at')} as "from", ${iso('w.ended_at')} as "to",
+            exists (select 1 from public.class_end_runs r
+                     where r.org_id = w.org_id and r.class_id = $3::uuid and r.created_at = w.ended_at)
+              as by_class_end
+       from public.enrollment_withdrawal_plans w
+      where w.org_id = $1::uuid and w.enrollment_id = $2::uuid order by w.created_at, w.id`,
+    [orgId, enrollmentId, enrollment.class_id],
+  );
+  const plans = planRows as Plan[];
+  if (plans.length === 0) return null;
+  const { rows: headRows } = await db.query(
+    `select s.name as student_name, c.campus_id, ft.calendar_id,
+            coalesce(e.agreed_amount, ft.amount, 0)::float8 as amount,
+            case when o.proration_basis::text = 'days' then 'days' else 'sessions' end as basis
+       from public.enrollments e
+       join public.students s on s.id = e.student_id
+       join public.classes c on c.id = e.class_id
+       join public.organizations o on o.id = e.org_id
+       left join public.fee_templates ft on ft.id = e.fee_template_id
+      where e.org_id = $1::uuid and e.id = $2::uuid`,
+    [orgId, enrollmentId],
+  );
+  const head = headRows[0] as Head;
+  const monthly = enrollment.billing_mode === 'monthly';
+  const { rows: itemRows } = await db.query(
+    `select ii.id, ii.invoice_id, ii.amount::float8 as amount, i.campus_id, i.voided_at is not null as voided,
+            -- 作廢重開的照第一張開帳的時間（#3501）
+            ${iso('coalesce(ii.priced_at, i.created_at)')} as billed_at,
+            ii.period_month::text as period_month, ii.billing_period_id, bp.name as period_name,
+            bp.start_date::text as period_start, bp.end_date::text as period_end,
+            -- 同 readInvoiceItems 的 billed_run_end
+            (select min(r.end_date)::text from public.class_end_runs r
+              where r.org_id = $1::uuid and r.class_id = $4::uuid and r.created_at >= $5::timestamptz
+                and r.created_at <= coalesce(ii.priced_at, i.created_at)
+                and (r.reopened_at is null or r.reopened_at > coalesce(ii.priced_at, i.created_at))) as run_end
+       from public.invoice_items ii
+       join public.invoices i on i.id = ii.invoice_id
+       left join public.billing_periods bp on bp.id = ii.billing_period_id
+      where i.org_id = $1::uuid and ii.enrollment_id = $2::uuid and ii.type = 'tuition'
+        and ii.waiver_role is null
+        and case when $3::boolean then ii.period_month is not null else ii.billing_period_id is not null end
+      order by coalesce(ii.period_month, bp.start_date), ii.id`,
+    [orgId, enrollmentId, monthly, enrollment.class_id, enrollment.created_at],
+  );
+
+  const classId = enrollment.class_id;
+  const days = (await classDays(db, { orgId, classIds: [classId] })).get(classId) ?? null;
+  const lessons = new Map<string, Promise<BillableSessions | undefined>>();
+  const lessonsOf = ({ key, range }: Period) => {
+    if (!lessons.has(key)) {
+      lessons.set(
+        key,
+        billableSessions(db, { orgId, classIds: [classId], period: range }).then((m) =>
+          m.get(classId),
+        ),
+      );
+    }
+    return lessons.get(key)!;
+  };
+  /**
+   * 上到 `to`（null＝沒有結束日）的話，這期整批開帳會收多少；不用開＝0。
+   * 給 `billedAt`＝跟已經開的那張比，只看差在後面那段：不扣停權沒來的堂（恢復停權時另外處理，#3455），
+   * 預定日以前停課沒補的也當成要收（提早離開的預設不收，不然會把那堂說成後面的課）
+   */
+  const feeUntil = async (period: Period, to: string | null, billedAt?: string) => {
+    const { range } = period;
+    const sessions = await lessonsOf(period);
+    const from = enrollment.billable_from;
+    const terms = {
+      studentId: enrollment.student_id,
+      effectiveFrom: from,
+      effectiveTo: to,
+      lastDayUntil: null,
+      createdAt: new Date(enrollment.created_at).toISOString(),
+      classEndDate: enrollment.class_end,
+      classEnd: null,
+      others: enrollment.others,
+      ...(billedAt && { billedAt }),
+    };
+    const suspended =
+      !billedAt &&
+      (
+        await countSuspended(db, orgId, [
+          {
+            enrollmentId,
+            sessions,
+            payable: payableSessions(countableRows(sessions), terms, range).filter(
+              (s) => s.payable,
+            ),
+            active: {
+              start: from > range.start ? from : range.start,
+              end: to && to < range.end ? to : range.end,
+            },
+          },
+        ])
+      ).get(enrollmentId);
+    const [item] = planTuitionItems(
+      [
+        {
+          enrollmentId,
+          studentId: enrollment.student_id,
+          campusId: head.campus_id,
+          fullAmount: head.amount,
+          waivedNote: null,
+          effectiveFrom: from,
+          effectiveTo: to,
+          sessions: billableCounts(
+            sessions,
+            terms,
+            range,
+            billedAt ? { cancelledBeforeLastDay: 'charge' } : {},
+          ),
+          suspended: suspended || undefined,
+          classEndDate: enrollment.class_end,
+          classDays: days,
+        },
+      ],
+      new Set(),
+      range,
+      head.basis,
+    );
+    return item?.amount ?? 0;
+  };
+  return {
+    enrollment,
+    head,
+    monthly,
+    plans,
+    items: itemRows as Item[],
+    feeUntil,
+    /** 那一刻有效的預定 */
+    planAt: (at: string) => plans.find((p) => p.from <= at && (p.to === null || p.to > at)),
+    /** 那一刻班收著、預定跟著關掉的那筆；之後要有恢復時接回來的才算 */
+    pausedPlanAt: (at: string) =>
+      plans.find(
+        (p, i) => p.by_class_end && p.to! <= at && plans[i + 1] && plans[i + 1]!.from > at,
+      ),
+    noLesson: async (p: Period) =>
+      !((await lessonsOf(p))?.rows ?? []).some(
+        (s) => s.sessionId !== null && s.state !== 'cancelled' && s.state !== 'class_ended',
+      ),
+  };
+}
+
+/**
+ * 從 `first` 那筆預定起，學費講過到哪天：開帳只算到 `from`，之後每次往後改都提醒過。
+ * 中間曾經沒有預定、或現在沒有預定＝null（已經到底）
+ */
+function toldUntil(plans: readonly Plan[], first: Plan, from: string): string | null {
+  const chain = plans.slice(plans.indexOf(first));
+  if (chain.at(-1)!.to !== null) return null;
+  let told = from;
+  for (const [i, next] of chain.slice(1).entries()) {
+    const prev = chain[i]!;
+    if (!prev.by_class_end && next.from > prev.to!) return null;
+    if (next.last_day > prev.last_day && next.last_day > told) told = next.last_day;
+  }
+  return told;
+}
+
+/**
+ * 結束日要改成 `newEnd`（null＝沒有）了，哪幾期的學費少收。**在改預定以前查**：要看現在這筆預定。
+ * 沒有進行中的預定（第一次預定）一律沒有。
+ */
+export async function shortBilled(
+  db: Queryable,
+  input: {
+    readonly orgId: string;
+    readonly enrollmentId: string;
+    readonly newEnd: string | null;
+    readonly today: string;
+  },
+): Promise<ShortBill[]> {
+  const { orgId, enrollmentId, newEnd } = input;
+  const all = await load(db, orgId, enrollmentId);
+  if (!all) return [];
+  const { enrollment, head, plans, planAt, pausedPlanAt, feeUntil } = all;
+  const items = all.items.filter((i) => !i.voided);
+  const recharges = await laterRecharges(db, orgId, [enrollmentId]);
+  const base = {
+    classId: enrollment.class_id,
+    studentName: head.student_name,
+    suspended: enrollment.status === 'suspended',
+  };
+  const common = (period: Period, plan: Plan, toldTo: string) => {
+    const ends = [newEnd, enrollment.class_end].filter((d) => d !== null);
+    return {
+      ...base,
+      periodKey: period.key,
+      periodLabel: period.label,
+      plannedTo: plan.last_day,
+      toldTo,
+      until: ends.length > 0 ? [...ends, period.range.end].sort()[0]! : null,
+    };
+  };
+  const current = plans.at(-1)!.last_day;
+  const later = (toldTo: string | null): toldTo is string =>
+    toldTo !== null && (newEnd === null || (newEnd > toldTo && newEnd > current));
+
+  const out: ShortBill[] = [];
+  for (const item of items) {
+    const period = periodOf(item);
+    const plan = planAt(item.billed_at) ?? pausedPlanAt(item.billed_at);
+    if (!plan) continue;
+    // 班收著的時候開的，只算到班結束那天
+    const billedTo =
+      item.run_end !== null && item.run_end < plan.last_day ? item.run_end : plan.last_day;
+    // 預定日等於或晚於期末的，恢復通知講過停著那段（#3743）；早於期末的它不講。
+    // #3757 做好後恢復通知也會講到他：下面三元式的 `billedTo` 要改回 `plan.last_day`（從預定日隔天講起），
+    // 契約 short-billed-3755「班停著時開帳」標了 #3757 的幾則一起改，不然可能收兩次
+    const toldTo = toldUntil(
+      plans,
+      plan,
+      plan.last_day >= period.range.end ? plan.last_day : billedTo,
+    );
+    if (!later(toldTo)) continue;
+    const now = await feeUntil(period, newEnd, item.billed_at);
+    if (item.amount >= now || now <= (await feeUntil(period, toldTo, item.billed_at))) continue;
+    out.push({
+      ...common(period, plan, toldTo),
+      billedTo,
+      campusId: item.campus_id,
+      invoiceIds: [item.invoice_id],
+      recharged: recharges.some((r) => r.tuitionInvoiceId === item.invoice_id),
+    });
+  }
+
+  // 停權中的不會開帳，恢復時會補開（#3455）
+  if (enrollment.status !== 'active') return out;
+  const missed = (await runsSkipping(db, orgId, head, plans, all.monthly)).filter(
+    (r) =>
+      !items.some((i) =>
+        all.monthly
+          ? i.period_month === r.period_month
+          : i.billing_period_id === r.billing_period_id,
+      ),
+  );
+  if (missed.length === 0) return out;
+  const moves = (
+    await periodMoves(db, {
+      orgId,
+      classIds: [enrollment.class_id],
+      scope: null,
+      today: input.today,
+    })
+  ).filter((m) => m.enrollmentId === enrollmentId);
+  for (const run of missed) {
+    const period = periodOf(run);
+    const { range } = period;
+    // 等改期的會改成新那期；等排課的再開一次也開不出來，由「學費還沒開」的提醒列（#3469）
+    if (moves.some((m) => range.start <= m.startsOn && m.startsOn <= range.end)) continue;
+    const plan = planAt(run.billed_at);
+    const toldTo = plan ? toldUntil(plans, plan, plan.last_day) : null;
+    if (!plan || !later(toldTo)) continue;
+    // 上次改日期的時候就該開了＝那次提醒過
+    if ((await feeUntil(period, newEnd)) <= 0 || (await feeUntil(period, toldTo)) > 0) continue;
+    if (
+      (await all.noLesson(period)) &&
+      (await classesAwaitingSchedule(db, { orgId, classIds: [enrollment.class_id], period: range }))
+        .size > 0
+    ) {
+      continue;
+    }
+    out.push({
+      ...common(period, plan, toldTo),
+      billedTo: null,
+      campusId: head.campus_id,
+      invoiceIds: [],
+      recharged: false,
+    });
+  }
+  return out;
+}
+
+/**
+ * 這間分校整批開過、而且最近一次開的時候他正預定離開的那幾期。
+ * 只認開帳作業的備註：新生的第一張也會掛下個月，那時整批可能還沒開。
+ */
+async function runsSkipping(
+  db: Queryable,
+  orgId: string,
+  head: Head,
+  plans: readonly Plan[],
+  monthly: boolean,
+): Promise<
+  Array<
+    Pick<
+      Item,
+      | 'billed_at'
+      | 'period_month'
+      | 'billing_period_id'
+      | 'period_name'
+      | 'period_start'
+      | 'period_end'
+    >
+  >
+> {
+  const { rows } = await db.query(
+    `select ii.period_month::text as period_month, ii.billing_period_id, bp.name as period_name,
+            bp.start_date::text as period_start, bp.end_date::text as period_end, i.note,
+            ${iso('max(coalesce(ii.priced_at, i.created_at))')} as billed_at
+       from public.invoice_items ii
+       join public.invoices i on i.id = ii.invoice_id and i.voided_at is null
+       left join public.billing_periods bp on bp.id = ii.billing_period_id
+      where i.org_id = $1::uuid and i.campus_id = $2::uuid and ii.type = 'tuition'
+        and coalesce(ii.priced_at, i.created_at) >= $3::timestamptz
+        and case when $4::boolean then ii.period_month is not null
+                 else bp.calendar_id = $5::uuid and i.note like $6 end
+      group by ii.period_month, ii.billing_period_id, bp.name, bp.start_date, bp.end_date, i.note
+      order by coalesce(ii.period_month, bp.start_date)`,
+    [orgId, head.campus_id, plans[0]!.from, monthly, head.calendar_id, PERIOD_RUN_NOTE_LIKE],
+  );
+  type Run = Awaited<ReturnType<typeof runsSkipping>>[number] & { note: string | null };
+  const latest = new Map<string, Run>();
+  for (const r of rows as Run[]) {
+    if (r.period_month && r.note !== monthRunNote(r.period_month)) continue;
+    const key = r.period_month ?? r.billing_period_id!;
+    // 期別改過名的，同一期會有兩種備註：取晚的
+    if (!latest.has(key) || latest.get(key)!.billed_at < r.billed_at) latest.set(key, r);
+  }
+  return [...latest.values()];
+}
+
+/** 帳單明細上給行政看的：開這張時預定上到哪天、所以只算到那天。那天以後本來就不用收的不列 */
+export async function billedOnlyTo(
+  db: Queryable,
+  orgId: string,
+  items: ReadonlyArray<{
+    readonly id: string;
+    readonly type: string;
+    readonly enrollmentId: string | null;
+  }>,
+): Promise<Array<{ itemId: string; billedTo: string }>> {
+  const out: Array<{ itemId: string; billedTo: string }> = [];
+  const mine = items.filter((i) => i.type === 'tuition' && i.enrollmentId);
+  for (const enrollmentId of new Set(mine.map((i) => i.enrollmentId!))) {
+    const all = await load(db, orgId, enrollmentId);
+    if (!all) continue;
+    for (const item of all.items.filter((i) => mine.some((m) => m.id === i.id))) {
+      const plan = all.planAt(item.billed_at);
+      if (!plan) continue;
+      const period = periodOf(item);
+      const full = await all.feeUntil(period, plan.prior, item.billed_at);
+      const half = await all.feeUntil(period, plan.last_day, item.billed_at);
+      if (half < full && item.amount < full) {
+        out.push({ itemId: item.id, billedTo: plan.last_day });
+      }
+    }
+  }
+  return out;
+}
+
+const monthDay = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
+const LOOK = '請您看看要不要補收。';
+
+/** 給財務的通知（#3755 定案的字）。`newEnd` null＝取消預定 */
+export const shortBilledText =
+  (newEnd: string | null) =>
+  (b: ShortBill): { title: string; body: string } => {
+    const { studentName: name, periodLabel: period } = b;
+    const first =
+      newEnd === null ? `${name}不退班了，會繼續上課。` : `${name}改成上到 ${monthDay(newEnd)}。`;
+    // 數字前面空一格：「選 2 月」「選春季班」
+    const spaced = /^\d/.test(period) ? ` ${period}` : period;
+    if (b.billedTo === null) {
+      return {
+        title: `${period}的帳單沒有開到${name}`,
+        body: `${first}${period}的帳單沒有開到${name}，因為開帳單的時候，${name}預定 ${monthDay(b.plannedTo)} 退班。請您到「開帳」選${spaced}再開一次，已經開過的人不會重複。`,
+      };
+    }
+    const billed = `之前開的${spaced}學費只算到 ${monthDay(b.billedTo)}`;
+    const title = `${name}的${spaced}學費只算到 ${monthDay(b.billedTo)}`;
+    if (b.suspended) {
+      return {
+        title,
+        body: `${first.slice(0, newEnd === null ? first.indexOf('，') : -1)}，不過現在停權中。${billed}。等${name}回來上課，請您再看看要不要補收。`,
+      };
+    }
+    const next = monthDay(addDaysToDateString(b.toldTo, 1));
+    const until = b.until && monthDay(b.until);
+    const dates = until && (next === until ? `${next} ` : `${next} 到 ${until} `);
+    const gap =
+      b.toldTo > b.billedTo
+        ? `之前開的${spaced}學費，沒有算到 ${dates ?? `${next} 以後`}的課。`
+        : `${billed}，${dates ?? '後面'}的課還沒有收錢。`;
+    return {
+      title,
+      body: `${first}${gap}${LOOK}${b.recharged ? '開帳單以後，另外收過錢。請先看看是不是就是這一段的課。' : ''}`,
+    };
+  };

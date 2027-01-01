@@ -196,8 +196,25 @@ export class InvoiceDetailDialogComponent {
     viewChild.required<ElementRef<HTMLElement>>('invoicePrintArea');
   private readonly receiptPrint = viewChild.required(ReceiptPrintComponent);
 
+  /** 明細 → 開帳時預定上到哪天（#3755）。另外放一份：收款、作廢回來的整張帳單沒有這欄 */
+  protected readonly billedTo = signal<ReadonlyMap<string, string>>(new Map());
+
   constructor() {
     this.loadMealSheet();
+    this.loadBilledTo();
+  }
+
+  /** 列表的帳單沒有這欄，開詳情時讀單張。只是補充說明，讀不到就不寫，不擋其他操作 */
+  private loadBilledTo(): void {
+    const { id, items } = this.invoice();
+    if (!items.some((i) => i.type === 'tuition' && i.enrollmentId)) return;
+    this.service.get(id).subscribe({
+      next: ({ data }) =>
+        this.billedTo.set(
+          new Map(data.shortBilled.map((s) => [s.itemId, shortDate(s.billedTo)] as const)),
+        ),
+      error: () => undefined,
+    });
   }
 
   private get overlayContainer(): HTMLElement | null {

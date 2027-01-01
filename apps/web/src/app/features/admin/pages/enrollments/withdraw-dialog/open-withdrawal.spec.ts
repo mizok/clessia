@@ -32,11 +32,19 @@ describe('openWithdrawal：存成之後的提示', () => {
     expect(await said({ kind: 'withdrawn', due: 1500, refund: 0 })).toBe(
       '已退班：小華・數學。還要收 1,500 元',
     );
-    expect(await said({ kind: 'scheduled', lastDay: '2027-01-31', shortBilledTo: null })).toBe(
+    expect(await said({ kind: 'scheduled', lastDay: '2027-01-31', shortBilled: [] })).toBe(
       '已預定退班：小華・數學。上到 1/31，帳單先不動',
     );
-    expect(await said({ kind: 'cancelled', shortBilledTo: '2027-01-31' })).toBe(
-      '已取消預定退班：小華・數學。預定期間開的學費只算到 1/31，請到帳單補收',
+    expect(
+      await said({
+        kind: 'cancelled',
+        shortBilled: [
+          { periodLabel: '1 月', billedTo: '2027-01-31' },
+          { periodLabel: '2 月', billedTo: null },
+        ],
+      }),
+    ).toBe(
+      '已取消預定退班：小華・數學。1 月學費只算到 1/31，請到帳單補收。2 月的帳單沒有開到小華。請到「開帳」選 2 月再開一次，已經開過的人不會重複',
     );
   });
 });

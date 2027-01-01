@@ -52,6 +52,8 @@ import {
 } from '../lib/campus-scope';
 import { logAudit } from '../utils/audit';
 import { studentInScope } from '../lib/invoice-campus-scope';
+import { noticeMissedBills } from '../lib/missed-bill-notice';
+import { shortBilledText } from '../lib/short-billed';
 import { waitUntilFrom } from '../lib/wait-until';
 import { auditFieldDiff } from '../lib/audit-diff';
 import {
@@ -1771,8 +1773,8 @@ app.openapi(
 
 const ScheduledSchema = z.object({
   data: z.object({
-    /** 預定期間開過只算到這天的學費，差的那段要另外補收；沒有是 null */
-    shortBilledTo: z.string().nullable(),
+    /** 預定期間開的學費少收了哪幾期（#3755）。`billedTo`＝只算到哪天，null＝那期整個沒開到 */
+    shortBilled: z.array(z.object({ periodLabel: z.string(), billedTo: z.string().nullable() })),
   }),
 });
 
@@ -1780,7 +1782,7 @@ const ScheduledSchema = z.object({
 async function changeSchedule(
   c: Context<AppEnv>,
   id: string,
-  after: Record<string, unknown>,
+  after: { readonly scheduled_withdrawal: { lastDay: string; reason: string } | null },
   run: (pool: Pool) => Promise<ScheduleResult>,
 ) {
   if (!canWithdraw(c)) return { status: 403, body: WITHDRAW_FORBIDDEN } as const;
@@ -1835,7 +1837,25 @@ async function changeSchedule(
     },
     waitUntilFrom(c),
   );
-  return { status: 200, body: { data: { shortBilledTo: result.shortBilledTo } } } as const;
+  // 少收的只提醒財務，不動帳單（#3755）
+  await noticeMissedBills(
+    supabase,
+    orgId,
+    result.shortBilled,
+    `withdrawal:${result.planId}`,
+    shortBilledText(after.scheduled_withdrawal?.lastDay ?? null),
+  );
+  return {
+    status: 200,
+    body: {
+      data: {
+        shortBilled: result.shortBilled.map(({ periodLabel, billedTo }) => ({
+          periodLabel,
+          billedTo,
+        })),
+      },
+    },
+  } as const;
 }
 
 const SCHEDULE_RESPONSES = {
