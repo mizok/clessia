@@ -22,6 +22,8 @@ export type RevokeBlock =
   | 'withdrawal-waive'
   | 'withdrawal-recharged'
   | 'withdrawal-keep'
+  /** 刪課的課表更正少收（#3481，擁有者 12-30）：已經通知家長，不能收回 */
+  | 'schedule-fix'
   /** 班結束後決定的（#3404）：要改走班結束名單的「改決定」，直接撤回會少抵已經補收的 */
   | 'class-end';
 
@@ -36,6 +38,7 @@ export const REVOKE_BLOCK_MESSAGE: Record<Exclude<RevokeBlock, 'not-found'>, str
   'withdrawal-waive': '退班時減了帳單。要加回，請在上面的堂按〔補收〕',
   'withdrawal-recharged': '已加回帳單',
   'withdrawal-keep': '退班時決定照收',
+  'schedule-fix': '課表更正的少收已經通知家長，不能收回',
   'class-end': '班結束時的決定，要改請到班結束名單按〔改決定〕',
 };
 
@@ -113,6 +116,8 @@ export async function checkRevoke(
   }
   if (inv.rows[0]!.voided_at) return { block: 'voided' };
   if (a.revoked_at) return { block: 'already-revoked' };
+  // 課表更正的少收（含只有取消餐的那筆）不能撤回：家長已經收到「少收」，課之後加回來也由補習班吸收（擁有者 12-30）
+  if (a.reason === 'schedule_fix') return { block: 'schedule-fix' };
   // 決定不退（#3477 PR2）：沒有錢、明細、每堂紀錄，撤回只是回到待退清單；不看之後的退費、收款、退班
   if (a.reason === 'keep_overpaid') return { action: a };
   if (a.later) return { block: 'not-latest' };

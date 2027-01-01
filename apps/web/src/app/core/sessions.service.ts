@@ -136,6 +136,76 @@ export type MakeupAttendeesQuery =
  * 刻意沒有 `className`（候選依定義全同一個班）、沒有 `weekday`（前端有
  * `getDayLabel()`）、也沒有任何計數。
  */
+/** 刪除一堂被擋的原因（#3481，API `DeleteBlock`） */
+export type SessionDeleteBlock =
+  | 'started'
+  | 'taken'
+  | 'attendance'
+  | 'leave'
+  | 'checkin'
+  | 'trial'
+  | 'makeup'
+  | 'waiver'
+  | 'notified'
+  | 'class_end'
+  | 'class_log'
+  | 'undecided';
+
+/** 照堂數折算、刪了要當場少收的人（擁有者 12-30）：系統算的，財務只能改多（suggested ～ left），少收後不能收回 */
+export interface SessionFixRow {
+  enrollmentId: string;
+  studentId: string;
+  studentName: string;
+  invoiceId: string;
+  /** 期繳（寫「這期」） */
+  term: boolean;
+  /** 為什麼照堂數算（後端用開帳當時的起訖判）：中途加入、開帳時已排好上到哪天、其他；null＝開帳時上滿 */
+  reason: { kind: 'joined' } | { kind: 'leaving'; until: string } | { kind: 'other' } | null;
+  before: number;
+  after: number;
+  suggested: number;
+  left: number;
+  expected: { total: number; netPaid: number };
+}
+
+/** 那天有訂餐、沒有別的課的孩子：取消或保留 */
+export interface SessionFixMeal {
+  studentId: string;
+  name: string;
+  /** 已開進帳單：取消會改帳單金額 */
+  invoiced: boolean;
+  price: number;
+  invoiceId: string | null;
+}
+
+export interface SessionDeleteDecision {
+  rows: { enrollmentId: string; amount: number; expected: { total: number; netPaid: number } }[];
+  meals: { studentId: string; cancel: boolean }[];
+}
+
+export interface SessionDeleteCheck {
+  sessionId: string;
+  className: string;
+  sessionDate: string;
+  startTime: string;
+  endTime: string;
+  cancelled: boolean;
+  blocks: SessionDeleteBlock[];
+  undecided: number;
+  /** manual：那期學費系統算不出少收的學生（手動開、或同一期兩筆以上），請自己看 */
+  fix: {
+    rows: SessionFixRow[];
+    meals: SessionFixMeal[];
+    manual: { studentId: string; name: string; invoiceId: string }[];
+    /** 機構照堂數還是照天數折算（「其他同學的學費不用改」〔為什麼？〕照這個寫） */
+    basis: 'sessions' | 'days';
+    /** 這班的計費（月繳、期繳、不是免收的報名）：全月繳、全期繳、混著 */
+    billing: 'monthly' | 'period' | 'mixed';
+  };
+  /** 會通知家長與學生本人（課表更正）；已停課的不發 */
+  notifies: boolean;
+}
+
 export interface MakeupCandidate {
   id: string;
   sessionDate: string;
@@ -471,6 +541,24 @@ export class SessionsService {
 
   cancel(sessionId: string, reason?: string): Observable<{ success: boolean }> {
     return this.http.post<{ success: boolean }>(`${this.endpoint}/${sessionId}/cancel`, { reason });
+  }
+
+  /** 刪除一堂之前先看（#3481）：能不能刪、為什麼不能、開帳幾位、那天訂餐的人 */
+  deleteCheck(sessionId: string): Observable<SessionDeleteCheck> {
+    return this.http.get<SessionDeleteCheck>(`${this.endpoint}/${sessionId}/delete-check`);
+  }
+
+  /**
+   * 刪除一堂（排錯了，#3481）：通知課表更正、照堂數折算的少收、餐取消或保留。
+   * 擋的回 409 帶 `blocks`；名單或帳單變了 409 `FIX_STALE`；沒有課程管理＋財務管理 403 `DELETE_PERMISSION_REQUIRED`
+   */
+  deleteSession(
+    sessionId: string,
+    decision: SessionDeleteDecision,
+  ): Observable<{ success: boolean }> {
+    return this.http.delete<{ success: boolean }>(`${this.endpoint}/${sessionId}`, {
+      body: decision,
+    });
   }
 
   /** 這堂課可以補哪幾堂停課（同班、尚未被補過）。**不分頁** —— 消費端是下拉 */

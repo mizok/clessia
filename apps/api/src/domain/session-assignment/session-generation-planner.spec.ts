@@ -23,6 +23,7 @@ describe('buildSessionGenerationPlan', () => {
       ],
       existingKeys: new Set(),
       excludeDates: new Set(),
+      skippedDates: new Map(),
     });
 
     expect(plan.preview).toHaveLength(1);
@@ -52,6 +53,7 @@ describe('buildSessionGenerationPlan', () => {
       ],
       existingKeys: new Set(),
       excludeDates: new Set(),
+      skippedDates: new Map(),
     });
 
     expect(plan.toInsert).toHaveLength(0);
@@ -79,6 +81,7 @@ describe('buildSessionGenerationPlan', () => {
       ],
       existingKeys: new Set(['2026-02-02|18:00:00']),
       excludeDates: new Set(),
+      skippedDates: new Map(),
     });
 
     expect(plan.toInsert).toHaveLength(0);
@@ -118,6 +121,7 @@ describe('buildSessionGenerationPlan', () => {
         schedules,
         existingKeys: new Set(),
         excludeDates: new Set(),
+        skippedDates: new Map(),
       });
 
     it('生效日之前的日期不產生（生效日當天要產生）', () => {
@@ -136,5 +140,44 @@ describe('buildSessionGenerationPlan', () => {
         ['2026-02-16', 'new'],
       ]);
     });
+  });
+
+  it('這天刪過課（#3481）：沒課的時段不排、寫刪過幾點；有課的照舊算已存在；別天照排', () => {
+    const slot = (id: string, startTime: string) => ({
+      id,
+      weekday: 1,
+      startTime,
+      endTime: '21:00:00',
+      teacherId: 't1',
+      effectiveFrom: '2026-01-01',
+      effectiveTo: null,
+    });
+    const plan = buildSessionGenerationPlan({
+      orgId: 'org-1',
+      classId: 'class-1',
+      from: '2026-02-02',
+      to: '2026-02-09',
+      includeUnassigned: true,
+      schedules: [slot('a', '18:00:00'), slot('b', '20:00:00')],
+      existingKeys: new Set(['2026-02-02|20:00:00']),
+      excludeDates: new Set(),
+      skippedDates: new Map([['2026-02-02', '18:00']]),
+    });
+    const on = (d: string, t: string) =>
+      plan.preview.find((p) => p.sessionDate === d && p.startTime === t)!;
+    expect(on('2026-02-02', '18:00:00')).toMatchObject({
+      canCreate: false,
+      skipReason: 'deleted',
+      deletedStartTime: '18:00',
+    });
+    expect(on('2026-02-02', '20:00:00')).toMatchObject({
+      skipReason: 'exists',
+      deletedStartTime: null,
+    });
+    expect(plan.toInsert.map((r) => `${r.session_date} ${r.start_time}`)).toEqual([
+      '2026-02-09 18:00:00',
+      '2026-02-09 20:00:00',
+    ]);
+    expect(plan.summary).toMatchObject({ skippedDeleted: 1, skippedExisting: 1 });
   });
 });

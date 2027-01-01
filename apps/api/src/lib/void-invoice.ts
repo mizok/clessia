@@ -335,6 +335,7 @@ export interface ReplacedItem {
   readonly billingPeriodId: string | null;
   readonly note: string | null;
   readonly billedSessions: number | null;
+  readonly billedTotalSessions: number | null;
   readonly sessionCount: number | null;
 }
 
@@ -364,17 +365,26 @@ async function reopenInvoice(
   replace?: ReplacedItem,
 ) {
   const { orgId, userId, invoiceId, reason, today } = input;
-  // 少收、補收的明細照抄、不能改金額（#3434，擁有者 12-27：不重算）；沒勾堂的那筆也一起帶
-  const { rows: items } = await db.query<{
+  // 少收、補收的明細照抄、不能改金額（#3434，擁有者 12-27：不重算）；沒勾堂的那筆也一起帶。
+  // 刪課的課表更正少收（#3481）也照抄、不能改（不能撤回）；但改計費方式重算那班學費時不帶：
+  // 重算用的是刪課後的課表，那堂已經不在分母裡，再帶就少收兩次（reviewer3 二讀 2）
+  const { rows: all } = await db.query<{
     id: string;
     amount: number;
     enrollment_id: string | null;
     written: boolean;
+    schedule_fix: boolean;
   }>(
-    `select id, amount::int as amount, enrollment_id, waiver_role is not null as written
-       from public.invoice_items where invoice_id = $1 order by created_at, id`,
+    `select ii.id, ii.amount::int as amount, ii.enrollment_id,
+            (ii.waiver_role is not null or a.reason = 'schedule_fix') as written,
+            coalesce(a.reason = 'schedule_fix', false) as schedule_fix
+       from public.invoice_items ii
+       left join public.refund_actions a on a.id = ii.refund_action_id
+      where ii.invoice_id = $1 order by ii.created_at, ii.id`,
     [invoiceId],
   );
+  const repriced = replace ? all.find((i) => i.id === replace.itemId)?.enrollment_id : undefined;
+  const items = all.filter((i) => !(i.schedule_fix && repriced && i.enrollment_id === repriced));
   const known = new Set(items.filter((i) => !i.written).map((i) => i.id));
   const amountOf = (item: { id: string; amount: number }) =>
     item.id === replace?.itemId ? replace.amount : (amounts[item.id] ?? item.amount);
@@ -407,13 +417,13 @@ async function reopenInvoice(
       // 金額改過：原本的備註是舊金額的算法（「按 8/12 堂」），換成這次的原因
       `insert into public.invoice_items
          (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note,
-          billed_sessions, priced_at, refund_action_id, waiver_role, proof_action_id,
+          billed_sessions, billed_total_sessions, priced_at, refund_action_id, waiver_role, proof_action_id,
           suspended_session_ids,
           original_billing_period_id, original_period_month, original_period_label, moved_opens_on)
        select $2, ii.type, ii.enrollment_id, $3, ii.billing_period_id, ii.period_month,
               case when $4 then $5 else ii.note end,
               -- 堂數與開帳時間照抄第一張，改過金額也一樣（#3501）
-              ii.billed_sessions,
+              ii.billed_sessions, ii.billed_total_sessions,
               case when ii.type = 'tuition' then coalesce(ii.priced_at, i.created_at) end,
               ii.refund_action_id, ii.waiver_role, ii.proof_action_id,
               -- 金額改高＝停權那幾堂的錢又收了，當作沒扣（#3455）
@@ -479,8 +489,8 @@ async function insertReplaced(
   const { rows } = await db.query<{ id: string; enrollment_id: string }>(
     `insert into public.invoice_items
        (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note,
-        billed_sessions, priced_at)
-     select $2, $3::public.invoice_item_type, enrollment_id, $4, $5, $6, $7, $8,
+        billed_sessions, billed_total_sessions, priced_at)
+     select $2, $3::public.invoice_item_type, enrollment_id, $4, $5, $6, $7, $8, $9,
             case when $3::public.invoice_item_type = 'tuition' then now() end
        from public.invoice_items where id = $1
      returning id, enrollment_id`,
@@ -493,6 +503,7 @@ async function insertReplaced(
       item.periodMonth,
       item.note,
       item.billedSessions,
+      item.billedTotalSessions,
     ],
   );
   await db.query('delete from public.session_packs where invoice_item_id = $1 and org_id = $2', [

@@ -211,6 +211,10 @@ export interface SessionPreview {
   exists: boolean;
   /** 這格原本的課已經調到哪天（#3625）；沒調過＝null */
   movedTo: string | null;
+  /** 不能建的原因；`deleted`＝這天刪過課（#3481），預設不排，帶進 restoreDates 才排回來 */
+  skipReason: 'exists' | 'deleted' | 'no_teacher' | null;
+  /** 這天刪過的那堂幾點開始（`HH:MM`）；沒刪過＝null */
+  deletedStartTime: string | null;
 }
 
 export interface CheckConflictScheduleInput {
@@ -305,6 +309,8 @@ export interface GenerateSessionsResult {
   createdUnassigned: number;
   skippedExisting: number;
   skippedNoTeacher: number;
+  /** 這天刪過課、沒勾回來而沒排的堂數（#3481） */
+  skippedDeleted: number;
   totalPlanned: number;
 }
 
@@ -525,11 +531,14 @@ export class ClassesService {
     from: string,
     to: string,
     excludeDates?: string[],
+    /** 刪過課、這次勾回來要排的日子（#3481） */
+    restoreDates?: string[],
   ): Observable<GenerateSessionsResult> {
     return this.http.post<GenerateSessionsResult>(`${this.endpoint}/${classId}/sessions/generate`, {
       from,
       to,
       ...(excludeDates && excludeDates.length > 0 ? { excludeDates } : {}),
+      ...(restoreDates && restoreDates.length > 0 ? { restoreDates } : {}),
     });
   }
 

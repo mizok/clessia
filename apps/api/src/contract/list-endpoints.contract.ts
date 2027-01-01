@@ -185,6 +185,7 @@ const PARAMS: Record<string, string> = {
   '/api/sessions/{id}/makeup-candidates id': '{session}',
   '/api/sessions/{id}/makeup-attendees id': '{session}',
   '/api/sessions/{id}/attendees id': '{session}',
+  '/api/sessions/{id}/delete-check id': '{session}',
   '/api/students/{id} id': '{student}',
   '/api/students/{id}/attendance-days id': '{student}',
   '/api/leave-streaks/students/{id} id': '{student}',

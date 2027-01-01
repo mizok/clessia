@@ -25,6 +25,8 @@ export interface ParentInvoiceItem {
   isWithdrawal?: boolean;
   /** 沒上的課不收，減的那筆（#3455） */
   isWaived?: boolean;
+  /** 刪課的課表更正少收的那筆（#3481） */
+  isScheduleFix?: boolean;
 }
 
 export interface ParentPaymentRecord {

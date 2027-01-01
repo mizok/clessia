@@ -79,6 +79,7 @@ describe('itemTypeLabel', () => {
     expect(itemTypeLabel({ ...adjust, amount: 300 })).toBe('補收');
     expect(itemTypeLabel({ ...adjust, isWithdrawal: true })).toBe('退班');
     expect(itemTypeLabel({ ...adjust, isWaived: true })).toBe('沒上的課');
+    expect(itemTypeLabel({ ...adjust, isScheduleFix: true })).toBe('課表更正');
   });
 });
 

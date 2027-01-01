@@ -155,6 +155,7 @@ export function fakeBillingPool(opts: {
         notes,
         sessions,
         suspended,
+        totals,
       ] = params as [
         string,
         string[],
@@ -164,6 +165,7 @@ export function fakeBillingPool(opts: {
         Array<string | null>,
         Array<number | null>,
         Array<string | null>,
+        Array<number | null>,
       ];
       await run(
         opts.client.from('invoice_items')['insert']!(
@@ -178,6 +180,7 @@ export function fakeBillingPool(opts: {
             note: notes[i],
             suspended_session_ids: suspended[i],
             billed_sessions: sessions[i],
+            billed_total_sessions: totals[i],
           })),
         ),
       );

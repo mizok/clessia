@@ -6,7 +6,7 @@
  *
  * 「這項剩下的」＝原金額，扣掉指名扣它的：
  * - 退教材：扣 `refund_actions.invoice_item_id` 那一項（同班的學費不動）
- * - 少收與補收、有指名班的折扣：扣那一班的學費或堂數。同班有好幾個月時，查得到是哪堂的歸那堂**原本的日期**
+ * - 少收與補收、刪課的課表更正（`schedule_fix`，#3481）、有指名班的折扣：扣那一班的學費或堂數。同班有好幾個月時，查得到是哪堂的歸那堂**原本的日期**
  *   那個月，查不到的在那幾項間照比例
  * - 沒指名的（整張的折扣、退教材找不到是哪一項、指名的班在這張沒有學費）：不用另外扣，
  *   應繳已經少了，分的時候自然照比例
@@ -25,6 +25,8 @@ export interface ShareItem {
   readonly refundActionId: string | null;
   /** 退教材那筆負明細退的是哪一項 */
   readonly refundedItemId: string | null;
+  /** 退費動作的原因（`refund_actions.reason`）：`schedule_fix`＝刪課的課表更正 */
+  readonly refundReason: string | null;
 }
 
 export interface ShareInvoice {
@@ -54,8 +56,9 @@ export function paidByItem(invoice: ShareInvoice): Map<string, number> {
   const byClass = new Map<string, number>();
   for (const i of items) {
     if (left.has(i.id)) continue;
-    // 有退費動作、不是少收＝退教材：不能算到同班的學費上
-    if (i.refundActionId && !i.waiverRole) {
+    // 有退費動作、不是少收、不是課表更正＝退教材：不能算到同班的學費上。
+    // 課表更正（刪課少收，waiver_role 空）跟少收一樣扣自己那班（#3481）
+    if (i.refundActionId && !i.waiverRole && i.refundReason !== 'schedule_fix') {
       if (i.refundedItemId && left.has(i.refundedItemId)) take(i.refundedItemId, -i.amount);
     } else if (i.enrollmentId) {
       byClass.set(i.enrollmentId, (byClass.get(i.enrollmentId) ?? 0) - i.amount);
@@ -104,7 +107,7 @@ export async function readInvoiceShareInput(
                         'from', coalesce(ii.period_month, bp.start_date),
                         'to', coalesce((ii.period_month + interval '1 month - 1 day')::date, bp.end_date),
                         'waiverRole', ii.waiver_role, 'refundActionId', ii.refund_action_id,
-                        'refundedItemId', a.invoice_item_id) order by ii.created_at, ii.id)
+                        'refundedItemId', a.invoice_item_id, 'refundReason', a.reason) order by ii.created_at, ii.id)
                         from public.invoice_items ii
                         left join public.billing_periods bp on bp.id = ii.billing_period_id
                         left join public.refund_actions a

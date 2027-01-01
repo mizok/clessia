@@ -186,7 +186,12 @@ describe('SessionsPage', () => {
       ],
     }).compileComponents();
 
-    TestBed.inject(AuthService)['_permissions'].set(['view_reports']); // 看得到操作紀錄（#3394）
+    // 看得到操作紀錄（#3394）；刪除這堂要課程管理＋財務管理（#3705）
+    TestBed.inject(AuthService)['_permissions'].set([
+      'view_reports',
+      'manage_courses',
+      'manage_finance',
+    ]);
     fixture = TestBed.createComponent(SessionsPage);
     component = fixture.componentInstance;
     fixture.componentRef.setInput('page', {
@@ -1644,8 +1649,32 @@ describe('SessionsPage', () => {
       '指定為補課',
       '|',
       '停課',
+      '刪除這堂',
     ]);
+    expect(items.at(-2)!.danger).toBe(true);
     expect(items.at(-1)!.danger).toBe(true);
+  });
+
+  it('刪除這堂（#3481）：開始上課後就沒有這個入口，只能停課', () => {
+    const labels = (s: Partial<Session>) => menuFor(makeSession(s)).map((i) => i.label);
+    // 系統時間 2026-04-15 20:00（台北）
+    expect(labels({ sessionDate: '2026-04-15', startTime: '21:00' })).toContain('刪除這堂');
+    expect(labels({ sessionDate: '2026-04-15', startTime: '19:00' })).not.toContain('刪除這堂');
+    expect(labels({ sessionDate: '2026-04-01', status: 'cancelled' })).toContain('刪除這堂');
+  });
+
+  it('刪除這堂要課程管理＋財務管理兩個都有，少一個就不出現（不反灰；擁有者 12-31，#3705）', () => {
+    const labels = () =>
+      menuFor(makeSession({ sessionDate: '2026-04-15', startTime: '21:00' })).map((i) => i.label);
+    const perms = TestBed.inject(AuthService)['_permissions'];
+    perms.set(['manage_courses']);
+    expect(labels()).not.toContain('刪除這堂');
+    perms.set(['manage_finance']);
+    expect(labels()).not.toContain('刪除這堂');
+    perms.set(['manage_courses', 'manage_finance']);
+    expect(labels()).toContain('刪除這堂');
+    perms.set(['*']);
+    expect(labels()).toContain('刪除這堂');
   });
 
   describe('恢復上課（#2621 C-07／C-08）', () => {
@@ -1678,9 +1707,11 @@ describe('SessionsPage', () => {
         separator?: boolean;
       }>;
       expect(items.map((i) => i.label)).not.toContain('取消停課');
-      expect(items.at(-1)).toEqual(expect.objectContaining({ label: '恢復上課' }));
-      expect(items.at(-1)!.danger).toBeFalsy();
-      expect(items.at(-2)?.separator).toBe(true);
+      expect(items.at(-2)).toEqual(expect.objectContaining({ label: '恢復上課' }));
+      expect(items.at(-2)!.danger).toBeFalsy();
+      expect(items.at(-3)?.separator).toBe(true);
+      // #3481：最後是刪除（紅字）
+      expect(items.at(-1)).toEqual(expect.objectContaining({ label: '刪除這堂', danger: true }));
     });
 
     it('先問；按「不恢復」不送 API', () => {

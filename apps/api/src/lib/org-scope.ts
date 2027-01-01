@@ -60,6 +60,7 @@ export type OrgTable =
   | 'school_exams'
   | 'schools'
   | 'session_packs'
+  | 'session_skips'
   | 'session_waivers'
   | 'sessions'
   | 'staff'

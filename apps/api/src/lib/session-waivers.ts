@@ -251,7 +251,7 @@ export async function waivedOnInvoice(
 /**
  * 這班在這張帳單還剩的學費（少收的上限，擁有者 12-27「不超過這班在這張帳單剩下的學費」）：
  * 學費或堂數包＋跟著這班的折扣補收＋已經少收、補收的明細。沒指名班的折扣只在這張只有這班時算
- * （同 withdraw-settlement readInvoices）；教材、餐費、退教材寫的負明細不算。
+ * （同 withdraw-settlement readInvoices）；課表更正的少收也算（#3481）；教材、餐費、退教材寫的負明細不算。
  */
 export async function classFeeLeft(
   db: Queryable,
@@ -263,7 +263,10 @@ export async function classFeeLeft(
       where i.org_id = $1::uuid and ii.invoice_id = $2::uuid
         and ((ii.enrollment_id = $3::uuid
               and (ii.type in ('tuition', 'session_pack')
-                   or (ii.type = 'adjustment' and (ii.waiver_role is not null or ii.refund_action_id is null))))
+                   or (ii.type = 'adjustment' and (ii.waiver_role is not null or ii.refund_action_id is null
+                        -- 刪課的課表更正少收（#3481，reviewer3 二讀 1）：waiver_role 空、有 refund_action_id，也要扣
+                        or exists (select 1 from public.refund_actions a
+                                    where a.id = ii.refund_action_id and a.reason = 'schedule_fix')))))
           or (ii.enrollment_id is null and ii.type = 'adjustment'
               and ii.waiver_role is null and ii.refund_action_id is null
               and not exists (select 1 from public.invoice_items o

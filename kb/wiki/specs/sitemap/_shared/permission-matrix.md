@@ -25,7 +25,7 @@ updated: 2027-01-01
 
 <!-- api-levels:start -->
 
-管理端共 275 支（讀 108、寫 167），高級每一支都進得去。
+管理端共 277 支（讀 109、寫 168），高級每一支都進得去。
 
 ### 普通寫得進去的（其餘寫入一律 403）
 
@@ -141,6 +141,7 @@ updated: 2027-01-01
 - `GET /api/classes/:id/end-preview`
 - `GET /api/classes/:id/reopen-preview`
 - `GET /api/sessions/:id/makeup-attendees`
+- `GET /api/sessions/:id/delete-check`
 - `GET /api/sessions/:id/attendees`
 - `GET /api/enrollments/:id/withdrawal`
 - `GET /api/enrollments/:id/suspension`

@@ -21,6 +21,7 @@ const ROW: OverpaidRow = {
   netPaid: 2000,
   overpaid: 400,
   fromWithdrawal: false,
+  fromScheduleFix: false,
 };
 
 describe('OverpaidDialogComponent（#3477 PR2 待退清單）', () => {
@@ -146,6 +147,18 @@ describe('OverpaidDialogComponent（#3477 PR2 待退清單）', () => {
     await settle();
     expect(button('確定不退', other)).toBeDefined();
     expect(preview()).toBeUndefined();
+  });
+
+  it('刪課的課表更正造成的（#3481）：那列標「課表更正，已通知家長會退」，別的不標', async () => {
+    await open([
+      { ...ROW, fromScheduleFix: true },
+      { ...ROW, invoiceId: 'i2' },
+    ]);
+    const [fixed, other] = [...el().querySelectorAll('[data-invoice]')];
+    const tag = (row: Element) =>
+      row.querySelector('[data-testid="schedule-fix-tag"]')?.textContent?.trim();
+    expect(tag(fixed!)).toBe('課表更正，已通知家長會退');
+    expect(tag(other!)).toBeUndefined();
   });
 
   it('不退被擋（帳單剛被改過）：寫伺服器那句、重讀換成現在的數字', async () => {

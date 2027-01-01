@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 
 import { buildSessionGenerationPlan } from '../domain/session-assignment/session-generation-planner';
+import { sessionSkips } from './generation-existing';
 import type {
   SessionGenerationInsertRow,
   SessionGenerationSchedule,
@@ -352,15 +353,23 @@ async function unscheduledSessions(
     existing: string[];
   };
   const until = row.until && row.until > input.endDate ? row.until : input.endDate;
+  const from = nextDay(row.through ?? input.endDate);
   const planned = buildSessionGenerationPlan({
     orgId: input.orgId,
     classId: input.classId,
-    from: nextDay(row.through ?? input.endDate),
+    from,
     to: until,
     includeUnassigned: true,
     schedules: row.schedules,
     existingKeys: new Set(row.existing),
     excludeDates: new Set(),
+    // 只補「排到的那天」之後，刪過課的日子（#3481）都在那之前；照樣讀，跟其他入口一致
+    skippedDates: await sessionSkips(db, {
+      orgId: input.orgId,
+      classId: input.classId,
+      from,
+      to: until,
+    }),
   }).toInsert;
   const fill = planned.filter((s) => s.session_date > input.endDate);
   return {

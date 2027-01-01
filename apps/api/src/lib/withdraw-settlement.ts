@@ -27,6 +27,7 @@ import {
   billableCounts,
   billableSessions,
   billedSessionsOf,
+  billedTotalOf,
   forStudent,
   isOwnTrial,
   periodSessions,
@@ -109,6 +110,8 @@ export interface SettlementUnbilled {
    * 調課看實際那天；數不到（一堂都沒排）是 null
    */
   readonly billedSessions: number | null;
+  /** 開帳當時這段整班幾堂（`billed_total_sessions`，課表更正算比例用，#3481） */
+  readonly billedTotalSessions: number | null;
 }
 
 /** 這張還有沒有可以少收的：課都上過、之後也沒有堂的不問、照收（同前端 `canWaive`） */
@@ -660,28 +663,27 @@ export async function readUnbilled(
       classIds: [enrollment.class_id],
       period,
     });
-    const billedSessions = billedSessionsOf(
-      billableCounts(
-        billable.get(enrollment.class_id),
-        {
-          studentId: enrollment.student_id,
-          effectiveFrom: enrollment.billable_from,
-          effectiveTo: capped ? served : lastDay,
-          lastDayUntil: capped ? enrollment.last_day_until : lastDayUntil,
-          createdAt: new Date(enrollment.created_at).toISOString(),
-          classEndDate: enrollment.class_end,
-          classEnd: classEndAt(enrollment, capped ? served : lastDay),
-          others: enrollment.others,
-        },
-        period,
-      ),
+    const counts = billableCounts(
+      billable.get(enrollment.class_id),
+      {
+        studentId: enrollment.student_id,
+        effectiveFrom: enrollment.billable_from,
+        effectiveTo: capped ? served : lastDay,
+        lastDayUntil: capped ? enrollment.last_day_until : lastDayUntil,
+        createdAt: new Date(enrollment.created_at).toISOString(),
+        classEndDate: enrollment.class_end,
+        classEnd: classEndAt(enrollment, capped ? served : lastDay),
+        others: enrollment.others,
+      },
+      period,
     );
     out.push({
       periodMonth: c.periodMonth,
       billingPeriodId: c.billingPeriodId,
       periodName: c.periodName,
       usage: { used: usage.used, total: usage.total, unit: usage.unit },
-      billedSessions,
+      billedSessions: billedSessionsOf(counts),
+      billedTotalSessions: billedTotalOf(counts),
     });
   }
   return out;
@@ -1484,8 +1486,9 @@ export async function openUnbilled(
     );
     await db.query(
       `insert into public.invoice_items
-         (invoice_id, type, enrollment_id, amount, period_month, billing_period_id, note, billed_sessions, priced_at)
-       values ($1, 'tuition', $2, $3, $4, $5, $6, $7, now())`,
+         (invoice_id, type, enrollment_id, amount, period_month, billing_period_id, note, billed_sessions,
+          billed_total_sessions, priced_at)
+       values ($1, 'tuition', $2, $3, $4, $5, $6, $7, $8, now())`,
       [
         inv[0]!.id,
         enrollmentId,
@@ -1495,6 +1498,7 @@ export async function openUnbilled(
         // 原因不寫在明細：明細會印在給家長的繳費通知單上，原因只進操作紀錄（keep_note，#3477 二讀）
         `${prefix}${enrollment.class_name} ${period}`,
         u.billedSessions,
+        u.billedTotalSessions,
       ],
     );
     opened.push({

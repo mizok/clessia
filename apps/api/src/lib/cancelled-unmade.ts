@@ -1048,18 +1048,17 @@ async function writeRefundInTx(
       where org_id = $1 and id = any($2::uuid[]) order by session_date, id`,
     [orgId, row.sessionIds],
   );
-  const { rows: act } = await db.query<{ id: string }>(
-    `insert into public.refund_actions (org_id, invoice_id, enrollment_id, reason, payment_id, amount, note, created_by)
-     values ($1, $2, $3, 'sessions', null, 0, $4, $5) returning id`,
-    [orgId, row.invoiceId, row.enrollmentId, input.reason, userId],
-  );
-  const actionId = act[0]!.id;
-  const label = `停課沒補課退費（少收 ${row.amount.toLocaleString('en-US')} 元，${dates.map((d) => d.d).join('、')} 停課）`;
-  const { rows: it } = await db.query<{ id: string }>(
-    `insert into public.invoice_items (invoice_id, enrollment_id, type, amount, note, waiver_role, refund_action_id)
-     values ($1, $2, 'adjustment', $3, $4, 'waive', $5) returning id`,
-    [row.invoiceId, row.enrollmentId, -row.amount, label, actionId],
-  );
+  const { actionId, itemId } = await writeLowerInTx(db, {
+    orgId,
+    userId,
+    invoiceId: row.invoiceId,
+    enrollmentId: row.enrollmentId,
+    reason: 'sessions',
+    note: input.reason,
+    amount: row.amount,
+    label: `停課沒補課退費（少收 ${row.amount.toLocaleString('en-US')} 元，${dates.map((d) => d.d).join('、')} 停課）`,
+    waive: true,
+  });
   const shares = splitAmount(
     row.amount,
     dates.map(() => 1),
@@ -1077,7 +1076,7 @@ async function writeRefundInTx(
         d.id,
         shares[i],
         row.invoiceId,
-        it[0]!.id,
+        itemId,
         actionId,
         input.reason,
         userId,
@@ -1101,6 +1100,47 @@ export interface KeepUndoAudit {
   readonly note: string;
   /** 排到哪一堂補課（補課三條才有） */
   readonly makeupSessionId?: string | null;
+}
+
+/**
+ * 只減帳單、不記退款（錢不會自動退）的那一半：一筆退費動作＋一筆少收負明細（`amount` 0 時不寫明細）。
+ * 停課名單的退錢（再加每堂一列 `session_waivers`）與刪課的課表更正（#3481，不寫那一列）共用。
+ * `waive`：家長頁寫「沒上的課」；課表更正不帶，標題看 note（`invoiceItemLabel`）。
+ */
+export async function writeLowerInTx(
+  db: PoolClient,
+  input: {
+    readonly orgId: string;
+    readonly userId: string;
+    readonly invoiceId: string;
+    readonly enrollmentId: string | null;
+    readonly reason: 'sessions' | 'schedule_fix';
+    readonly note: string;
+    readonly amount: number;
+    readonly label: string;
+    readonly waive?: boolean;
+  },
+): Promise<{ actionId: string; itemId: string | null }> {
+  const { rows: act } = await db.query<{ id: string }>(
+    `insert into public.refund_actions (org_id, invoice_id, enrollment_id, reason, payment_id, amount, note, created_by)
+     values ($1, $2, $3, $4::public.refund_reason, null, 0, $5, $6) returning id`,
+    [input.orgId, input.invoiceId, input.enrollmentId, input.reason, input.note, input.userId],
+  );
+  const actionId = act[0]!.id;
+  if (input.amount <= 0) return { actionId, itemId: null };
+  const { rows: it } = await db.query<{ id: string }>(
+    `insert into public.invoice_items (invoice_id, enrollment_id, type, amount, note, waiver_role, refund_action_id)
+     values ($1, $2, 'adjustment', $3, $4, $5::public.waiver_item_role, $6) returning id`,
+    [
+      input.invoiceId,
+      input.enrollmentId,
+      -input.amount,
+      input.label,
+      input.waive ? 'waive' : null,
+      actionId,
+    ],
+  );
+  return { actionId, itemId: it[0]!.id };
 }
 
 /**

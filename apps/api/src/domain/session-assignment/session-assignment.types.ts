@@ -12,7 +12,7 @@ export interface SessionGenerationSchedule {
   readonly effectiveTo: string | null;
 }
 
-export type SessionPreviewSkipReason = 'exists' | 'no_teacher' | null;
+export type SessionPreviewSkipReason = 'exists' | 'deleted' | 'no_teacher' | null;
 
 export interface SessionGenerationPreviewItem {
   readonly sessionDate: string;
@@ -25,6 +25,8 @@ export interface SessionGenerationPreviewItem {
   readonly canCreate: boolean;
   readonly willBeUnassigned: boolean;
   readonly skipReason: SessionPreviewSkipReason;
+  /** 這天刪過的那堂幾點（`HH:MM`，#3481）；`skipReason` 是 `deleted` 才有 */
+  readonly deletedStartTime: string | null;
 }
 
 export interface SessionGenerationSummary {
@@ -32,6 +34,7 @@ export interface SessionGenerationSummary {
   readonly createdUnassigned: number;
   readonly skippedExisting: number;
   readonly skippedNoTeacher: number;
+  readonly skippedDeleted: number;
   readonly totalPlanned: number;
 }
 
@@ -58,6 +61,12 @@ export interface SessionGenerationPlanInput {
   readonly schedules: readonly SessionGenerationSchedule[];
   readonly existingKeys: ReadonlySet<string>;
   readonly excludeDates: ReadonlySet<string>;
+  /**
+   * 這班刪過課的日子 → 刪的那堂幾點（`session_skips`，#3481）。**必傳、不給預設值**：
+   * 新寫一個產生課堂的入口忘了讀它，刪掉的課就會長回來。比對只看日期（反方席審查 A）：
+   * 那天這個時段沒有課就不排；勾回來的日子由呼叫端先拿掉再傳進來。
+   */
+  readonly skippedDates: ReadonlyMap<string, string>;
 }
 
 export interface SessionGenerationPlanOutput {

@@ -6,6 +6,7 @@ import { INVOICE_SELECT, toInvoiceResponse, type InvoiceResponse } from '../../l
 import { isOpenInvoice } from '../../lib/invoice-status';
 import { remainingSessions } from '../../lib/session-pack';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
+import { SCHEDULE_FIX_NOTE } from '../../lib/session-delete-fix';
 import { WITHDRAW_NOTE } from '../../lib/withdraw-settlement';
 import { DbUuidSchema } from '../../lib/validation';
 import { waitUntilFrom } from '../../lib/wait-until';
@@ -47,6 +48,8 @@ const ParentInvoiceItemSchema = z
     isWithdrawal: z.boolean(),
     /** 沒上的課不收，減的那筆（#3455）：畫面寫「沒上的課」不寫「折扣」 */
     isWaived: z.boolean(),
+    /** 刪課的課表更正少收的那筆（#3481）：畫面寫「課表更正」，不寫「沒上的課」 */
+    isScheduleFix: z.boolean(),
   })
   .openapi('ParentInvoiceItem');
 
@@ -231,6 +234,7 @@ function toParentInvoice(
       movedFrom: item.movedFrom,
       isWithdrawal: item.type === 'adjustment' && !!item.note?.startsWith(WITHDRAW_NOTE),
       isWaived: item.waiverRole === 'waive',
+      isScheduleFix: item.type === 'adjustment' && !!item.note?.startsWith(SCHEDULE_FIX_NOTE),
     })),
     payments: invoice.payments.map((payment) => ({
       id: payment.id,

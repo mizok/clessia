@@ -294,7 +294,15 @@ async function planReissue(
   if (priced.status === 'no-billing-period') return priced;
   if (priced.status !== 'ok') return priced.status;
   if (priced.amount === 0 && !note) return 'note-required' as const;
-  const newTotal = old.total - old.amount + priced.amount;
+  // 這班的課表更正少收（#3481）不帶到新單：重算用刪課後的課表，那堂已經不在了（reissueInvoice 同一條）
+  const { rows: fixes } = await db.query<{ n: number }>(
+    `select coalesce(sum(-ii.amount), 0)::int as n
+       from public.invoice_items ii join public.refund_actions a on a.id = ii.refund_action_id
+      where ii.invoice_id = $1::uuid and ii.enrollment_id = $2::uuid and a.reason = 'schedule_fix'`,
+    [old.invoice_id, input.enrollmentId],
+  );
+  const scheduleFixed = fixes[0]!.n;
+  const newTotal = old.total - old.amount + priced.amount + scheduleFixed;
   if (newTotal < 0) return 'negative-total' as const;
   // 這班已經少收的照抄到新單（#3434），新學費要夠減；試算就擋，不等存檔
   const left = await classFeeLeft(db, {
@@ -302,7 +310,7 @@ async function planReissue(
     invoiceId: old.invoice_id,
     enrollmentId: input.enrollmentId,
   });
-  if (left - old.amount + priced.amount < 0) return 'negative-total' as const;
+  if (left + scheduleFixed - old.amount + priced.amount < 0) return 'negative-total' as const;
   const itemNote = priced.amount === 0 ? note : priced.note;
   return {
     itemId: old.id,
@@ -313,6 +321,7 @@ async function planReissue(
       billingPeriodId: priced.billingPeriodId,
       note: itemNote,
       billedSessions: priced.billedSessions,
+      billedTotalSessions: priced.billedTotalSessions,
       sessionCount,
     },
     summary: {

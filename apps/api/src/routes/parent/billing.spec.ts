@@ -253,6 +253,8 @@ describe('GET /api/me/billing', () => {
         // 班延期改過期的（#3529）
         'movedFrom',
         'isWithdrawal',
+        // 刪課的課表更正少收（#3481）：認得出來，備註本身不給
+        'isScheduleFix',
         'periodMonth',
         'type',
       ].sort(),
@@ -262,6 +264,7 @@ describe('GET /api/me/billing', () => {
     // 退班減的那筆認得出來，備註本身不給（#3300）
     expect(items.map((i) => i['isWithdrawal'])).toEqual([false, true, false, false]);
     expect(items.map((i) => i['isWaived'])).toEqual([false, false, false, true]);
+    expect(items.map((i) => i['isScheduleFix'])).toEqual([false, false, false, false]);
   });
 
   // ④：試聽單的明細沒有報名、note 不外流 → 班名從試聽申請反查（申請連著的那張單才有）
@@ -686,6 +689,7 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
           waiverRole: x['waiver_role'] ?? null,
           refundActionId: null,
           refundedItemId: null,
+          refundReason: null,
         })),
         waived: [],
       }));

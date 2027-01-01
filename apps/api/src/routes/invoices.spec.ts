@@ -541,9 +541,33 @@ describe('試聽明細不能手動加刪', () => {
   it('二讀 4：有少收的那班，刪學費會讓那班應收變負：409 WAIVED_CLASS，沒有刪；夠減的照刪', async () => {
     const drop = async (waive: number) => {
       const rows = [
-        { id: ITEM77, type: 'tuition', amount: 3000, enrollment_id: 'e1', waiver_role: null, refund_action_id: null, enrollments: { status: 'active' } },
-        { id: 'w', type: 'adjustment', amount: -waive, enrollment_id: 'e1', waiver_role: 'waive', refund_action_id: 'a1', enrollments: { status: 'active' } },
-        { id: 't2', type: 'tuition', amount: 1000, enrollment_id: 'e1', waiver_role: null, refund_action_id: null, enrollments: { status: 'active' } },
+        {
+          id: ITEM77,
+          type: 'tuition',
+          amount: 3000,
+          enrollment_id: 'e1',
+          waiver_role: null,
+          refund_action_id: null,
+          enrollments: { status: 'active' },
+        },
+        {
+          id: 'w',
+          type: 'adjustment',
+          amount: -waive,
+          enrollment_id: 'e1',
+          waiver_role: 'waive',
+          refund_action_id: 'a1',
+          enrollments: { status: 'active' },
+        },
+        {
+          id: 't2',
+          type: 'tuition',
+          amount: 1000,
+          enrollment_id: 'e1',
+          waiver_role: null,
+          refund_action_id: null,
+          enrollments: { status: 'active' },
+        },
       ];
       const fake = chainFake((chain) =>
         chain.table === 'invoices'
@@ -566,6 +590,57 @@ describe('試聽明細不能手動加刪', () => {
     // 3,000＋1,000 學費、少收 1,500：刪 3,000 剩 1,000 − 1,500 < 0
     expect(await drop(1500)).toEqual({ status: 409, code: 'WAIVED_CLASS', deleted: 0 });
     expect(await drop(1000)).toMatchObject({ status: 200, deleted: 1 });
+  });
+
+  it('課表更正的少收也算（#3481）：學費 1,333、課表更正 −208，刪學費：409 WAIVED_CLASS、沒有刪；訊息不叫人撤回', async () => {
+    const drop = async (reason: string) => {
+      const rows = [
+        {
+          id: ITEM77,
+          type: 'tuition',
+          amount: 1333,
+          enrollment_id: 'e1',
+          waiver_role: null,
+          refund_action_id: null,
+          enrollments: { status: 'active' },
+          refund_actions: null,
+        },
+        {
+          id: 'fix',
+          type: 'adjustment',
+          amount: -208,
+          enrollment_id: 'e1',
+          waiver_role: null,
+          refund_action_id: 'a1',
+          enrollments: { status: 'active' },
+          refund_actions: { reason },
+        },
+      ];
+      const fake = chainFake((chain) =>
+        chain.table === 'invoices'
+          ? { data: voidableRow({ invoice_items: rows }) }
+          : chain.table === 'invoice_items'
+            ? { data: { type: 'tuition', waiver_role: null, refund_action_id: null } }
+            : chain.table === 'refund_actions'
+              ? { data: [] }
+              : {},
+      );
+      const res = await appWith(fake.client).request(`/${VOID_ID}/items/${ITEM77}`, {
+        method: 'DELETE',
+      });
+      const body = (await res.json()) as { code?: string; error?: string };
+      return {
+        status: res.status,
+        code: body.code,
+        error: body.error,
+        deleted: fake.chains.filter((c) => fake.has(c, 'delete')).length,
+      };
+    };
+    const fix = await drop('schedule_fix');
+    expect(fix).toMatchObject({ status: 409, code: 'WAIVED_CLASS', deleted: 0 });
+    expect(fix.error).toContain('作廢這張帳單');
+    // 退教材寫的負明細照舊不算：剩 0，照刪
+    expect(await drop('item')).toMatchObject({ status: 200, deleted: 1 });
   });
 
   it('新增明細帶 type trial：400（不收）', async () => {

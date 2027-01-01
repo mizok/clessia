@@ -55,6 +55,7 @@ const ACTION_MAP: Record<string, ActionConfig> = {
   update_schedule: { label: '編輯時段' },
   delete_schedule: { label: '刪除時段' },
   cancel_session: { label: '停課' },
+  delete_session: { label: '刪除課堂' },
   substitute_teacher: { label: '代課' },
   reschedule_session: { label: '調課' },
   add_item: { label: '新增項目' },

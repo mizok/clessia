@@ -315,7 +315,9 @@ const SessionPreviewSchema = z
     exists: z.boolean(),
     canCreate: z.boolean(),
     willBeUnassigned: z.boolean(),
-    skipReason: z.enum(['exists', 'no_teacher']).nullable(),
+    skipReason: z.enum(['exists', 'deleted', 'no_teacher']).nullable(),
+    /** 這天刪過的那堂幾點（#3481）；`skipReason` 是 `deleted` 才有 */
+    deletedStartTime: z.string().nullable(),
     /** 這格原本的課已經調到哪天（#3625）；沒調過＝null */
     movedTo: z.string().nullable(),
   })
@@ -388,6 +390,7 @@ const GenerateSessionsResponseSchema = z.object({
   createdUnassigned: z.number(),
   skippedExisting: z.number(),
   skippedNoTeacher: z.number(),
+  skippedDeleted: z.number(),
   totalPlanned: z.number(),
 });
 
@@ -2316,6 +2319,7 @@ app.openapi(
         effectiveTo: (schedule.effective_to as string | null) ?? null,
       })),
       existingKeys: existing.keys,
+      skippedDates: existing.skipped,
       excludeDates: excludeSet,
     });
 
@@ -2466,6 +2470,8 @@ app.openapi(
               from: z.string().date(),
               to: z.string().date(),
               excludeDates: z.array(z.string().date()).optional(),
+              /** 刪過課、行政在預覽勾回來的日子（#3481）；不給＝刪過的都不排 */
+              restoreDates: z.array(z.string().date()).optional(),
               includeUnassigned: z.boolean().optional(),
             }),
           },
@@ -2501,7 +2507,7 @@ app.openapi(
     const orgId = c.get('orgId');
     const userId = c.get('userId');
     const { id } = c.req.valid('param');
-    const { from, to, excludeDates, includeUnassigned } = c.req.valid('json');
+    const { from, to, excludeDates, restoreDates, includeUnassigned } = c.req.valid('json');
 
     const fromDate = new Date(from);
     const toDate = new Date(to);
@@ -2564,6 +2570,7 @@ app.openapi(
           createdUnassigned: 0,
           skippedExisting: 0,
           skippedNoTeacher: 0,
+          skippedDeleted: 0,
           totalPlanned: 0,
         },
         200,
@@ -2592,6 +2599,8 @@ app.openapi(
         effectiveTo: (schedule.effective_to as string | null) ?? null,
       })),
       existingKeys: existing.keys,
+      // 勾回來的日子照常排（刪過的紀錄不刪：之後「已經有課」先判斷）
+      skippedDates: restorable(existing.skipped, restoreDates),
       excludeDates: excludeSet,
     });
 
@@ -2691,6 +2700,7 @@ app.openapi(
         createdUnassigned,
         skippedExisting: plan.summary.skippedExisting + raceConditionSkipped,
         skippedNoTeacher: plan.summary.skippedNoTeacher,
+        skippedDeleted: plan.summary.skippedDeleted,
         totalPlanned: plan.summary.totalPlanned,
       },
       200,
@@ -3914,3 +3924,14 @@ app.openapi(
 );
 
 export default app;
+
+/** 刪過課的日子拿掉勾回來的那幾天（#3481） */
+function restorable(
+  skipped: ReadonlyMap<string, string>,
+  restore: readonly string[] | undefined,
+): ReadonlyMap<string, string> {
+  if (!restore?.length) return skipped;
+  const out = new Map(skipped);
+  for (const d of restore) out.delete(d);
+  return out;
+}

@@ -473,7 +473,7 @@ export async function retryParentNotice(
 const NOT_PUSHED: ReadonlySet<ScheduleNoticeKind> = new Set(['substitute', 'assign_teacher']);
 
 /** 這一則跳不跳手機、晚上照不照跳。`slots` 是那幾堂現在與原本的時段 */
-function pushFor(changeType: ScheduleNoticeKind, slots: readonly SessionSlot[], now: Date) {
+export function pushFor(changeType: ScheduleNoticeKind, slots: readonly SessionSlot[], now: Date) {
   const skipped = (error: string) => ({ status: 'skipped', error, night: false });
   if (NOT_PUSHED.has(changeType)) return skipped('KIND_PUSH_DISABLED');
   // 已經上完的課事後才改紀錄：不跳。調課看原本與新的，有一邊還沒上完就跳

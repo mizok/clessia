@@ -39,8 +39,10 @@ export function itemTypeLabel(item: {
   amount: number;
   isWithdrawal?: boolean;
   isWaived?: boolean;
+  isScheduleFix?: boolean;
 }): string {
   if (item.isWithdrawal) return '退班';
+  if (item.isScheduleFix) return '課表更正';
   if (item.isWaived) return '沒上的課';
   if (item.type === 'adjustment') return item.amount < 0 ? '折扣' : '補收';
   return INVOICE_ITEM_TYPE_LABELS[item.type];

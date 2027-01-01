@@ -160,6 +160,7 @@ describe('planTuitionItems', () => {
       amount: 1500,
       note: '依剩餘堂數折算：3 月 4 堂中上 2 堂，3,000 × 2 ÷ 4 ＝ 1,500',
       billedSessions: 2,
+      billedTotalSessions: 4,
     });
   });
 
@@ -298,6 +299,7 @@ describe('planTuitionItems', () => {
         amount: 0,
         note: '老闆親戚，免學費',
         billedSessions: null,
+        billedTotalSessions: null,
         suspendedSessionIds: null,
       },
       {
@@ -307,6 +309,7 @@ describe('planTuitionItems', () => {
         amount: 0,
         note: '清寒',
         billedSessions: null,
+        billedTotalSessions: null,
         suspendedSessionIds: null,
       },
     ]);
@@ -335,6 +338,7 @@ describe('planBills（一張帳單只屬於一間分校，#3298）', () => {
     note: null,
     suspendedSessionIds: null,
     billedSessions: null,
+    billedTotalSessions: null,
   });
 
   it('同校兩班併成一張；跨校每校各一張；餐費進訂餐的那一校', () => {

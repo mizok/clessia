@@ -536,6 +536,8 @@ const BASIC_CANNOT_READ = [
   'GET /api/classes/:id/end-preview',
   'GET /api/classes/:id/reopen-preview',
   'GET /api/sessions/:id/makeup-attendees',
+  // 刪課預覽要課程管理＋財務管理（路由裡擋，#3481）
+  'GET /api/sessions/:id/delete-check',
   'GET /api/sessions/:id/attendees',
   'GET /api/enrollments/:id/withdrawal',
   'GET /api/enrollments/:id/suspension',
