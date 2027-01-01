@@ -198,15 +198,19 @@ describe('BatchPaymentDialogComponent（#2651 N-9）', () => {
     c.save();
     render();
     // 收據開新視窗印：替身記下每次印的是哪一份（那份的收據號）
-    const printed = { calls: [] as number[], allow: true };
+    const printed = { calls: [] as number[], remind: [] as unknown[], allow: true };
     const spy = vi.spyOn(ReceiptPrintComponent.prototype, 'print').mockImplementation(function (
       this: ReceiptPrintComponent,
+      remind?: boolean,
     ) {
+      printed.remind.push(remind);
       printed.calls.push((this as unknown as { receiptNo: () => number }).receiptNo());
       return printed.allow;
     });
     button('列印收據')!.click();
     expect(printed.calls).toEqual([101, 102, 103]);
+    // 分校資料沒填的提示只要一次（#3506）
+    expect(printed.remind).toEqual([true, false, false]);
     expect(add).not.toHaveBeenCalled();
 
     // 第一張就被擋：不再一直開，提示一次

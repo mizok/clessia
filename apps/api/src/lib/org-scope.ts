@@ -55,6 +55,7 @@ export type OrgTable =
   | 'receipt_counters'
   | 'renewal_requests'
   | 'refund_actions'
+  | 'refund_terms_versions'
   | 'schedule_changes'
   | 'school_calendar_events'
   | 'school_exams'

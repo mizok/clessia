@@ -12,6 +12,8 @@ import {
   paymentWriteFailedToast,
   parentReportBlock,
   parentReportLine,
+  periodSpan,
+  periodText,
   pendingClassesNote,
   voidedToast,
 } from './payments.util';
@@ -409,5 +411,24 @@ describe('voidedToast（#3296）', () => {
   });
   it('單純作廢照舊', () => {
     expect(voidedToast({ data, reopened: null, choice: null }).summary).toBe('帳單已作廢');
+  });
+});
+
+describe('收據的修業期間（#3506）', () => {
+  const p = (from: string, to: string | null) => ({ itemId: 'i', from, to });
+
+  it('一筆：起訖；沒有結束日寫「起」', () => {
+    expect(periodText(p('2026-10-05', '2026-10-31'))).toBe('10/5–10/31');
+    expect(periodText(p('2026-10-05', null))).toBe('10/5 起');
+  });
+
+  it('整張：最早到最晚；有一筆沒有結束日就只寫「起」；沒有學費是 null', () => {
+    expect(periodSpan([p('2026-10-05', '2026-12-31'), p('2026-10-01', '2026-10-31')])).toBe(
+      '2026-10-01 至 2026-12-31',
+    );
+    expect(periodSpan([p('2026-10-05', '2026-12-31'), p('2026-10-01', null)])).toBe(
+      '2026-10-01 起',
+    );
+    expect(periodSpan([])).toBeNull();
   });
 });

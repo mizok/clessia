@@ -211,6 +211,7 @@ const PARAMS: Record<string, string> = {
   // #2962 第 6 列：學生檔案帳單章（清單＋同一份加總的摘要）
   '/api/invoices/student/{studentId} studentId': '{student}',
   '/api/invoices/{id}/meal-records id': '{invoice}',
+  '/api/invoices/{id}/receipt id': '{invoice}',
   '/api/invoices/{id}/void-preview id': '{invoice}',
   '/api/invoices/{id}/refund-options id': '{invoice}',
   // #3505：beforeAll 插的那筆 1 元退費

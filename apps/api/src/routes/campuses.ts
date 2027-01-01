@@ -25,6 +25,10 @@ const CampusSchema = z
     name: z.string(),
     address: z.string().nullable(),
     phone: z.string().nullable(),
+    /** 立案名稱（#3506），印在收據抬頭。null = 沒填，印機構名稱 */
+    legalName: z.string().nullable(),
+    /** 立案證號（#3506）。null = 沒填 */
+    licenseNo: z.string().nullable(),
     /** 營業時間（櫃台時間），單行自由文字（#2677）。null = 沒填 */
     businessHours: z.string().nullable(),
     isActive: z.boolean(),
@@ -66,11 +70,27 @@ const BusinessHoursInput = z
   .optional()
   .openapi({ description: '營業時間（櫃台時間），單行自由文字' });
 
+/** 立案證書上的全名與證號（#3506）；各縣市格式不同，不驗格式。空白視同沒填 */
+const LegalNameInput = z
+  .string()
+  .max(100)
+  .nullable()
+  .optional()
+  .openapi({ description: '立案名稱' });
+const LicenseNoInput = z
+  .string()
+  .max(100)
+  .nullable()
+  .optional()
+  .openapi({ description: '立案證號' });
+
 const CreateCampusSchema = z
   .object({
     name: z.string().min(1).max(100).openapi({ description: '分校名稱', example: '台北信義校' }),
     address: z.string().max(255).nullable().optional().openapi({ description: '分校地址' }),
     phone: z.string().max(30).nullable().optional().openapi({ description: '分校電話' }),
+    legalName: LegalNameInput,
+    licenseNo: LicenseNoInput,
     businessHours: BusinessHoursInput,
     isActive: z.boolean().optional().openapi({ description: '是否啟用' }),
     /** 要 `manage_org_settings`；不帶＝日到班（DB 預設，#976）。之後要換走 `/attendance-mode`（#3493） */
@@ -85,6 +105,8 @@ const UpdateCampusSchema = z
     name: z.string().min(1).max(100).optional(),
     address: z.string().max(255).nullable().optional(),
     phone: z.string().max(30).nullable().optional(),
+    legalName: LegalNameInput,
+    licenseNo: LicenseNoInput,
     businessHours: BusinessHoursInput,
     isActive: z.boolean().optional(),
     /** null／空白 = 改回沿用機構預設。要 `manage_finance`（跟機構預設同一個門檻，#1073） */
@@ -142,7 +164,7 @@ const QueryParamsSchema = z.object({
 // Helper function to map DB row to Campus
 // ============================================================
 
-function normalizeBusinessHours(value: unknown): string | null {
+function trimToNull(value: unknown): string | null {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 }
 
@@ -161,7 +183,9 @@ function mapCampus(row: Record<string, unknown>, supabaseUrl: string, finance: b
     name: row['name'] as string,
     address: row['address'] as string | null,
     phone: row['phone'] as string | null,
-    businessHours: normalizeBusinessHours(row['business_hours']),
+    legalName: trimToNull(row['legal_name']),
+    licenseNo: trimToNull(row['license_no']),
+    businessHours: trimToNull(row['business_hours']),
     isActive: row['is_active'] as boolean,
     attendanceMode: modeOfRow(row),
     paymentInfo: finance ? normalizePaymentInfo(row['payment_info']) : null,
@@ -463,7 +487,9 @@ app.openapi(createCampusRoute, async (c) => {
     name: body.name,
     address: body.address || null,
     phone: body.phone || null,
-    business_hours: normalizeBusinessHours(body.businessHours),
+    legal_name: trimToNull(body.legalName),
+    license_no: trimToNull(body.licenseNo),
+    business_hours: trimToNull(body.businessHours),
   };
 
   if (body.isActive !== undefined) {
@@ -510,6 +536,8 @@ app.openapi(createCampusRoute, async (c) => {
         name: data.name,
         address: data.address,
         phone: data.phone,
+        legal_name: data.legal_name,
+        license_no: data.license_no,
         business_hours: data.business_hours,
         is_active: data.is_active,
         attendance_mode: modeOfRow(data),
@@ -586,8 +614,10 @@ app.openapi(updateRoute, async (c) => {
   if (body.name !== undefined) updateData['name'] = body.name;
   if (body.address !== undefined) updateData['address'] = body.address;
   if (body.phone !== undefined) updateData['phone'] = body.phone;
+  if (body.legalName !== undefined) updateData['legal_name'] = trimToNull(body.legalName);
+  if (body.licenseNo !== undefined) updateData['license_no'] = trimToNull(body.licenseNo);
   if (body.businessHours !== undefined) {
-    updateData['business_hours'] = normalizeBusinessHours(body.businessHours);
+    updateData['business_hours'] = trimToNull(body.businessHours);
   }
   if (body.isActive !== undefined) updateData['is_active'] = body.isActive;
 

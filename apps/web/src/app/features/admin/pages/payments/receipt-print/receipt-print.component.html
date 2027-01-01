@@ -1,20 +1,53 @@
 <div #area class="print-doc">
+  @if (info(); as i) {
+    <app-print-header [header]="i.header" />
+  }
   <h1 class="print-doc__title">收據</h1>
   <p class="print-doc__subtitle">收據編號 {{ receiptNo() ?? '—' }}</p>
 
   <dl class="print-doc__meta">
     <dt>學生</dt>
     <dd>{{ invoice().studentName ?? '—' }}</dd>
+    @if (invoice().invoiceNo) {
+      <dt>帳單編號</dt>
+      <dd>{{ invoice().invoiceNo }}</dd>
+    }
     <dt>開立日期</dt>
     <dd>{{ invoice().issuedAt }}</dd>
+    @if (span(); as s) {
+      <dt>修業期間</dt>
+      <dd>{{ s }}</dd>
+    }
   </dl>
 
   <table class="print-doc__table">
     <thead>
       <tr>
+        <th>項目</th>
+        <th>說明</th>
+        <th class="print-doc__amount">金額</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (item of invoice().items; track item.id) {
+        <tr>
+          <td>{{ invoiceItemLabel(item) }}</td>
+          <td>{{ describe(item) }}</td>
+          <td class="print-doc__amount">{{ signedAmount(item.amount) }}</td>
+        </tr>
+      }
+    </tbody>
+  </table>
+  <p class="print-doc__total">總額 {{ invoice().total | number }} 元</p>
+
+  <!-- 分次繳：每筆寫自己的收據號，第二張才不會看起來又收了一次全額（#3506） -->
+  <h2 class="print-doc__section">收款</h2>
+  <table class="print-doc__table">
+    <thead>
+      <tr>
         <th>日期</th>
         <th>方式</th>
-        <th>備註</th>
+        <th>收據編號</th>
         <th class="print-doc__amount">金額</th>
       </tr>
     </thead>
@@ -26,22 +59,30 @@
             {{ PAYMENT_METHOD_LABELS[payment.method]
             }}{{ payment.kind === 'refund' ? '（退費）' : '' }}
           </td>
-          <td>{{ payment.note ?? '' }}</td>
+          <td>{{ payment.kind === 'refund' ? '退費證明 ' : '' }}{{ payment.receiptNo ?? '—' }}</td>
           <td class="print-doc__amount">
-            {{ payment.kind === 'refund' ? '−' : '' }}{{ payment.amount | number }}
+            {{ signedAmount(payment.kind === 'refund' ? -payment.amount : payment.amount) }}
           </td>
         </tr>
       }
     </tbody>
   </table>
 
-  <p class="print-doc__total">實收合計 {{ invoice().netPaid | number }} 元</p>
+  <p class="print-doc__total">實收合計 {{ signedAmount(invoice().netPaid) }} 元</p>
   @if (outstandingAmount() > 0) {
     <p class="print-doc__note">本張帳單尚欠 {{ outstandingAmount() | number }} 元。</p>
   }
 
+  @if (info(); as i) {
+    <!-- 寫哪天收款時適用：之後改了規定，櫃檯才知道這張為什麼跟現在的不同 -->
+    <h2 class="print-doc__section">
+      退費規定{{ i.refundTerms.paidAt ? '（' + i.refundTerms.paidAt + ' 收款時適用）' : '' }}
+    </h2>
+    <p class="print-doc__terms">{{ i.refundTerms.text }}</p>
+  }
+
   <div class="print-doc__sign">
     <span>經手人：＿＿＿＿＿＿＿＿＿</span>
-    <span>日期：{{ today() }}</span>
+    <span>列印日期：{{ today() }}</span>
   </div>
 </div>

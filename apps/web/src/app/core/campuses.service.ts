@@ -25,6 +25,10 @@ export interface Campus {
   name: string;
   address: string | null;
   phone: string | null;
+  /** 立案名稱（#3506），印在收據抬頭。null = 沒填，印機構名稱 */
+  legalName: string | null;
+  /** 立案證號（#3506） */
+  licenseNo: string | null;
   /** 營業時間（櫃台時間），單行自由文字（#2677）。null = 沒填 */
   businessHours: string | null;
   isActive: boolean;
@@ -83,6 +87,8 @@ export interface CreateCampusInput {
   name: string;
   address?: string | null;
   phone?: string | null;
+  legalName?: string | null;
+  licenseNo?: string | null;
   businessHours?: string | null;
   isActive?: boolean;
   /** 要 `manage_org_settings`，沒有的人不要送這個 key。之後要換走 `changeAttendanceMode` */
@@ -95,6 +101,8 @@ export interface UpdateCampusInput {
   name?: string;
   address?: string | null;
   phone?: string | null;
+  legalName?: string | null;
+  licenseNo?: string | null;
   businessHours?: string | null;
   isActive?: boolean;
   /** null／空白 = 改回沿用機構預設。要 `manage_finance`，沒有的人不要送這個 key */

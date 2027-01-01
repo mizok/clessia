@@ -1,13 +1,6 @@
 <div #area class="print-doc">
   @if (proof(); as p) {
-    <div class="print-doc__header">
-      <strong>{{ p.orgName }}</strong>
-      @if (p.campus; as c) {
-        <div>
-          {{ c.name }}{{ c.address ? '　' + c.address : '' }}{{ c.phone ? '　' + c.phone : '' }}
-        </div>
-      }
-    </div>
+    <app-print-header [header]="p.header" />
     <h1 class="print-doc__title">退費證明 第 {{ p.receiptNo }} 號</h1>
     <p class="print-doc__subtitle">
       @if (reprint()) {

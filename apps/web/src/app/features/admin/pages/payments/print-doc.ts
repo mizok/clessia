@@ -62,6 +62,7 @@ const PRINT_STYLES = `
   .print-doc__section { font-size: 14px; font-weight: 700; margin: 28px 0 8px; }
   .print-doc__subtotal { font-size: 13px; font-weight: 600; text-align: right; margin-top: 8px; }
   .print-doc__note { font-size: 12px; color: #71717a; margin-top: 24px; }
+  .print-doc__terms { font-size: 12px; line-height: 1.7; margin: 0; white-space: pre-line; }
   .print-doc__sign { margin-top: 48px; font-size: 13px; display: flex; justify-content: space-between; }
   .print-doc__header { font-size: 13px; line-height: 1.7; margin-bottom: 16px; }
   .print-doc__lines { font-size: 13px; line-height: 1.9; margin: 0 0 16px; padding-left: 20px; }

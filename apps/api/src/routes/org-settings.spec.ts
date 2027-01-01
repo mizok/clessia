@@ -1,6 +1,13 @@
 import { Hono } from 'hono';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import orgSettingsRoute, { toOrgSettingsResponse, touchesFinanceSettings } from './org-settings';
+
+/** 退費規定一版都沒有（#3506）：回應會讀這張表 */
+const NO_TERMS = {
+  select: () => ({
+    eq: () => ({ order: () => ({ limit: () => Promise.resolve({ data: [], error: null }) }) }),
+  }),
+};
 
 /**
  * `PATCH /api/org/settings` 的准入。
@@ -319,6 +326,7 @@ describe('PATCH /settings 的稽核紀錄（#828）', () => {
             }),
           };
         }
+        if (table === 'refund_terms_versions') return NO_TERMS;
         // `logAudit` 先查 profiles 再寫 audit_logs —— 缺任何一個它就靜默失敗
         if (table === 'profiles') {
           return {
@@ -464,6 +472,7 @@ function appWith(
           }),
         };
       }
+      if (table === 'refund_terms_versions') return NO_TERMS;
       return { insert: () => Promise.resolve({ error: null }) }; // audit_logs
     },
   };
@@ -654,4 +663,116 @@ describe('applicationReviewDays／trialFollowupDays（#1821）', () => {
       }
     },
   );
+});
+
+/** #3506：收據上的退費規定。每改一次留一版；要同時有 `manage_org_settings` 與 `manage_finance` */
+describe('退費規定（#3506）', () => {
+  function appWithTerms(permissions: string[], initial: Array<string | null> = []) {
+    // 新的在前（同查詢的 order desc）
+    const versions = initial.map((terms) => ({ terms }) as Record<string, unknown>);
+    const audits: Array<Record<string, unknown>> = [];
+    const org = { data: { id: 'org-1', name: '示範' }, error: null };
+    const single = { single: () => Promise.resolve(org) };
+    const supabase = {
+      from: (table: string) => {
+        if (table === 'refund_terms_versions') {
+          return {
+            select: () => ({
+              eq: () => ({
+                order: () => ({
+                  limit: () => Promise.resolve({ data: versions.slice(0, 1), error: null }),
+                }),
+              }),
+            }),
+            insert: (row: Record<string, unknown>) => {
+              versions.unshift(row);
+              return Promise.resolve({ error: null });
+            },
+          };
+        }
+        if (table === 'audit_logs') {
+          return {
+            insert: (row: Record<string, unknown>) => {
+              audits.push(row);
+              return Promise.resolve({ error: null });
+            },
+          };
+        }
+        return {
+          select: () => ({ eq: () => single }),
+          update: () => ({ eq: () => ({ select: () => single }) }),
+        };
+      },
+    };
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set;
+      set('roles', ['admin']);
+      set('permissions', permissions);
+      set('orgId', 'org-1');
+      set('userId', 'user-1');
+      set('supabase', supabase);
+      await next();
+    });
+    app.route('/', orgSettingsRoute as unknown as Hono);
+    const patch = (refundTerms: string | null) =>
+      app.request('/settings', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ refundTerms }),
+      });
+    return { app, versions, audits, patch };
+  }
+  const BOTH = ['manage_org_settings', 'manage_finance'];
+
+  it('只有其中一個權限：改不了、沒有新的一版', async () => {
+    for (const permissions of [['manage_org_settings'], ['manage_finance']]) {
+      const { patch, versions } = appWithTerms(permissions);
+      expect((await patch('自己的規定')).status).toBe(403);
+      expect(versions).toHaveLength(0);
+    }
+  });
+
+  it('改一次多一版、記誰改的、留稽核；舊的那版不動；沒變就不加', async () => {
+    const { patch, versions, audits } = appWithTerms(BOTH, ['舊規定']);
+    const res = await patch(' 新規定 ');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ refundTerms: '新規定' });
+    expect(versions).toEqual([
+      { org_id: 'org-1', terms: '新規定', created_by: 'user-1' },
+      { terms: '舊規定' },
+    ]);
+    await vi.waitFor(() => expect(audits).toHaveLength(1));
+    expect(audits[0]!['details']).toMatchObject({ values: { refund_terms: '新規定' } });
+    await patch('新規定');
+    expect(versions).toHaveLength(2);
+  });
+
+  it('清空、或存的就是標準文字：記成沒填（印標準文字）', async () => {
+    const a = appWithTerms(BOTH, ['舊規定']);
+    const body = (await (await a.patch('  ')).json()) as Record<string, string | null>;
+    expect(a.versions[0]).toMatchObject({ terms: null });
+    expect(body['refundTerms']).toBeNull();
+    expect(body['refundTermsDefault']).toContain('退還約定繳納費用總額的九成');
+
+    const b = appWithTerms(BOTH, ['舊規定']);
+    await b.patch(body['refundTermsDefault']!);
+    expect(b.versions[0]).toMatchObject({ terms: null });
+  });
+
+  it('2,000 字可以、2,001 字 400', async () => {
+    expect((await appWithTerms(BOTH).patch('字'.repeat(2000))).status).toBe(200);
+    const over = appWithTerms(BOTH);
+    expect((await over.patch('字'.repeat(2001))).status).toBe(400);
+    expect(over.versions).toHaveLength(0);
+  });
+
+  it('讀設定：沒有財務權限拿不到這兩個 key', async () => {
+    const get = async (p: string[]) =>
+      (await (await appWithTerms(p, ['規定']).app.request('/settings')).json()) as object;
+    expect(await get(BOTH)).toMatchObject({ refundTerms: '規定' });
+    const plain = await get(['manage_org_settings']);
+    expect(plain).not.toHaveProperty('refundTerms');
+    expect(plain).not.toHaveProperty('refundTermsDefault');
+  });
 });

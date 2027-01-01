@@ -452,6 +452,79 @@ describe('SettingsPage', () => {
     expect(bodyText()).not.toContain('家長付款帳戶資訊');
   });
 
+  describe('退費規定（#3506）', () => {
+    const STANDARD = '1. 標準文字';
+    const terms = (refundTerms: string | null) =>
+      of({ ...DAILY_CHECKIN, refundTerms, refundTermsDefault: STANDARD });
+    const part = () =>
+      (fixture.nativeElement as HTMLElement).querySelector('[data-part="refund-terms"]')!;
+    const box = () => part().querySelector('textarea')!;
+    const button = (label: string) =>
+      [...part().querySelectorAll('button')].find((b) => b.textContent?.includes(label));
+    const settle = async () => {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+    const write = async (value: string) => {
+      box().value = value;
+      box().dispatchEvent(new Event('input'));
+      await settle();
+    };
+    const open = async (saved: string | null) => {
+      orgSettingsServiceMock.getSettings.mockReturnValue(terms(saved));
+      await setup();
+      await settle();
+      orgSettingsServiceMock.updateSettings.mockClear();
+    };
+
+    it('沒填過：格子裡就是標準文字，沒有「改回標準文字」；沒改就存，仍是沒填，也不叫人換公告', async () => {
+      await open(null);
+      expect(box().value).toBe(STANDARD);
+      expect(button('改回標準文字')).toBeUndefined();
+      orgSettingsServiceMock.updateSettings.mockReturnValue(terms(null));
+      const toast = vi.spyOn(component['messageService'], 'add');
+      button('儲存')!.click();
+      await settle();
+      expect(orgSettingsServiceMock.updateSettings).toHaveBeenCalledWith({ refundTerms: STANDARD });
+      expect(box().value).toBe(STANDARD);
+      expect(toast.mock.calls.at(-1)![0].detail).toBeUndefined();
+    });
+
+    it('整格清空再存：放回標準文字，不留空白', async () => {
+      await open('自己的規定');
+      await write('');
+      orgSettingsServiceMock.updateSettings.mockReturnValue(terms(null));
+      button('儲存')!.click();
+      await settle();
+      expect(orgSettingsServiceMock.updateSettings).toHaveBeenCalledWith({ refundTerms: '' });
+      expect(box().value).toBe(STANDARD);
+    });
+
+    it('改過才有「改回標準文字」，按了只換格子裡的字；存了新規定才提醒換公告', async () => {
+      await open(null);
+      await write('自己的規定');
+      button('改回標準文字')!.click();
+      await settle();
+      expect(box().value).toBe(STANDARD);
+      expect(button('改回標準文字')).toBeUndefined();
+      expect(orgSettingsServiceMock.updateSettings).not.toHaveBeenCalled();
+
+      await write('自己的規定');
+      orgSettingsServiceMock.updateSettings.mockReturnValue(terms('自己的規定'));
+      const toast = vi.spyOn(component['messageService'], 'add');
+      button('儲存')!.click();
+      await settle();
+      expect(box().value).toBe('自己的規定');
+      expect(toast.mock.calls.at(-1)![0].detail).toContain('公告也要一起換');
+    });
+  });
+
+  it('回應裡沒有 refundTerms（沒有財務權限）→ 不畫退費規定', async () => {
+    await setup();
+    expect(bodyText()).not.toContain('退費規定');
+  });
+
   /** #1305：待開單提醒天數 —— 財務設定，同帳戶資訊：沒有這個 key 就整段不畫 */
   it('有 billingReminderDays 這個 key → 顯示，儲存只送 billingReminderDays（沒讀到的欄不寫回）', async () => {
     orgSettingsServiceMock.getSettings.mockReturnValue(

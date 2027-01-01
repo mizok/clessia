@@ -1,5 +1,7 @@
 import type { PoolClient } from 'pg';
 
+import { PRINT_HEADER_SQL, type PrintHeader } from './print-header';
+
 /**
  * 退費證明（#3505）：退到錢的那一筆退費，存檔同一個交易把「為什麼退」算好存進 refund_actions.proof，
  * 正本、補印、通知都讀這份——撤回、作廢、重開之後明細會變，補印要跟家長手上那張一字不差。
@@ -162,12 +164,8 @@ export interface RefundProof {
   /** 作廢重開：退費動作搬去的新單編號 */
   readonly reissuedAs: string | null;
   readonly studentName: string;
-  readonly orgName: string;
-  readonly campus: {
-    readonly name: string;
-    readonly address: string | null;
-    readonly phone: string | null;
-  };
+  /** 抬頭跟收據共用（#3506） */
+  readonly header: PrintHeader;
 }
 
 /**
@@ -193,17 +191,13 @@ export async function refundProof(
     voided: boolean;
     reissued_as: string | null;
     student_name: string;
-    org_name: string;
-    campus_name: string;
-    address: string | null;
-    phone: string | null;
+    header: PrintHeader;
   }>(
     `select ra.receipt_no, ra.proof, p.amount::int as amount, p.method::text as method,
             p.paid_at::text as paid_at, ra.revoked_at::text as revoked_at,
             i.invoice_no, i.voided_at is not null as voided,
             case when ra.invoice_id <> i.id then ni.invoice_no end as reissued_as,
-            st.name as student_name, o.name as org_name,
-            c.name as campus_name, c.address, c.phone
+            st.name as student_name, ${PRINT_HEADER_SQL} as header
        from public.refund_actions ra
        join public.payment_records p on p.id = ra.payment_id
        join public.invoices i on i.id = p.invoice_id
@@ -230,7 +224,6 @@ export async function refundProof(
     invoiceVoided: r.voided,
     reissuedAs: r.reissued_as,
     studentName: r.student_name,
-    orgName: r.org_name,
-    campus: { name: r.campus_name, address: r.address, phone: r.phone },
+    header: r.header,
   };
 }

@@ -16,16 +16,17 @@ import {
   type RefundProof,
 } from '@core/invoices.service';
 
+import { PrintHeaderComponent } from '../print-header/print-header.component';
 import { fillPrintWindow, openPrintWindow } from '../print-doc';
 
 /**
  * 退費證明的紙本（#3505；藏著，印的時候搬到獨立視窗，同 receipt-print）。
- * 內容全讀退費當下存的快照，正本與補印一字不差；補印多寫「補印」＋今天。
+ * 為什麼退全讀退費當下存的快照，正本與補印一字不差（抬頭是分校現在的設定，跟收據共用，#3506）；補印多寫「補印」＋今天。
  * 轉帳退的不印簽收欄。紙上不出現「折讓」。
  */
 @Component({
   selector: 'app-refund-proof-print',
-  imports: [DecimalPipe],
+  imports: [DecimalPipe, PrintHeaderComponent],
   templateUrl: './refund-proof-print.component.html',
   host: { hidden: '', 'aria-hidden': 'true' },
 })
