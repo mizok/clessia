@@ -463,6 +463,26 @@ run('#3705 高級管理員開帳號、看全部分校可以不選分校', () => 
       ).toBe(200);
     });
 
+    it('兼老師又看全部的管理員改成只當老師：權限清空，分校還是原本存的那間（#3772）', async () => {
+      asOwner();
+      const other = await one("insert into campuses (org_id, name) values ($1, '別校')", [
+        ctx.orgId,
+      ]);
+      const { id, userId } = await person('許主任', { admin: ALL, teacher: [] });
+      expect((await send('GET', `/${id}`)).body.data.permissions).toEqual(ALL);
+      // 表單只送角色：沒有 permissions，分校沒動過也不送
+      expect((await send('PUT', `/${id}`, { roles: ['teacher'] })).status).toBe(200);
+      expect((await send('GET', `/${id}`)).body.data).toMatchObject({
+        roles: ['teacher'],
+        permissions: [],
+        campusIds: [fx.campus],
+      });
+      expect(
+        await q('select role::text, permissions from user_roles where user_id = $1', [userId]),
+      ).toEqual([{ role: 'teacher', permissions: [] }]);
+      await q('delete from campuses where id = $1', [other]);
+    });
+
     it('本來就沒有分校的擁有者兼老師：只改姓名電話，帶著原本的角色存得了', async () => {
       asFull();
       const { id, userId } = await person('老闆', { admin: ['*'], teacher: [] }, false);
