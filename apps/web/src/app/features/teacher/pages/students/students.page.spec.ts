@@ -1,9 +1,11 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { NEVER, of, throwError } from 'rxjs';
 import { afterEach, vi } from 'vitest';
 
 import { StudentsService, type Student } from '@core/students.service';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
+import { FilterBarComponent } from '@shared/components/filter-bar/filter-bar.component';
 
 import { StudentsPage } from './students.page';
 
@@ -396,6 +398,29 @@ describe('StudentsPage（老師端）', () => {
         'B 班',
         'A 班（已結束）',
       ]);
+    });
+
+    it('篩選列（#3598）：選了班，篩選寫 1、小鈕寫得出班名；清除篩選就沒了', async () => {
+      await setup([
+        student({ id: 'a', name: '王小明', classNames: ['數學班 A'] }),
+        student({ id: 'b', name: '李大華', classNames: ['英文班 B'] }),
+      ]);
+      const root = fixture.nativeElement as HTMLElement;
+      const q = (id: string) => root.querySelector(`[data-testid="${id}"]`);
+      expect(q('filter-bar-count')).toBeNull();
+      expect(q('filter-bar-conditions')).toBeNull();
+
+      // 從篩選列選，不直接改 signal：接線斷掉要抓得到
+      fixture.debugElement
+        .query(By.directive(FilterBarComponent))
+        .triggerEventHandler('changed', { key: 'class', value: '數學班 A' });
+      fixture.detectChanges();
+      expect(q('filter-bar-count')!.textContent!.trim()).toBe('1');
+      expect(q('filter-chip-class')!.textContent!.replace(/\s+/g, '')).toBe('班級：數學班A');
+
+      root.querySelector<HTMLButtonElement>('.clear-filters')!.click();
+      fixture.detectChanges();
+      expect(q('filter-bar-count')).toBeNull();
     });
 
     it('數字句不隨搜尋／班級篩選變（它是任課總數）', async () => {

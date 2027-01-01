@@ -1,7 +1,7 @@
 <!--
   A6 版（#991 grades G1）：色面 → 灰工具列（待處理／全部、考試型態、新增考試；篩選列）→ 待登錄灰列 → 考試列。
   換版不換資料（計畫席裁 #991 grades Q1–Q7）：伺服器分頁照舊（Q5）；「待處理／全部」只是 statusFilter 的
-  預設值；補習班「待處理」分頁依進度分章（還沒登／登到一半，#1314 gate）、桌機篩選收進浮層；學校考試的提醒照留（A6 只畫了補習班考試）；標記完成後仍可修改、不再有「重新開啟」（#1931）；分校在頂欄（#1138）。
+  預設值；補習班「待處理」分頁依進度分章（還沒登／登到一半，#1314 gate）；篩選是共用 app-filter-bar，只在「全部」（#3598）；學校考試的提醒照留（A6 只畫了補習班考試）；標記完成後仍可修改、不再有「重新開啟」（#1931）；分校在頂欄（#1138）。
 -->
 <app-page-open>
   <ng-container openTitle>
@@ -96,33 +96,6 @@
       </nav>
 
       <div class="ml-auto flex items-center gap-2 max-[640.02px]:hidden">
-        <!-- 桌機：A6 工具列只有「篩選：全部」鈕，條件收進浮層（手機另有搜尋＋篩選對話框）；
-             待處理分頁沒有篩選（A6 `#ff` 只在全部分頁） -->
-        @if (tab() === 'all') {
-          <button
-            type="button"
-            class="tbar-control hidden cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:inline-flex"
-            [attr.aria-label]="
-              desktopFilterCount() > 0 ? '篩選（' + desktopFilterCount() + ' 個條件）' : '篩選'
-            "
-            aria-haspopup="dialog"
-            [attr.aria-expanded]="filtersOpen()"
-            (click)="onFilterBtnClick($event)"
-          >
-            <i class="pi pi-sliders-h text-sm" aria-hidden="true"></i>
-            篩選：{{ desktopFilterCount() > 0 ? desktopFilterCount() + ' 項' : '全部' }}
-          </button>
-        }
-        @if (desktopFilterCount() > 0) {
-          <button
-            data-toolbar-clear
-            type="button"
-            class="hidden h-11 cursor-pointer items-center border-0 bg-transparent px-2 text-md font-semibold text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current wide:inline-flex"
-            (click)="clearFilters()"
-          >
-            清除篩選
-          </button>
-        }
         <app-page-actions
           [primary]="primaryAction"
           [primaryOnMobile]="false"
@@ -133,29 +106,23 @@
       </div>
     </div>
 
-    <!-- 手機：搜尋＋「篩選」（其餘條件收進 exams-filter-dialog）；只在全部分頁（A6 `#ff`） -->
+    <!-- 只在全部分頁（A6 `#ff`）。考試型態在上面那排分段鈕，篩選裡不再放一次（#3598） -->
     @if (tab() === 'all') {
-      <div class="flex items-end gap-2 wide:hidden" role="search" aria-label="篩選考試">
-        <label class="flex min-w-0 flex-1 flex-col gap-1">
-          <span class="text-sm font-semibold text-zinc-700">考試名稱</span>
-          <input
-            type="search"
-            pInputText
-            class="tbar-control w-full"
-            placeholder="搜尋考試名稱"
-            [ngModel]="searchText()"
-            (ngModelChange)="onSearchChange($event)"
-          />
-        </label>
-        <button
-          type="button"
-          class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
-          (click)="openFilterDialog()"
-        >
-          <i class="pi pi-sliders-h text-sm" aria-hidden="true"></i>
-          {{ filterBadge() }}
-        </button>
-      </div>
+      <app-filter-bar
+        ariaLabel="篩選考試"
+        [fields]="filterFields()"
+        (changed)="onFilterChange($event)"
+      >
+        <app-search-field
+          filterBarSearch
+          class="clessia-filter-search"
+          [bare]="true"
+          label="考試名稱"
+          placeholder="找考試名稱"
+          [value]="searchText()"
+          (searchChange)="onSearchChange($event)"
+        />
+      </app-filter-bar>
     }
   </div>
 </div>
@@ -415,91 +382,6 @@
     </button>
   </li>
 </ng-template>
-
-<!-- 桌機篩選浮層：貼在「篩選」鈕下（#1546 同款）。手機走 exams-filter-dialog -->
-<p-popover
-  #filterPopover
-  appFitPopover
-  styleClass="filter-popover"
-  (onShow)="filtersOpen.set(true)"
-  (onHide)="filtersOpen.set(false)"
->
-  <div class="flex flex-col gap-4">
-    <div class="flex flex-col gap-4" role="search" aria-label="篩選考試">
-      <label class="flex min-w-0 flex-col gap-1">
-        <span class="text-sm font-semibold text-zinc-700">考試名稱</span>
-        <input
-          type="search"
-          pInputText
-          class="h-11 w-full"
-          placeholder="搜尋考試名稱"
-          [ngModel]="searchText()"
-          (ngModelChange)="onSearchChange($event)"
-        />
-      </label>
-      <div class="flex min-w-0 flex-col gap-1">
-        <span class="text-sm font-semibold text-zinc-700" id="exams-f-period">期間</span>
-        <p-select
-          [options]="timeRangeOptions"
-          [ngModel]="timeRange()"
-          (ngModelChange)="onTimeRangeChange($event)"
-          optionLabel="label"
-          optionValue="value"
-          ariaLabelledBy="exams-f-period"
-          styleClass="h-11 w-full"
-          [appendTo]="'body'"
-        />
-      </div>
-      @if (examType() === 'school') {
-        <div class="flex min-w-0 flex-col gap-1">
-          <span class="text-sm font-semibold text-zinc-700" id="exams-f-school">學校</span>
-          <p-select
-            [options]="schoolOptions()"
-            [ngModel]="schoolId()"
-            (ngModelChange)="onSchoolChange($event)"
-            optionLabel="label"
-            optionValue="value"
-            placeholder="全部學校"
-            [showClear]="true"
-            ariaLabelledBy="exams-f-school"
-            styleClass="h-11 w-full"
-            [appendTo]="'body'"
-          />
-        </div>
-      }
-      <div class="flex min-w-0 flex-col gap-1">
-        <span class="text-sm font-semibold text-zinc-700" id="exams-f-subject">科目</span>
-        <p-select
-          [options]="subjectOptions()"
-          [ngModel]="subjectId()"
-          (ngModelChange)="onSubjectChange($event)"
-          optionLabel="label"
-          optionValue="value"
-          placeholder="全部科目"
-          [showClear]="true"
-          ariaLabelledBy="exams-f-subject"
-          styleClass="h-11 w-full"
-          [appendTo]="'body'"
-        />
-      </div>
-      @if (tab() === 'all') {
-        <div class="flex min-w-0 flex-col gap-1">
-          <span class="text-sm font-semibold text-zinc-700" id="exams-f-status">狀態</span>
-          <p-select
-            [options]="statusOptions()"
-            [ngModel]="statusFilter()"
-            (ngModelChange)="onStatusChange($event)"
-            optionLabel="label"
-            optionValue="value"
-            ariaLabelledBy="exams-f-status"
-            styleClass="h-11 w-full"
-            [appendTo]="'body'"
-          />
-        </div>
-      }
-    </div>
-  </div>
-</p-popover>
 
 <!-- 班名連班級頁（稿 `.ex__where a`，#1314 G1b）；沒有 courseId（舊回應）就是字 -->
 <ng-template #classLinksTpl let-row>

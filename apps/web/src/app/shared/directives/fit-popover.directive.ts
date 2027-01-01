@@ -53,12 +53,11 @@ export function placePopover(o: {
  * 內容一長（例：課程篩選打開「含歷史班級」多兩個日期欄）就超出視窗，翻到上方時還會切掉上面。
  *
  * ```html
- * <p-popover appFitPopover styleClass="filter-popover">…</p-popover>
+ * <p-popover appFitPopover>…</p-popover>
  * ```
  *
  * 打開後接手 top：最大高度＝按鈕到視窗邊緣的可用空間，超出的在 `.p-popover-content` 裡捲動
  * （設在外框會把箭頭一起切掉）；內容高度一變就重算。視窗高用 `visualViewport`，不用 viewport 單位（c6）。
- * 手機的左右內縮仍在 styles.css（`.filter-popover`），這裡只管上下。
  */
 @Directive({ selector: 'p-popover[appFitPopover]' })
 export class FitPopoverDirective {

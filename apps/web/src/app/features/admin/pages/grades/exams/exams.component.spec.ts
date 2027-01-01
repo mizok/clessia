@@ -5,8 +5,6 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
-import { By } from '@angular/platform-browser';
-import { Popover } from 'primeng/popover';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 
 import { ExamsComponent } from './exams.component';
@@ -659,103 +657,65 @@ describe('ExamsComponent', () => {
     });
   });
 
-  describe('桌機篩選浮層', () => {
-    it('篩選鈕的條件數連搜尋一起算；清除篩選歸零', () => {
-      expect(component['desktopFilterCount']()).toBe(0);
-      component['onSearchChange']('期中');
-      component['onSubjectChange']('s1');
-      expect(component['desktopFilterCount']()).toBe(2);
-      component['onSearchChange']('   ');
-      expect(component['desktopFilterCount']()).toBe(1);
-      component['onTimeRangeChange']('3m' as never);
-      expect(component['desktopFilterCount']()).toBe(2);
-      component['clearFilters']();
-      expect(component['desktopFilterCount']()).toBe(0);
-    });
-
-    it('「待處理」分頁本身不算條件、也沒有篩選（A6 `#ff` 只在全部）；「全部」分頁選了狀態才算 1', () => {
-      // 進頁就在待處理
-      expect(component['desktopFilterCount']()).toBe(0);
-      const el = fixture.nativeElement as HTMLElement;
-      expect(el.textContent).not.toContain('篩選：');
-      expect(el.querySelectorAll('input[type="search"]').length).toBe(0);
-      // 工具列那顆；列表上方「N 場符合 · 清除篩選」是另一顆（沿用既有判準），不在這裡
-      expect(el.querySelector('[data-toolbar-clear]')).toBeNull();
-
-      component['onStatusChange']('active');
-      expect(component['tab']()).toBe('all');
-      expect(component['desktopFilterCount']()).toBe(1);
-      fixture.detectChanges(); // effect 在這輪才送出請求
-      http
-        .match((r) => r.url.startsWith(`${environment.apiUrl}/api/academy-exams`))
-        .forEach((r) =>
-          r.flush({ data: [], meta: { total: 0, page: 1, pageSize: LIST_PAGE_SIZE } }),
-        );
+  describe('篩選列（#3598，共用 app-filter-bar）', () => {
+    const el = () => fixture.nativeElement as HTMLElement;
+    const q = (id: string) => el().querySelector(`[data-testid="${id}"]`);
+    const fields = () => component['filterFields']().map((f) => f.label);
+    const badge = () => q('filter-bar-count')?.textContent?.trim() ?? null;
+    /** 收掉換條件送出的清單查詢，回最後一支的參數 */
+    const settle = () => {
       fixture.detectChanges();
-      expect(el.querySelector('[data-toolbar-clear]')).not.toBeNull();
-    });
+      const reqs = http.match((r) => /\/api\/(academy|school)-exams$/.test(r.url));
+      reqs.forEach((r) =>
+        r.flush({ data: [], meta: { total: 0, page: 1, pageSize: LIST_PAGE_SIZE } }),
+      );
+      fixture.detectChanges();
+      return reqs.at(-1)?.request.params;
+    };
 
-    /** 篩選只在「全部」分頁（A6 `#ff`）：切過去並收掉那一支查詢 */
-    function goAll(): void {
+    it('待處理沒有篩選；「全部」才有：一個搜尋框，期間、科目、狀態，沒有「考試類型」', () => {
+      expect(el().querySelector('app-filter-bar')).toBeNull();
       component['setTab']('all');
-      fixture.detectChanges();
-      http
-        .expectOne((r) => r.url.startsWith(`${environment.apiUrl}/api/academy-exams`))
-        .flush({ data: [], meta: { total: 0, page: 1, pageSize: LIST_PAGE_SIZE } });
-      fixture.detectChanges();
-    }
-
-    // 外點擊關掉浮層時，只有 Popover 的 onHide 會回寫 filtersOpen；少了它鈕會一直是「展開」
-    it('浮層 onShow／onHide 回寫篩選鈕的 aria-expanded（外點擊關掉後鈕要回到 false）', () => {
-      goAll();
-      const el = fixture.nativeElement as HTMLElement;
-      const filterBtn = () =>
-        Array.from(el.querySelectorAll('button')).find((b) =>
-          b.textContent?.includes('篩選：'),
-        ) as HTMLButtonElement;
-      const popover = fixture.debugElement.query(By.directive(Popover)).injector.get(Popover);
-
-      expect(filterBtn().getAttribute('aria-expanded')).toBe('false');
-      filterBtn().click(); // 真的打開浮層（hide() 在沒開的浮層上不會發 onHide）
-      fixture.detectChanges();
-      popover.onShow.emit(); // jsdom 沒有動畫結束事件，onShow 由這裡補發
-      fixture.detectChanges();
-      expect(filterBtn().getAttribute('aria-expanded')).toBe('true');
-
-      popover.hide(); // 外點擊、Esc 都是走 hide() 發 onHide
-      fixture.detectChanges();
-      expect(filterBtn().getAttribute('aria-expanded')).toBe('false');
+      settle();
+      expect(el().querySelectorAll('input[type="search"]').length).toBe(1);
+      expect(fields()).toEqual(['期間', '科目', '狀態']);
+      expect(badge()).toBeNull();
+      expect(el().textContent).not.toContain('清除篩選');
     });
 
-    it('學校欄位只在學校考試算數', () => {
-      component['schoolId'].set('sch-1');
-      expect(component['desktopFilterCount']()).toBe(0);
-      component['examType'].set('school');
-      expect(component['desktopFilterCount']()).toBe(1);
+    it('學校考試多一欄「學校」；切回補習班就不算它', () => {
+      component['setTab']('all');
+      component['onExamTypeChange']('school');
+      component['onFilterChange']({ key: 'school', value: 'sch-1' });
+      settle();
+      expect(fields()).toEqual(['期間', '學校', '科目', '狀態']);
+      expect(badge()).toBe('1');
+      component['onExamTypeChange']('academy');
+      settle();
+      expect(fields()).toEqual(['期間', '科目', '狀態']);
+      expect(badge()).toBeNull();
     });
 
-    it('工具列不再常開一排條件：頁面上只有手機那一個搜尋框，條件在浮層（開了才有）', () => {
-      goAll();
-      const el = fixture.nativeElement as HTMLElement;
-      expect(el.querySelectorAll('input[type="search"]').length).toBe(1);
-      const filterBtn = Array.from(el.querySelectorAll('button')).find((b) =>
-        b.textContent?.includes('篩選：全部'),
-      );
-      expect(filterBtn).toBeTruthy();
-      expect(filterBtn!.getAttribute('aria-expanded')).toBe('false');
-      component['onSearchChange']('期中');
-      fixture.detectChanges();
-      http
-        .match((r) => r.url.startsWith(`${environment.apiUrl}/api/academy-exams`))
-        .forEach((r) =>
-          r.flush({ data: [], meta: { total: 0, page: 1, pageSize: LIST_PAGE_SIZE } }),
-        );
-      fixture.detectChanges();
-      const after = Array.from(el.querySelectorAll('button')).find((b) =>
-        b.textContent?.includes('篩選：'),
-      );
-      expect(after!.textContent).toContain('篩選：1 項');
-      expect(after!.textContent).not.toContain('篩選：全部');
+    it('每一欄都接到自己的條件、回第一頁；「篩選 N」跟著數，清除篩選歸零', () => {
+      component['setTab']('all');
+      settle();
+      component['currentPage'].set(3);
+      component['onFilterChange']({ key: 'subject', value: 's1' });
+      component['onFilterChange']({ key: 'status', value: 'active' });
+      component['onFilterChange']({ key: 'period', value: '3m' });
+      const params = settle()!;
+      expect(JSON.stringify(params.keys().map((k) => [k, params.get(k)]))).toContain('"s1"');
+      expect(params.get('status')).toBe('active');
+      expect(params.get('page')).toBe('1');
+      expect(component['timeRange']()).toBe('3m');
+      expect(badge()).toBe('3');
+
+      [...el().querySelectorAll('button')]
+        .find((b) => b.textContent!.trim() === '清除篩選')!
+        .click();
+      settle();
+      expect(badge()).toBeNull();
+      expect(component['tab']()).toBe('all');
     });
   });
 
