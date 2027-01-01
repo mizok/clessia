@@ -11,6 +11,7 @@ import { SchoolsService } from '@core/schools.service';
 import { StudentsService } from '@core/students.service';
 import { ParentsService, type Parent } from '@core/parents.service';
 import { StudentFormDialogComponent } from './student-form-dialog.component';
+import { Router } from '@angular/router';
 
 describe('StudentFormDialogComponent', () => {
   let fixture: ComponentFixture<StudentFormDialogComponent>;
@@ -365,6 +366,131 @@ describe('StudentFormDialogComponent', () => {
       await press(ok);
       expect(studentsServiceMock.create).toHaveBeenCalled();
       expect(document.activeElement).toBe(document.body);
+    });
+  });
+
+  describe('新增前先問同名（#3762）', () => {
+    const same = {
+      status: 409,
+      error: {
+        code: 'SAME_NAME_STUDENTS',
+        students: [
+          {
+            studentId: 'old-1',
+            name: '王小明',
+            grade: 'J2',
+            schoolName: '景美國中',
+            parentNames: [],
+            birthday: null,
+            isActive: true,
+          },
+        ],
+        hiddenElsewhere: false,
+      },
+    };
+    const open = async (data: Record<string, unknown>) => {
+      await setup({ student: null, ...data });
+      fixture = TestBed.createComponent(StudentFormDialogComponent);
+      const c = fixture.componentInstance as any;
+      fixture.detectChanges();
+      c.updateForm('name', '王小明');
+      c.updateForm('grade', 'J2');
+      c.updateForm('schoolId', 'school-1');
+      return c;
+    };
+    const buttons = () =>
+      [
+        ...(fixture.nativeElement as HTMLElement).querySelectorAll('app-same-name-confirm button'),
+      ] as HTMLButtonElement[];
+    const press = (text: string) => {
+      buttons()
+        .find((b) => b.textContent?.trim() === text)!
+        .click();
+      fixture.detectChanges();
+    };
+
+    it('有同名：不關窗、不跳錯誤 toast，列出同名的學生', async () => {
+      const c = await open({});
+      studentsServiceMock.create.mockReturnValueOnce(throwError(() => same) as never);
+      c.save();
+      fixture.detectChanges();
+      expect(closeMock).not.toHaveBeenCalled();
+      expect(buttons().map((b) => b.textContent?.trim())).toEqual([
+        '就是這位',
+        '是另一位，照樣新增',
+      ]);
+      expect(c.loading()).toBe(false);
+      // 選擇都在清單裡：底部不再有第二顆主要按鈕
+      expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('建立學生');
+    });
+
+    it('「是另一位」：同一份資料帶 sameName: new 再送', async () => {
+      const c = await open({});
+      studentsServiceMock.create.mockReturnValueOnce(throwError(() => same) as never);
+      c.save();
+      fixture.detectChanges();
+      press('是另一位，照樣新增');
+      expect(studentsServiceMock.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({ name: '王小明', sameName: 'new' }),
+      );
+      expect(closeMock).toHaveBeenCalled();
+    });
+
+    it('沒有家長要掛、「就是這位」：不建，關窗打開那位學生的頁面（討論席 a）', async () => {
+      const c = await open({});
+      const nav = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      studentsServiceMock.create.mockReturnValueOnce(throwError(() => same) as never);
+      c.save();
+      fixture.detectChanges();
+      press('就是這位');
+      expect(studentsServiceMock.create).toHaveBeenCalledTimes(1);
+      expect(closeMock).toHaveBeenCalledWith();
+      expect(nav).toHaveBeenCalledWith(['/admin/students', 'old-1'], { replaceUrl: false });
+    });
+
+    it('從家長頁來（有家長）、「就是這位」：帶 studentId 再送，後端掛上那位；會講家長看得到什麼', async () => {
+      const c = await open({ parentId: 'parent-1' });
+      studentsServiceMock.create.mockReturnValueOnce(throwError(() => same) as never);
+      c.save();
+      fixture.detectChanges();
+      expect((fixture.nativeElement as HTMLElement).textContent).toContain('這位家長會看得到');
+      press('就是這位');
+      expect(studentsServiceMock.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({ parentId: 'parent-1', sameName: { studentId: 'old-1' } }),
+      );
+    });
+
+    it('問的時候表單先收起來、只留問題，焦點在問題；「回去改資料」打開原本填好的表單', async () => {
+      const c = await open({});
+      document.body.appendChild(fixture.nativeElement);
+      c.updateForm('notes', '對花生過敏');
+      studentsServiceMock.create.mockReturnValueOnce(throwError(() => same) as never);
+      c.save();
+      fixture.detectChanges();
+      const root = fixture.nativeElement as HTMLElement;
+      const fields = () => root.querySelector<HTMLElement>('[data-part="student-form-fields"]')!;
+      expect(fields().className).toBe('hidden');
+      expect(document.activeElement).toBe(root.querySelector('app-same-name-confirm h3'));
+
+      [...root.querySelectorAll('button')]
+        .find((b) => b.textContent?.trim() === '回去改資料')!
+        .click();
+      fixture.detectChanges();
+      expect(fields().className).toBe('contents');
+      expect(buttons()).toHaveLength(0);
+      expect(c.formData()).toMatchObject({ name: '王小明', notes: '對花生過敏' });
+      expect(document.activeElement).toBe(root.querySelector('#student-form-dialog-1'));
+      expect(root.textContent).toContain('建立學生');
+      root.remove();
+    });
+
+    it('改了名字：舊的同名名單收掉', async () => {
+      const c = await open({});
+      studentsServiceMock.create.mockReturnValueOnce(throwError(() => same) as never);
+      c.save();
+      c.updateForm('name', '王小華');
+      fixture.detectChanges();
+      expect(buttons()).toHaveLength(0);
     });
   });
 });

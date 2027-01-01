@@ -4,7 +4,7 @@ import { authorizeActingAs } from './login-links/authorize';
 import { chunkByUrlLength, inChunks } from '../lib/in-chunks';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Context } from 'hono';
-import type { PoolClient } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { getAuth } from '../lib/get-auth';
 import { mintLoginLinkForRequest } from './login-links/mint';
 import { requireAdminMiddleware } from '../middleware/auth';
@@ -46,6 +46,14 @@ import {
   type EnrollFailure,
   type ParentRowsInput,
 } from '../lib/parent-create';
+import {
+  chosenStudent,
+  findSameNameStudents,
+  needsAsk,
+  sameNameConflict,
+  type SameNameResult,
+} from '../lib/same-name-ask';
+import { studentNameKey } from '../lib/same-name';
 import {
   BatchAbort,
   batchEnrollInTx,
@@ -185,6 +193,8 @@ const CreateParentSchema = z
         schoolId: DbUuidSchema.nullable().optional(),
       })
       .optional(),
+    /** 新學生有同名時的選擇（#3762）：`"new"` 照建；`{ studentId }` 就是名單裡這位，不建新學生 */
+    sameName: z.union([z.literal('new'), z.object({ studentId: DbUuidSchema })]).optional(),
     /** 報名類申請轉入：新學生報名到這個班＋開第一張（照方案價或不收費，同批次報名） */
     enroll: z
       .object({ classId: DbUuidSchema, ...BatchPlanFields })
@@ -205,6 +215,10 @@ const CreateParentSchema = z
     path: ['newStudent'],
   })
   .refine((v) => !(v.enroll && v.trial), { message: '報名與試聽只能擇一', path: ['trial'] })
+  .refine((v) => !v.sameName || !!v.newStudent, {
+    message: '同名的選擇要搭配新學生',
+    path: ['sameName'],
+  })
   .openapi('CreateParent');
 
 const UpdateParentSchema = z
@@ -629,13 +643,15 @@ app.openapi(
                 .object({ invoiceNo: z.string().nullable(), amount: z.number() })
                 .nullable(),
               trialRequestId: z.string().nullable(),
+              /** 選了既有的學生、他已經在那班（#3762）：這次沒有重複報名、沒有開帳單 */
+              alreadyEnrolled: z.boolean(),
             }),
           },
         },
       },
       400: {
         description:
-          '資料驗證錯誤；受限管理員沒掛孩子（CHILDREN_REQUIRED，#2801）；新學生報名不成（OVER_QUOTA／INVALID_FEE_TEMPLATE／ZERO_AMOUNT_NOTE_REQUIRED，#2899）',
+          '資料驗證錯誤；受限管理員沒掛孩子（CHILDREN_REQUIRED，#2801）；新學生報名不成（OVER_QUOTA／INVALID_FEE_TEMPLATE／ZERO_AMOUNT_NOTE_REQUIRED，#2899）；選的學生不在同名名單裡（SAME_NAME_CHOICE_INVALID，#3762）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       403: {
@@ -648,7 +664,8 @@ app.openapi(
         content: { 'application/json': { schema: ErrorSchema } },
       },
       409: {
-        description: '重複帳號；NO_BILLING_PERIOD（#2899）',
+        description:
+          '重複帳號；NO_BILLING_PERIOD（#2899）；有同名的學生、還沒選（SAME_NAME_STUDENTS，帶名單）；選的學生已停用又要報名或試聽（SAME_NAME_STUDENT_INACTIVE，#3762）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
@@ -673,7 +690,9 @@ app.openapi(
      * #2899：新學生剛建、沒報名＝不在任何分校，所以**只有報名到範圍內的班才算掛上範圍內的孩子**
      * （班的範圍由下面的試跑判）；試聽類轉入、單純新建學生，受限者還是要另掛一位範圍內既有孩子
      */
-    if (scope !== null && !body.studentIds?.length && !body.enroll) {
+    // 選了同名名單裡的既有學生（#3762）：名單只列看得到的＝在範圍內有報名，算範圍內的孩子；不在名單裡下面會 400
+    const pickedExisting = body.sameName !== undefined && body.sameName !== 'new';
+    if (scope !== null && !body.studentIds?.length && !body.enroll && !pickedExisting) {
       return c.json(
         {
           error: body.newStudent
@@ -689,12 +708,36 @@ app.openapi(
       return c.json({ error: 'Email 或手機號碼至少填一個', code: 'EMAIL_OR_PHONE_REQUIRED' }, 400);
     }
 
+    // 新增前先問（#3762）：帳號建了收不回，所以同名在建帳號前就問
+    let existingStudentId: string | null = null;
+    if (body.newStudent) {
+      const samePool = getAuth(c).pool;
+      if (!samePool) return c.json({ error: '建立家長失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+      const found = await findSameNameStudents(samePool, orgId, body.newStudent.name, scope);
+      if (needsAsk(found, body.sameName)) return c.json(sameNameConflict(found), 409);
+      if (pickedExisting) {
+        const chosen = chosenStudent(found, body.sameName);
+        if (!chosen)
+          return c.json({ error: '選的學生不在同名名單裡', code: 'SAME_NAME_CHOICE_INVALID' }, 400);
+        if (!chosen.isActive && (body.enroll || body.trial))
+          return c.json(
+            {
+              error: '這位學生已停用，要報名或試聽請先到學生頁恢復。',
+              code: 'SAME_NAME_STUDENT_INACTIVE',
+            },
+            409,
+          );
+        existingStudentId = chosen.studentId;
+      }
+    }
+
     // #2899：新學生、報名、試聽 —— 兩條建立路（新帳號、教職員設為家長）共用同一組
     const extra = {
       actorId: c.get('userId'),
       canSetPrice: hasPermission(c.get('permissions') ?? [], 'manage_finance'),
       relation: body.relation ?? null,
       newStudent: body.newStudent ?? null,
+      existingStudentId,
       enroll: body.enroll ?? null,
       trial: body.trial ?? null,
       scope,
@@ -838,6 +881,7 @@ app.openapi(
           newStudentId: out.newStudentId,
           invoice: out.invoice,
           trialRequestId: out.trialRequestId,
+          alreadyEnrolled: out.alreadyEnrolled,
         },
         201,
       );
@@ -983,6 +1027,7 @@ app.openapi(
         newStudentId: written.newStudentId,
         invoice: written.invoice,
         trialRequestId: written.trialRequestId,
+        alreadyEnrolled: written.alreadyEnrolled,
       },
       201,
     );
@@ -1657,10 +1702,32 @@ const BatchCheckErrorSchema = z
   })
   .openapi('BatchCheckError');
 
+const SameNameCandidateSchema = z.object({
+  studentId: z.string(),
+  name: z.string(),
+  grade: z.string(),
+  schoolName: z.string().nullable(),
+  parentNames: z.array(z.string()),
+  birthday: z.string().nullable(),
+  isActive: z.boolean(),
+});
+
 const BatchCheckResponseSchema = z
   .object({
     warnings: z.array(BatchCheckWarningSchema),
     errors: z.array(BatchCheckErrorSchema),
+    /**
+     * 孩子跟系統裡的學生同名的列（#3762），匯入時每列都要帶選擇。`existingChildId`＝這列會併進的既有家長
+     * 本來就有的那位同名孩子（畫面直接當「就是這位」，不用再問）
+     */
+    sameName: z.array(
+      z.object({
+        rowIndex: z.number().int().min(0),
+        students: z.array(SameNameCandidateSchema),
+        hiddenElsewhere: z.boolean(),
+        existingChildId: z.string().nullable(),
+      }),
+    ),
   })
   .openapi('BatchCheckResponse');
 
@@ -1820,6 +1887,7 @@ app.openapi(
     }
 
     // Step 4: 比對每個匯入行
+    const mergeTargetOf = new Map<number, string>();
     const warnings: Array<{
       rowIndex: number;
       type: z.infer<typeof BatchCheckWarningSchema>['type'];
@@ -1875,6 +1943,7 @@ app.openapi(
           continue;
         }
 
+        mergeTargetOf.set(rowIndex, mergeTarget.id);
         // canMerge = true → 查重複學生
         const importStudentName = (row.studentName ?? '').trim().toLowerCase();
 
@@ -1908,7 +1977,31 @@ app.openapi(
     const flagged = new Set(errors.map((e) => e.rowIndex));
     errors.push(...contacts.filter((e) => !flagged.has(e.rowIndex)));
 
-    return c.json({ warnings, errors }, 200);
+    // Step 6（#3762）：孩子同名 —— 跟匯入時同一套（去空白、含停用、受限只列看得到的）
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '伺服器錯誤', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const sameName: Array<z.infer<typeof BatchCheckResponseSchema>['sameName'][number]> = [];
+    for (const [i, row] of rows.entries()) {
+      if (!row.studentName?.trim() || inFile.duplicateOf.has(i)) continue;
+      const found = await findSameNameStudents(pool, orgId, row.studentName, getCampusScope(c));
+      if (!needsAsk(found, undefined)) continue;
+      const target = mergeTargetOf.get(i);
+      const { rows: mine } = target
+        ? await pool.query(
+            'select student_id from public.parent_student_relations where parent_id = $1 and student_id = any($2::uuid[])',
+            [target, found.students.map((s) => s.studentId)],
+          )
+        : { rows: [] };
+      const existingChildId = (mine as Array<{ student_id: string }>)[0]?.student_id ?? null;
+      sameName.push({
+        rowIndex: i,
+        existingChildId,
+        students: found.students.map((st) => ({ ...st, parentNames: [...st.parentNames] })),
+        hiddenElsewhere: found.hiddenElsewhere,
+      });
+    }
+
+    return c.json({ warnings, errors, sameName }, 200);
   },
 );
 
@@ -1916,6 +2009,29 @@ app.openapi(
  * 電話／Email 已經是系統裡**不同名**家長的列。預檢與匯入共用（#3301：原本只有預檢擋，直接打匯入 API
  * 會把孩子掛到別人名下）。讀不到回 null —— 不能當成沒有衝突。
  */
+/** 這幾位學生裡，有沒有人已經是「電話或 Email 跟這列一樣的家長」的孩子（#3762：重匯同一份檔不用再問） */
+async function isChildOfContact(
+  pool: Pool,
+  orgId: string,
+  studentIds: string[],
+  row: { parentPhone?: string; parentEmail?: string },
+): Promise<boolean> {
+  const phone = (row.parentPhone ?? '').trim();
+  const email = (row.parentEmail ?? '').trim().toLowerCase();
+  if (!studentIds.length || (!phone && !email)) return false;
+  const { rows } = await pool.query(
+    `select 1 from public.parent_student_relations psr
+       join public.parents p on p.id = psr.parent_id and p.org_id = $1
+       join public.ba_user u on u.id = p.user_id
+      where psr.student_id = any($2::uuid[])
+        and (($3::text <> '' and (u.phone = $3 or u.username = $3))
+          or ($4::text <> '' and lower(u.email) = $4))
+      limit 1`,
+    [orgId, studentIds, phone, email],
+  );
+  return rows.length > 0;
+}
+
 async function contactConflicts(
   supabase: AppEnv['Variables']['supabase'],
   orgId: string,
@@ -2109,6 +2225,8 @@ const BatchImportRowSchema = z
     studentGender: z.enum(['male', 'female', 'prefer_not_to_say']).optional(),
     /** 畫面上的序號，錯誤訊息用（#3301） */
     rowNumber: z.number().int().min(1).optional(),
+    /** 孩子有同名時的選擇（#3762）：`"new"` 照建；`{ studentId }` 掛到名單裡這位，不建、不報名、不開帳單 */
+    sameName: z.union([z.literal('new'), z.object({ studentId: DbUuidSchema })]).optional(),
   })
   .openapi('BatchImportRow');
 
@@ -2135,6 +2253,8 @@ const BatchImportResultItemSchema = z
     parentId: z.string().optional(),
     studentId: z.string().optional(),
     error: z.string().optional(),
+    /** 掛到同名名單裡既有的學生（#3762）：沒建、沒報名、沒開帳單 */
+    linkedExisting: z.boolean().optional(),
   })
   .openapi('BatchImportResultItem');
 
@@ -2175,7 +2295,8 @@ app.openapi(
         content: { 'application/json': { schema: ErrorSchema } },
       },
       409: {
-        description: 'NO_BILLING_PERIOD：整批沒建',
+        description:
+          'NO_BILLING_PERIOD：整批沒建；SAME_NAME_STUDENTS：有孩子同名還沒選（帶每列的名單，#3762），整批沒建',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
@@ -2230,6 +2351,49 @@ app.openapi(
       freeReason: enroll!.freeReason,
       canSetPrice: hasPermission(c.get('permissions') ?? [], 'manage_finance'),
     });
+    // 新增前先問（#3762）：建任何帳號之前，每列孩子有同名就要有選擇；選「就是這位」要在名單裡。
+    // 連線池不在時不查：那樣每列建學生都會失敗（下面 Step 3），不會建出沒問過的學生
+    const chosenByRow = new Map<number, string>();
+    const unanswered: Array<{ rowIndex: number } & SameNameResult> = [];
+    const badChoice: number[] = [];
+    // ponytail: 一列一支查詢（500 列＝500 支）；慢了再改成整批姓名一次查
+    for (const [i, row] of rows.entries()) {
+      if (duplicateOf.has(i) || !pool) continue;
+      const found = await findSameNameStudents(pool, orgId, row.studentName, scope);
+      // 這列的電話／Email 對到的家長本來就有這位孩子：不用問，下面 Step 3 照舊略過（重匯同一份檔）
+      if (
+        needsAsk(found, row.sameName) &&
+        !(await isChildOfContact(
+          pool,
+          orgId,
+          found.students.map((st) => st.studentId),
+          row,
+        ))
+      )
+        unanswered.push({ rowIndex: i, ...found });
+      else if (row.sameName !== undefined && row.sameName !== 'new') {
+        const chosen = chosenStudent(found, row.sameName);
+        if (chosen) chosenByRow.set(i, chosen.studentId);
+        else badChoice.push(i);
+      }
+    }
+    if (unanswered.length > 0)
+      return c.json(
+        {
+          error: '有孩子跟系統裡的學生同名，請逐列確認是不是同一位。',
+          code: 'SAME_NAME_STUDENTS',
+          rows: unanswered,
+        },
+        409,
+      );
+    if (badChoice.length > 0)
+      return c.json(
+        {
+          error: `第 ${badChoice.map((i) => rowNumberOf(rows, i)).join('、')} 列選的學生不在同名名單裡，請重新選`,
+          code: 'SAME_NAME_CHOICE_INVALID',
+        },
+        400,
+      );
     if (enroll) {
       if (!pool) return c.json({ error: '伺服器錯誤', code: 'DB_POOL_UNAVAILABLE' }, 500);
       /**
@@ -2243,7 +2407,8 @@ app.openapi(
         dry = await withTx(pool, async (db) => {
           const ids: string[] = [];
           for (const [i, row] of rows.entries()) {
-            if (!duplicateOf.has(i)) ids.push(await insertStudent(db, orgId, row, null));
+            if (!duplicateOf.has(i) && !chosenByRow.has(i))
+              ids.push(await insertStudent(db, orgId, row, null));
           }
           throw new BatchAbort(await batchEnrollInTx(db, enrollInput(ids)));
         });
@@ -2284,6 +2449,7 @@ app.openapi(
       parentId?: string;
       studentId?: string;
       error?: string;
+      linkedExisting?: boolean;
     }> = [];
 
     let parentsCreated = 0;
@@ -2628,6 +2794,33 @@ app.openapi(
       }
       firstOfStudent.set(studentKey, i);
 
+      // 同名名單裡選了「就是這位」（#3762）：掛到既有的學生，不建、不報名、不開帳單；已經是這位家長的孩子不重複掛
+      const chosenId = chosenByRow.get(i);
+      if (chosenId) {
+        try {
+          await pool.query(
+            `insert into public.parent_student_relations (parent_id, student_id, is_primary, relation)
+             select $1::uuid, $2::uuid,
+                    not exists (select 1 from public.parent_student_relations
+                                 where student_id = $2::uuid and is_primary), null
+              where not exists (select 1 from public.parent_student_relations
+                                 where parent_id = $1::uuid and student_id = $2::uuid)`,
+            [parentId, chosenId],
+          );
+          results.push({
+            rowIndex: i,
+            status: 'success',
+            parentId,
+            studentId: chosenId,
+            linkedExisting: true,
+          });
+        } catch (err) {
+          console.error(`[batch-import] Step3 row=${i} 掛既有學生失敗:`, err);
+          results.push({ rowIndex: i, status: 'failed', parentId, error: '掛到原本的學生失敗' });
+        }
+        continue;
+      }
+
       try {
         // 查重複學生：若同名學生已存在於此家長下，略過建立
         const { data: existingRelData } = await supabase
@@ -2645,9 +2838,10 @@ app.openapi(
             .eq('org_id', orgId)
             .in('id', existingStudentIds);
 
+          // 比法同新增前先問（#3762）：去掉所有空白、不分大小寫
           const duplicate = (existingStudentData ?? []).find(
             (s: { id: string; name: string }) =>
-              s.name.trim().toLowerCase() === row.studentName.trim().toLowerCase(),
+              studentNameKey(s.name) === studentNameKey(row.studentName),
           );
 
           if (duplicate) {

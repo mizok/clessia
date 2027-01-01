@@ -3,6 +3,7 @@ import {
   Component,
   DestroyRef,
   ElementRef,
+  Injector,
   afterNextRender,
   computed,
   inject,
@@ -14,6 +15,12 @@ import { FormsModule } from '@angular/forms';
 import { AutoCompleteModule } from 'primeng/autocomplete';
 import { DynamicDialogRef, DynamicDialogConfig } from 'primeng/dynamicdialog';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { MessageService } from 'primeng/api';
+import {
+  SameNameConfirmComponent,
+  sameNameListOf,
+} from '@shared/components/same-name-confirm/same-name-confirm.component';
+import type { SameNameChoice, SameNameList } from '@core/students.service';
 import {
   ParentsService,
   ParentDetail,
@@ -29,6 +36,8 @@ import {
   type Student,
 } from '@core/students.service';
 import { injectPersonSearch } from '@shared/utils/person-search.util';
+import { whoTexts, type WhoFields } from '@shared/utils/student-identity.util';
+import { tap } from 'rxjs';
 import { AuthService } from '@core/auth.service';
 import type { BatchPlan } from '@core/enrollments.service';
 import { SchoolsService, type School } from '@core/schools.service';
@@ -73,6 +82,11 @@ export interface ParentFormPrefill {
     note: string | null;
   };
 }
+const whoFields = (s: Student): WhoFields => ({
+  ...s,
+  school: s.school?.shortName || s.school?.name,
+});
+
 @Component({
   selector: 'app-parent-form-dialog',
   standalone: true,
@@ -83,11 +97,16 @@ export interface ParentFormPrefill {
     DialogFrameComponent,
     SelectFieldComponent,
     BatchPlanFieldsComponent,
+    SameNameConfirmComponent,
   ],
   templateUrl: './parent-form-dialog.component.html',
 })
 export class ParentFormDialogComponent {
   private readonly parentsService = inject(ParentsService);
+  private readonly messages = inject(MessageService);
+  /** #3762：新學生跟系統裡的同名（後端 409），等人認；認了的選擇之後每次重送都帶（含設為家長那次） */
+  protected readonly sameName = signal<SameNameList | null>(null);
+  private readonly sameNameChoice = signal<SameNameChoice | null>(null);
   private readonly ref = inject(DynamicDialogRef);
   private readonly config = inject(DynamicDialogConfig);
   private readonly studentsService = inject(StudentsService);
@@ -168,6 +187,8 @@ export class ParentFormDialogComponent {
   });
 
   private readonly nameInput = viewChild.required<ElementRef<HTMLInputElement>>('nameInput');
+  private readonly injector = inject(Injector);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   constructor() {
     if (!this.isEditMode()) {
@@ -199,13 +220,63 @@ export class ParentFormDialogComponent {
   /** 搜尋既有學生：已經在名單上的不再列 */
   protected readonly studentSearch = injectPersonSearch(
     '學生',
-    (search) => this.studentsService.list({ search, pageSize: 10 }),
+    (search) => {
+      // 上一次的「別的分校也有」不能留到這次（搜尋失敗時會一直掛著，reviewer3）
+      this.studentElsewhere.set(false);
+      return this.studentsService.list({ search, pageSize: 10 }).pipe(
+        tap((res) => {
+          this.studentElsewhere.set(!!res.meta?.elsewhere);
+          this.rememberMeta(res.data);
+        }),
+      );
+    },
     (student) => this.selectedStudents().some((s) => s.id === student.id),
   );
+  /** 打的字跟別的分校某位學生全名一樣（#3762）：寫一句請總管理者確認，不說是誰 */
+  protected readonly studentElsewhere = signal(false);
+
+  /**
+   * 搜尋結果、確認句、選好的那顆寫出是誰：「國二 · 景美國中 · 家長 王國峰 · 生日 2012/3/4」；
+   * 同名兩位到生日還分不開再加編號（`whoTexts`，跟匯入同一套，reviewer3）。
+   * 在搜尋回來時跟同一批結果一起算好、記住，選好之後換別的字搜尋，那顆的字也不會變。
+   */
+  private readonly metaById = signal<Record<string, string>>({});
+  protected studentMeta(student: Student): string {
+    return this.metaById()[student.id] ?? whoTexts([whoFields(student)])[0];
+  }
+  private rememberMeta(students: readonly Student[]): void {
+    const texts = whoTexts(students.map(whoFields));
+    this.metaById.update((m) => ({
+      ...m,
+      ...Object.fromEntries(students.map((s, i) => [s.id, texts[i]])),
+    }));
+  }
 
   protected updateNewStudent(patch: Partial<ReturnType<typeof this.newStudent>>): void {
     this.newStudent.update((n) => ({ ...n, ...patch }));
     this.errorMessage.set(null);
+    if (patch.name !== undefined) this.resetSameName();
+  }
+
+  private resetSameName(): void {
+    this.sameName.set(null);
+    this.sameNameChoice.set(null);
+  }
+
+  /** 「回去改資料」（#3762）：收起同名的問題、打開原本填好的表單，焦點回學生姓名 */
+  protected backToForm(): void {
+    this.resetSameName();
+    afterNextRender(
+      () => this.host.nativeElement.querySelector<HTMLElement>('#new-student-name')?.focus(),
+      { injector: this.injector },
+    );
+  }
+
+  /** 同名名單上的選擇：記下來、同一份表單再送一次 */
+  protected chooseSameName(choice: SameNameChoice): void {
+    this.sameNameChoice.set(choice);
+    this.sameName.set(null);
+    this.save();
   }
 
   protected updateForm<K extends keyof ReturnType<typeof this.formData>>(
@@ -258,7 +329,13 @@ export class ParentFormDialogComponent {
       };
 
       this.parentsService.create(input).subscribe({
-        next: (res) =>
+        next: (res) => {
+          if (res.alreadyEnrolled)
+            this.messages.add({
+              severity: 'info',
+              summary: '他已經在這個班了',
+              detail: '這次沒有重複報名，也沒有開帳單。',
+            });
           this.ref.close({
             type: 'created',
             data: res.data,
@@ -268,7 +345,8 @@ export class ParentFormDialogComponent {
             newStudentId: res.newStudentId,
             invoice: res.invoice,
             trialRequestId: res.trialRequestId,
-          }),
+          });
+        },
         error: (err) => this.handleError(err),
       });
     }
@@ -284,6 +362,7 @@ export class ParentFormDialogComponent {
     return {
       ...(relation ? { relation } : {}),
       newStudent: { name: n.name.trim(), grade: n.grade!, schoolId: n.schoolId },
+      ...(this.sameNameChoice() ? { sameName: this.sameNameChoice()! } : {}),
       ...(this.enrollTarget && plan
         ? { enroll: { classId: this.enrollTarget.classId, ...plan } }
         : {}),
@@ -309,6 +388,13 @@ export class ParentFormDialogComponent {
   }): void {
     const { code, details } = err.error ?? {};
     this.loading.set(false);
+
+    const list = sameNameListOf(err);
+    if (list) {
+      this.errorMessage.set(null);
+      this.sameName.set(list);
+      return;
+    }
 
     if (code === 'STAFF_ACCOUNT_EXISTS' && typeof details?.['userId'] === 'string') {
       this.errorMessage.set(null);

@@ -2,6 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '@env/environment';
+import type { GradeLevel } from './students.service';
 
 /** 移除後那天就沒有課的餐（#3494）：今天的由行政決定；之後的一起取消，別校還有課的留著（#3468） */
 export interface RemovalMeal {
@@ -305,22 +306,36 @@ export interface CopyFromClassResult {
 export interface BatchMatchItem {
   name: string;
   school: string;
+  /** 檔案上選填的年級（#3762）：只拿來提示 */
+  grade?: GradeLevel | null;
 }
 
 export interface BatchMatchCandidate {
   id: string;
   name: string;
+  /** 年級代碼（J2） */
   grade: string;
   school: string;
-  birthday?: string | null;
+  birthday: string | null;
+  parentNames: string[];
+  isActive: boolean;
+  /** 已經在這個班 */
+  enrolled: boolean;
 }
+
+/** 要逐列選的原因（API `lib/roster-match.ts`） */
+export type BatchMatchReason = 'same_name' | 'inactive' | 'duplicate_rows' | 'grade_mismatch';
 
 export interface BatchMatchResultItem {
   index: number;
   /** out_of_scope：同名同校的人只在呼叫者範圍外的分校（#2493），回應不帶任何個資 */
   status: 'matched' | 'ambiguous' | 'not_found' | 'already_enrolled' | 'out_of_scope';
-  studentId?: string;
+  /** matched、already_enrolled：配到的是誰 */
+  student?: BatchMatchCandidate;
   candidates?: BatchMatchCandidate[];
+  reasons?: BatchMatchReason[];
+  /** 別的分校也有同名同校的（不給是誰） */
+  elsewhere?: boolean;
 }
 
 export interface BatchMatchResponse {

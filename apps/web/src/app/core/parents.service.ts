@@ -1,3 +1,4 @@
+import type { SameNameChoice, SameNameList } from './students.service';
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type { Observable } from 'rxjs';
@@ -90,6 +91,8 @@ export interface CreateParentInput {
   relation?: ParentRelation;
   /** #2899：同一個交易新建一位學生並掛上 */
   newStudent?: { name: string; grade: string; schoolId?: string | null };
+  /** #3762：新學生有同名時的選擇 —— `"new"` 照建；`{ studentId }` 就是這位（不建，報名／試聽做在他身上） */
+  sameName?: SameNameChoice;
   /** 報名類申請轉入：新學生報名到這個班＋開第一張（照方案價） */
   enroll?: BatchPlan & { classId: string };
   /** 試聽類申請轉入：新學生建一筆待處理的試聽申請 */
@@ -111,6 +114,8 @@ export interface CreateParentResponse {
   newStudentId: string | null;
   invoice: { invoiceNo: string | null; amount: number } | null;
   trialRequestId: string | null;
+  /** #3762：選了既有的學生、他已經在那班 —— 沒有重複報名、沒有開帳單 */
+  alreadyEnrolled: boolean;
 }
 
 export interface UpdateParentInput {
@@ -146,6 +151,8 @@ export interface BatchImportRow {
   studentGender?: string;
   /** 畫面上的序號，伺服器的錯誤訊息用它說「第 N 列」 */
   rowNumber?: number;
+  /** #3762：孩子有同名時的選擇 —— 「就是這位」只掛家長，不報名、不開帳單 */
+  sameName?: SameNameChoice;
 }
 
 export interface BatchImportResultItem {
@@ -154,6 +161,8 @@ export interface BatchImportResultItem {
   parentId?: string;
   studentId?: string;
   error?: string;
+  /** #3762：掛到原本的學生（沒建、沒報名、沒開帳單） */
+  linkedExisting?: boolean;
 }
 
 export interface BatchImportResponse {
@@ -199,6 +208,8 @@ export interface BatchCheckError {
 export interface BatchCheckResponse {
   warnings: BatchCheckWarning[];
   errors: BatchCheckError[];
+  /** #3762：孩子跟系統裡的學生同名的列；`existingChildId`＝會併進的家長本來就有的那位 */
+  sameName?: Array<SameNameList & { rowIndex: number; existingChildId: string | null }>;
 }
 
 export const PARENT_STATUS_LABELS: Record<ParentStatus, string> = {

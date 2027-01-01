@@ -85,7 +85,14 @@ export interface StudentListResponse {
     /** 分校 chip 的人數（報名所在分校；在籍、不受其他篩選影響）。老師端是 null */
     campusCounts: CampusCounts | null;
   };
-  meta: { total: number; page: number; pageSize: number; totalPages: number };
+  meta: {
+    total: number;
+    page: number;
+    pageSize: number;
+    totalPages: number;
+    /** 受限分校打的字跟別的分校某位學生全名一樣（#3762）：只說有、不說是誰 */
+    elsewhere?: boolean;
+  };
 }
 
 /**
@@ -224,7 +231,29 @@ export interface CreateStudentInput {
   emergencyContactPhone?: string | null;
   notes?: string | null;
   parentId?: string;
+  /** 有同名時的選擇（#3762）：`"new"` 照建；`{ studentId }` 就是這位（帶了 `parentId` 才會掛上） */
+  sameName?: SameNameChoice;
 }
+
+/** 新增前先問（#3762）：系統裡同名的學生，後端 409 `SAME_NAME_STUDENTS` 帶回來 */
+export interface SameNameStudent {
+  studentId: string;
+  name: string;
+  grade: GradeLevel;
+  schoolName: string | null;
+  parentNames: string[];
+  /** YYYY-MM-DD */
+  birthday: string | null;
+  isActive: boolean;
+}
+
+export interface SameNameList {
+  students: SameNameStudent[];
+  /** 別的分校也有同名的（受限的人看不到是誰） */
+  hiddenElsewhere: boolean;
+}
+
+export type SameNameChoice = 'new' | { studentId: string };
 
 export const GRADE_LEVELS: GradeLevel[] = [
   'P1',

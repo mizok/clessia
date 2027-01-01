@@ -1,6 +1,11 @@
 import { CommonModule } from '@angular/common';
 import { operationErrorMessage } from '@shared/utils/api-error.util';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
+import {
+  SameNameConfirmComponent,
+  sameNameMeta,
+} from '@shared/components/same-name-confirm/same-name-confirm.component';
+import type { SameNameChoice, SameNameList } from '@core/students.service';
 import { Component, computed, inject, signal } from '@angular/core';
 import { isValid, parseISO } from 'date-fns';
 import { finalize, firstValueFrom } from 'rxjs';
@@ -82,6 +87,9 @@ interface ParsedRow {
   mergeNote: string | null;
   skipped: boolean; // 家長+學生皆已存在，無需匯入
   skipReason: string; // skipped = true 時的顯示訊息
+  /** #3762：孩子跟系統裡的學生同名（預檢或匯入 409 帶回來），要選了才能匯入 */
+  sameName: SameNameList | null;
+  sameNameChoice: SameNameChoice | null;
 }
 
 @Component({
@@ -97,6 +105,7 @@ interface ParsedRow {
     InlineNoticeComponent,
     SelectFieldComponent,
     BatchPlanFieldsComponent,
+    SameNameConfirmComponent,
   ],
   templateUrl: './parent-import-dialog.component.html',
 })
@@ -183,6 +192,38 @@ export class ParentImportDialogComponent {
   protected readonly fileError = signal<string | null>(null);
   // 記錄每筆送出行對應的原始 Excel 序號（1-based），用於結果頁顯示
   protected readonly submittedIndexes = signal<number[]>([]);
+
+  /** #3762：要匯入、孩子同名、還沒選的列 */
+  protected readonly sameNameRows = computed(() =>
+    this.rows().filter((row) => row.errors.length === 0 && !row.skipped && row.sameName),
+  );
+  protected readonly sameNamePending = computed(() =>
+    this.sameNameRows().filter((row) => !row.sameNameChoice),
+  );
+  protected chooseSameName(index: number, choice: SameNameChoice | null): void {
+    this.rows.update((rows) =>
+      rows.map((row) => (row.index === index ? { ...row, sameNameChoice: choice } : row)),
+    );
+  }
+  /** 選好的那一列縮成一行：「王小明是這位：國二 · 景美國中 · 編號 3F2A」或「王小明是另一位，照樣新增」 */
+  protected sameNameChosenText(row: ParsedRow): string {
+    const c = row.sameNameChoice;
+    if (!c || c === 'new') return `${row.studentName}是另一位，照樣新增`;
+    const s = row.sameName?.students.find((x) => x.studentId === c.studentId);
+    return s ? `${row.studentName}是這位：${sameNameMeta(s)}` : `${row.studentName}是原本那位`;
+  }
+  /** 結果頁：掛到原本學生的列（沒建、沒報名、沒開帳單） */
+  protected readonly linkedRows = computed(() =>
+    (this.submitResult()?.results ?? [])
+      .filter((r) => r.linkedExisting)
+      .map((r) => ({
+        index: this.submittedIndexes()[r.rowIndex],
+        name: this.submittedRows()[r.rowIndex]?.studentName ?? '',
+        parent: this.submittedRows()[r.rowIndex]?.parentName ?? '',
+      })),
+  );
+  /** 送出時有沒有選班（結果頁的說法不一樣） */
+  protected readonly submittedWithEnroll = signal(false);
 
   protected readonly hasErrors = computed(() => this.rows().some((row) => row.errors.length > 0));
   protected readonly importableCount = computed(
@@ -308,6 +349,13 @@ export class ParentImportDialogComponent {
           parsedRows[mappedRowIndex].warnings.push(w.message);
         }
       }
+      for (const m of dbResult.sameName ?? []) {
+        const row = parsedRows[checkableRows[m.rowIndex]?.originalIndex ?? -1];
+        if (!row) continue;
+        row.sameName = { students: m.students, hiddenElsewhere: m.hiddenElsewhere };
+        // 要併進的家長本來就有這位孩子：就是他，不用問
+        row.sameNameChoice = m.existingChildId ? { studentId: m.existingChildId } : null;
+      }
       for (const e of dbResult.errors) {
         const mappedRowIndex = checkableRows[e.rowIndex]?.originalIndex;
         if (mappedRowIndex === undefined) continue;
@@ -341,18 +389,20 @@ export class ParentImportDialogComponent {
         studentBirthday: row.studentBirthday || undefined,
         studentGender: genderCode ?? undefined,
         rowNumber: row.index,
+        ...(row.sameNameChoice ? { sameName: row.sameNameChoice } : {}),
       };
     });
     this.submittedIndexes.set(importableRows.map((row) => row.index));
     this.submittedRows.set(batchRows);
 
-    if (batchRows.length === 0 || this.enrollMissing()) return;
+    if (batchRows.length === 0 || this.enrollMissing() || this.sameNamePending().length) return;
     const classId = this.classId();
     const plan = this.plan();
     const enroll = classId && plan ? { classId, ...plan } : undefined;
 
     this.submitting.set(true);
     this.submitError.set(null);
+    this.submittedWithEnroll.set(!!enroll);
     this.step.set(3);
 
     this.parentsService
@@ -374,6 +424,32 @@ export class ParentImportDialogComponent {
         },
         error: (error: unknown) => {
           console.error('[batch-import] HTTP error:', error);
+          // 預檢之後才有人新增了同名的學生：把名單放回那幾列，請人選完再送
+          const sameRows = (
+            error as {
+              error?: { code?: string; rows?: Array<SameNameList & { rowIndex: number }> };
+            }
+          )?.error;
+          if (sameRows?.code === 'SAME_NAME_STUDENTS' && sameRows.rows) {
+            const byIndex = new Map(
+              sameRows.rows.map((r) => [importableRows[r.rowIndex]?.index, r] as const),
+            );
+            this.rows.update((rows) =>
+              rows.map((row) => {
+                const hit = byIndex.get(row.index);
+                return hit
+                  ? {
+                      ...row,
+                      sameName: { students: hit.students, hiddenElsewhere: hit.hiddenElsewhere },
+                      sameNameChoice: null,
+                    }
+                  : row;
+              }),
+            );
+            this.submitError.set('有孩子跟系統裡的學生同名，請在上面逐列確認是不是同一位。');
+            this.step.set(2);
+            return;
+          }
           // 整批沒建（名額不夠、方案不符…）：伺服器的原因照原文，對話框留在名單這一步
           const message = (error as { error?: { error?: string } })?.error?.error;
           this.submitError.set(message ?? '匯入沒有完成，請再試一次');
@@ -532,6 +608,8 @@ export class ParentImportDialogComponent {
       mergeNote: null,
       skipped: false,
       skipReason: '',
+      sameName: null,
+      sameNameChoice: null,
     };
   }
 

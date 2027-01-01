@@ -51,7 +51,8 @@ import {
   type CampusScope,
 } from '../lib/campus-scope';
 import { logAudit } from '../utils/audit';
-import { studentInScope } from '../lib/invoice-campus-scope';
+import { matchRoster, type RosterCandidate } from '../lib/roster-match';
+import { STUDENT_NAME_KEY_SQL, studentNameKey } from '../lib/same-name';
 import { noticeMissedBills } from '../lib/missed-bill-notice';
 import { shortBilledHint, shortBilledText } from '../lib/short-billed';
 import { waitUntilFrom } from '../lib/wait-until';
@@ -321,6 +322,11 @@ const BatchMatchBodySchema = z
         z.object({
           name: z.string().min(1),
           school: z.string().min(1),
+          /** 檔案上選填的年級（#3762）：只拿來提示，跟配到的那位不同就改成逐列選 */
+          grade: z
+            .enum(['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'J1', 'J2', 'J3', 'S1', 'S2', 'S3'])
+            .nullable()
+            .optional(),
         }),
       )
       .min(1)
@@ -334,7 +340,11 @@ const BatchMatchCandidateSchema = z
     name: z.string(),
     grade: z.string(),
     school: z.string(),
-    birthday: z.string().nullable().optional(),
+    birthday: z.string().nullable(),
+    parentNames: z.array(z.string()),
+    isActive: z.boolean(),
+    /** 已經在這個班：可以選「就是這位，不用再加」 */
+    enrolled: z.boolean(),
   })
   .openapi('BatchMatchCandidate');
 
@@ -342,8 +352,15 @@ const BatchMatchResultItemSchema = z
   .object({
     index: z.number(),
     status: z.enum(['matched', 'ambiguous', 'not_found', 'already_enrolled', 'out_of_scope']),
-    studentId: z.string().optional(),
+    /** matched、already_enrolled：配到的是誰（每列都寫出來，#3762） */
+    student: BatchMatchCandidateSchema.optional(),
     candidates: z.array(BatchMatchCandidateSchema).optional(),
+    /** ambiguous 的原因（`lib/roster-match.ts` 的 RosterReason） */
+    reasons: z
+      .array(z.enum(['same_name', 'inactive', 'duplicate_rows', 'grade_mismatch']))
+      .optional(),
+    /** 別的分校也有同名同校的（不給是誰） */
+    elsewhere: z.boolean().optional(),
   })
   .openapi('BatchMatchResultItem');
 
@@ -3079,23 +3096,12 @@ app.openapi(
     const ended = endedError(classData);
     if (ended) return c.json(ended, 400);
 
-    const { data: enrolled, error: enrolledError } = await supabase
-      .from('enrollments')
-      .select('student_id')
-      .eq('class_id', body.classId)
-      .eq('org_id', orgId)
-      .not('status', 'in', '(withdrawal,void)');
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '伺服器錯誤', code: 'DB_POOL_UNAVAILABLE' }, 500);
 
-    if (enrolledError) return c.json({ error: enrolledError.message }, 500);
-
-    const enrolledIds = new Set((enrolled ?? []).map((e) => e.student_id));
-    const uniqueNames = Array.from(
-      new Set(body.items.map((item) => item.name.trim()).filter(Boolean)),
-    );
     const uniqueSchoolNames = Array.from(
       new Set(body.items.map((item) => item.school.trim()).filter(Boolean)),
     );
-
     const schoolIdByName = new Map<string, string>();
     const schoolIdByLowerName = new Map<string, string>();
     if (uniqueSchoolNames.length > 0) {
@@ -3110,100 +3116,53 @@ app.openapi(
         schoolIdByLowerName.set(s.name.toLowerCase(), s.id);
       }
     }
-    const uniqueSchoolIds = Array.from(new Set(schoolIdByName.values()));
-
-    type CandidateRow = {
-      id: string;
-      name: string;
-      grade: string;
-      birthday: string | null;
-      school_id: string | null;
-      schools: { name: string } | null;
-    };
-    let students: CandidateRow[] = [];
-    const inScopeIds = new Set<string>();
-    if (uniqueNames.length > 0 && uniqueSchoolIds.length > 0) {
-      const { data: allCandidates, error: candidatesError } = await supabase
-        .from('students')
-        .select(
-          'id, name, grade, birthday, school_id, schools(name), enrollments(classes(campus_id))',
-        )
-        .eq('org_id', orgId)
-        .eq('is_active', true)
-        .in('name', uniqueNames)
-        .in('school_id', uniqueSchoolIds);
-
-      if (candidatesError) return c.json({ error: candidatesError.message }, 500);
-      const rows = (allCandidates ?? []) as unknown as (CandidateRow & { enrollments: unknown })[];
-      students = rows;
-      // #2493 R9：候選只能是範圍內的學生（同列表與 GET /students/:id 的 studentInScope 判準）——
-      // 原本撈全 org，別校學生的 id、年級、生日都吐得出來
-      for (const s of rows) if (studentInScope(s.enrollments, scope)) inScopeIds.add(s.id);
-    }
-
-    const toCandidate = (s: CandidateRow): z.infer<typeof BatchMatchCandidateSchema> => ({
-      id: s.id,
-      name: s.name,
-      grade: s.grade,
-      school: s.schools?.name ?? '',
-      birthday: s.birthday,
+    const items = body.items.map((item) => {
+      const school = item.school.trim();
+      return {
+        name: item.name,
+        schoolId:
+          schoolIdByName.get(school) ?? schoolIdByLowerName.get(school.toLowerCase()) ?? null,
+        grade: item.grade ?? null,
+      };
     });
 
-    const exactIndex = new Map<string, CandidateRow[]>();
-    const ilikeIndex = new Map<string, CandidateRow[]>();
-
-    for (const student of students) {
-      if (!student.school_id) continue;
-      const exactKey = `${student.name}|||${student.school_id}`;
-      const ilikeKey = `${student.name.toLowerCase()}|||${student.school_id}`;
-
-      const exactBucket = exactIndex.get(exactKey) ?? [];
-      exactBucket.push(student);
-      exactIndex.set(exactKey, exactBucket);
-
-      const ilikeBucket = ilikeIndex.get(ilikeKey) ?? [];
-      ilikeBucket.push(student);
-      ilikeIndex.set(ilikeKey, ilikeBucket);
-    }
-
-    const results: z.infer<typeof BatchMatchResultItemSchema>[] = [];
-
-    for (const [index, item] of body.items.entries()) {
-      const schoolNameTrim = item.school.trim();
-      const itemSchoolId =
-        schoolIdByName.get(schoolNameTrim) ?? schoolIdByLowerName.get(schoolNameTrim.toLowerCase());
-      if (!itemSchoolId) {
-        results.push({ index, status: 'not_found' });
-        continue;
-      }
-      const exactKey = `${item.name}|||${itemSchoolId}`;
-      const ilikeKey = `${item.name.toLowerCase()}|||${itemSchoolId}`;
-
-      const exactMatches = exactIndex.get(exactKey) ?? [];
-      const ilikeMatches = ilikeIndex.get(ilikeKey) ?? [];
-      const rawCandidates = exactMatches.length > 0 ? exactMatches : ilikeMatches;
-      const scopedCandidates = rawCandidates.filter((s) => inScopeIds.has(s.id));
-      // #2493 R9（計畫席 11-13 裁 b）：同名同校的人只在別校 —— 不能比成 not_found（前端會當成
-      // 新學生），也不能吐他的個資。只回狀態，由總管理員處理
-      if (rawCandidates.length > 0 && scopedCandidates.length === 0) {
-        results.push({ index, status: 'out_of_scope' });
-        continue;
-      }
-      const candidates = scopedCandidates.map(toCandidate);
-
-      const available = candidates.filter((candidate) => !enrolledIds.has(candidate.id));
-
-      if (candidates.length > 0 && available.length === 0) {
-        results.push({ index, status: 'already_enrolled' });
-      } else if (available.length === 1) {
-        results.push({ index, status: 'matched', studentId: available[0].id });
-      } else if (available.length > 1) {
-        results.push({ index, status: 'ambiguous', candidates: available });
-      } else {
-        results.push({ index, status: 'not_found' });
+    // 同名同校的全部撈（含停用、範圍外、已在班），由 matchRoster 判；範圍外的只用來說「別的分校有」（#3762）。
+    // 範圍同 studentInScope：有任何一筆報名在範圍內的分校
+    const schoolIds = [...new Set(items.flatMap((i) => (i.schoolId ? [i.schoolId] : [])))];
+    const nameKeys = [...new Set(items.map((i) => studentNameKey(i.name)))];
+    let candidates: RosterCandidate[] = [];
+    if (schoolIds.length > 0) {
+      try {
+        const { rows } = await pool.query<RosterCandidate>(
+          `select s.id, s.name, s.grade::text as grade, s.school_id as "schoolId",
+                  coalesce(nullif(sc.short_name, ''), sc.name, '') as school, s.birthday::text as birthday,
+                  s.is_active as "isActive",
+                  array(select p.name from public.parent_student_relations r
+                          join public.parents p on p.id = r.parent_id and p.org_id = s.org_id
+                         where r.student_id = s.id
+                         order by r.is_primary desc, p.name) as "parentNames",
+                  ($4::uuid[] is null or exists (
+                     select 1 from public.enrollments e join public.classes cl on cl.id = e.class_id
+                      where e.student_id = s.id and e.org_id = s.org_id
+                        and cl.campus_id = any($4::uuid[]))) as "inScope",
+                  exists (select 1 from public.enrollments e
+                           where e.student_id = s.id and e.org_id = s.org_id and e.class_id = $5::uuid
+                             and e.status not in ('withdrawal', 'void')) as enrolled
+             from public.students s
+             left join public.schools sc on sc.id = s.school_id
+            where s.org_id = $1::uuid and s.school_id = any($2::uuid[])
+              and ${STUDENT_NAME_KEY_SQL('s.name')} = any($3::text[])
+            order by s.is_active desc, s.grade, s.id`,
+          [orgId, schoolIds, nameKeys, scope, body.classId],
+        );
+        candidates = rows;
+      } catch (err) {
+        console.error('[enrollments] batch-match failed', err);
+        return c.json({ error: '伺服器錯誤', code: 'SERVER_ERROR' }, 500);
       }
     }
 
+    const results = matchRoster(items, candidates).map((r, index) => ({ index, ...r }));
     return c.json({ results }, 200);
   },
 );

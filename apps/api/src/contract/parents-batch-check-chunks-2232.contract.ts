@@ -60,7 +60,13 @@ const longName = (n: number) => `匯入測試家長${'很長的名字'.repeat(4)
 
 run('家長匯入預檢 300 列（#2232 ②）', () => {
   let app: { request: (path: string, init?: RequestInit, env?: unknown) => Promise<Response> };
-  const env = { ENVIRONMENT: 'contract', WEB_URL: 'http://localhost:4200', ALLOWED_ORIGINS: '' };
+  // #3762：預檢也查同名的學生（走 pg），要給資料庫連線
+  const env = {
+    ENVIRONMENT: 'contract',
+    WEB_URL: 'http://localhost:4200',
+    ALLOWED_ORIGINS: '',
+    DATABASE_URL: DB,
+  };
   const q = async <T>(text: string, values: unknown[] = []) =>
     (await pool!.query(text, values)).rows as T[];
 

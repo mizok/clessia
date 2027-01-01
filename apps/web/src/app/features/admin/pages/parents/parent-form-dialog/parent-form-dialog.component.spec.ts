@@ -18,6 +18,7 @@ import { FeeTemplatesService } from '@core/fee-templates.service';
 import { BillingCalendarsService } from '@core/billing-calendars.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { ParentFormDialogComponent } from './parent-form-dialog.component';
+import { MessageService } from 'primeng/api';
 
 describe('ParentFormDialogComponent', () => {
   let fixture: ComponentFixture<ParentFormDialogComponent>;
@@ -29,6 +30,7 @@ describe('ParentFormDialogComponent', () => {
   };
 
   const studentsServiceMock = { list: vi.fn(() => of({ data: [] })) };
+  const messagesMock = { add: vi.fn() };
   // 預設不受分校限制（有 all_campuses）；#2801 的受限情境自己換
   let permissions: string[] = ['all_campuses'];
   const authMock = { hasPermission: (p: string) => permissions.includes(p) };
@@ -47,6 +49,7 @@ describe('ParentFormDialogComponent', () => {
       imports: [ParentFormDialogComponent],
       providers: [
         { provide: ParentsService, useValue: parentsServiceMock },
+        { provide: MessageService, useValue: messagesMock },
         { provide: StudentsService, useValue: studentsServiceMock },
         { provide: AuthService, useValue: authMock },
         { provide: DynamicDialogRef, useValue: { close: closeMock } },
@@ -62,6 +65,38 @@ describe('ParentFormDialogComponent', () => {
     fixture = TestBed.createComponent(ParentFormDialogComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
+  });
+
+  it('選好的孩子寫出是誰（表單的儲存就是確認，#3762）；別的分校有同名全名才寫那句', async () => {
+    const c = component as unknown as { selectedStudents: { set: (s: unknown[]) => void } };
+    c.selectedStudents.set([
+      {
+        id: 'st-1',
+        name: '周子芸',
+        grade: 'J2',
+        school: { id: 's1', name: '景美國中', shortName: null },
+        parentNames: ['吳志偉'],
+      },
+    ]);
+    fixture.detectChanges();
+    await fixture.whenStable(); // ngModel 下一輪才寫進元件
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('[data-part="kid-chip"]')?.textContent?.trim()).toBe(
+      '周子芸（國二 · 景美國中 · 家長 吳志偉）',
+    );
+
+    vi.useFakeTimers();
+    studentsServiceMock.list.mockReturnValueOnce(
+      of({ data: [], meta: { elsewhere: true } }) as never,
+    );
+    await typeSearch(fixture, '#parent-kids', '張別校');
+    expect(el.querySelector('[data-part="student-elsewhere"]')?.textContent?.trim()).toBe(
+      '別的分校也有同名的學生，請先請總管理者確認是不是同一位。',
+    );
+    vi.useRealTimers();
+    fixture.destroy();
+    vi.unstubAllGlobals();
   });
 
   it('報名生效日是台灣的今天，不看裝置日期（R34，#3371）', () => {
@@ -664,6 +699,141 @@ describe('ParentFormDialogComponent', () => {
       expect.objectContaining({ name: '王媽媽', phone: '0912345678', notes: '公開申請：母親' }),
     );
     TestBed.inject(DynamicDialogConfig).data = { parent: null };
+  });
+
+  describe('新學生同名要先問（#3762）', () => {
+    const same = () =>
+      throwError(() => ({
+        status: 409,
+        error: {
+          code: 'SAME_NAME_STUDENTS',
+          students: [
+            {
+              studentId: 'old-1',
+              name: '王小明',
+              grade: 'J2',
+              schoolName: '信義',
+              parentNames: ['陳美玲'],
+              birthday: '2012-03-04',
+              isActive: false,
+            },
+          ],
+          hiddenElsewhere: false,
+        },
+      }));
+    const fill = () => {
+      const c = component as any;
+      c.updateForm('name', '王媽媽');
+      c.updateForm('phone', '0912345678');
+      c.newStudentOpen.set(true);
+      c.updateNewStudent({ name: '王小明', grade: 'J2' });
+      return c;
+    };
+    const text = () => (fixture.nativeElement as HTMLElement).textContent as string;
+    const press = (label: string) => {
+      (
+        [
+          ...(fixture.nativeElement as HTMLElement).querySelectorAll(
+            'app-same-name-confirm button',
+          ),
+        ] as HTMLButtonElement[]
+      )
+        .find((b) => b.textContent?.trim() === label)!
+        .click();
+      fixture.detectChanges();
+    };
+
+    beforeEach(() => messagesMock.add.mockClear());
+
+    it('有同名：不關窗、不寫錯誤，列出來並講家長看得到什麼', () => {
+      parentsServiceMock.create.mockReturnValueOnce(same() as never);
+      fill().save();
+      fixture.detectChanges();
+      expect(closeMock).not.toHaveBeenCalled();
+      expect(text()).toContain('系統裡已經有叫「王小明」的學生');
+      expect(text()).toContain('已停用');
+      expect(text()).toContain('加入以後，這位家長會看得到他的出缺席、成績和帳單。');
+      expect(text()).not.toContain('請稍後再試');
+      // 選擇都在清單裡：底部不再有「建立家長」
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector('button[type="submit"]'),
+      ).toBeNull();
+    });
+
+    it('問的時候表單先收起來、只留問題；「回去改資料」打開原本填好的表單，焦點回學生姓名', () => {
+      const root = fixture.nativeElement as HTMLElement;
+      document.body.appendChild(root);
+      parentsServiceMock.create.mockReturnValueOnce(same() as never);
+      const c = fill();
+      c.updateForm('notes', '只接晚上');
+      c.save();
+      fixture.detectChanges();
+      const fields = () => root.querySelector<HTMLElement>('[data-part="parent-form-fields"]')!;
+      expect(fields().className).toBe('hidden');
+      expect(document.activeElement).toBe(root.querySelector('app-same-name-confirm h3'));
+
+      [...root.querySelectorAll('button')]
+        .find((b) => b.textContent?.trim() === '回去改資料')!
+        .click();
+      fixture.detectChanges();
+      expect(fields().className).toBe('contents');
+      expect(root.querySelector('app-same-name-confirm')).toBeNull();
+      expect(c.formData()).toMatchObject({ name: '王媽媽', notes: '只接晚上' });
+      expect(c.newStudent()).toMatchObject({ name: '王小明', grade: 'J2' });
+      expect(document.activeElement).toBe(root.querySelector('#new-student-name'));
+      expect(root.querySelector('button[type="submit"]')).not.toBeNull();
+      root.remove();
+    });
+
+    it('「就是這位」：帶 studentId 再送；之後設為家長那次也還帶著', () => {
+      parentsServiceMock.create.mockReturnValueOnce(same() as never);
+      const c = fill();
+      c.save();
+      fixture.detectChanges();
+      parentsServiceMock.create.mockReturnValueOnce(
+        throwError(() => ({
+          error: { code: 'STAFF_ACCOUNT_EXISTS', details: { userId: 'u-t', staffName: '王老師' } },
+        })) as never,
+      );
+      press('就是這位');
+      expect(parentsServiceMock.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sameName: { studentId: 'old-1' } }),
+      );
+      c.confirmLink();
+      expect(parentsServiceMock.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sameName: { studentId: 'old-1' }, linkExistingUserId: 'u-t' }),
+      );
+    });
+
+    it('「是另一位」帶 new；改了學生姓名就忘掉上次的選擇', () => {
+      parentsServiceMock.create.mockReturnValueOnce(same() as never);
+      const c = fill();
+      c.save();
+      fixture.detectChanges();
+      press('是另一位，照樣新增');
+      expect(parentsServiceMock.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sameName: 'new' }),
+      );
+      c.updateNewStudent({ name: '王小華' });
+      c.save();
+      expect((parentsServiceMock.create.mock.lastCall as unknown[])[0]).not.toHaveProperty(
+        'sameName',
+      );
+    });
+
+    it('他已經在那班：告訴人這次沒有重複報名、沒有開帳單', () => {
+      parentsServiceMock.create.mockReturnValueOnce(
+        of({ data: { id: 'p' }, loginUrl: null, alreadyEnrolled: true }) as never,
+      );
+      fill().save();
+      expect(messagesMock.add).toHaveBeenCalledWith(
+        expect.objectContaining({
+          summary: '他已經在這個班了',
+          detail: '這次沒有重複報名，也沒有開帳單。',
+        }),
+      );
+      expect(closeMock).toHaveBeenCalled();
+    });
   });
 
   describe('編輯存檔時 Email 或電話改不了（#3705）', () => {

@@ -562,4 +562,141 @@ describe('ParentImportDialogComponent', () => {
       expect(text()).not.toContain('已報名');
     });
   });
+
+  describe('孩子同名要先問（#3762）', () => {
+    const csv = () =>
+      csvFile([
+        ['家長姓名', '家長電話', '家長Email', '備註', '學生姓名', '年級', '學校', '生日', '性別'],
+        ['必填', '', '', '', '必填', '必填', '必填', '', ''],
+        ['李大華', '0987654321', '', '', '王小明', '國二', '示範國中', '', ''],
+        ['陳美玲', '0911222333', '', '', '林小華', '國一', '示範國中', '', ''],
+      ]);
+    const wang = {
+      studentId: 'old-1',
+      name: '王小明',
+      grade: 'J2',
+      schoolName: '景美國中',
+      parentNames: [],
+      birthday: null,
+      isActive: true,
+    };
+    const checked = (existingChildId: string | null = null) =>
+      of<BatchCheckResponse>({
+        warnings: [],
+        errors: [],
+        sameName: [
+          { rowIndex: 0, students: [wang as never], hiddenElsewhere: false, existingChildId },
+        ],
+      });
+    const c = () => component as any;
+    const el = () => fixture.nativeElement as HTMLElement;
+    const submitButton = () =>
+      [...el().querySelectorAll('button')].find((b) =>
+        /確認匯入|匯入並報名/.test(b.textContent ?? ''),
+      )!;
+    const press = (label: string) => {
+      ([...el().querySelectorAll('[data-testid="import-same-name"] button')] as HTMLButtonElement[])
+        .find((b) => b.textContent?.trim() === label)!
+        .click();
+      fixture.detectChanges();
+    };
+
+    it('預檢有同名：那一列要選了才能送，寫還有幾列沒確認', async () => {
+      parentsServiceMock.batchCheck.mockReturnValueOnce(checked());
+      await parse(csv());
+      fixture.detectChanges();
+      expect(el().textContent).toContain('還有 1 列的孩子跟系統裡的學生同名');
+      expect(el().textContent).toContain('同名待確認');
+      // 待確認的那列不能同時寫「可匯入」；另一列照寫
+      expect(el().textContent!.match(/可匯入/g)).toHaveLength(1);
+      expect(el().querySelector('.import-dialog__summary')!.textContent!.trim()).toMatch(
+        /^檔案裡有 \d+ 列，一共 \d+ 位家長。$/,
+      );
+      expect(submitButton().disabled).toBe(true);
+      c().onSubmit();
+      expect(parentsServiceMock.batchImport).not.toHaveBeenCalled();
+    });
+
+    it('選「就是這位」：縮成一行可改選；送出那列帶 studentId，另一列不帶', async () => {
+      parentsServiceMock.batchCheck.mockReturnValueOnce(checked());
+      await parse(csv());
+      fixture.detectChanges();
+      press('就是這位');
+      expect(el().textContent).toContain('王小明是這位：國二 · 景美國中 · 編號 OLD1');
+      expect(el().textContent).not.toContain('王小明：');
+      expect(submitButton().disabled).toBe(false);
+      parentsServiceMock.batchImport.mockReturnValueOnce(
+        of({
+          parentsCreated: 2,
+          studentsCreated: 1,
+          enrolledCount: 0,
+          invoicedTotal: 0,
+          results: [],
+        }),
+      );
+      c().onSubmit();
+      const [rows] = parentsServiceMock.batchImport.mock.calls[0]!;
+      expect(rows[0].sameName).toEqual({ studentId: 'old-1' });
+      expect(rows[1]).not.toHaveProperty('sameName');
+    });
+
+    it('要併進的家長本來就有這位孩子：直接當作就是他，不用問', async () => {
+      parentsServiceMock.batchCheck.mockReturnValueOnce(checked('old-1'));
+      await parse(csv());
+      fixture.detectChanges();
+      expect(submitButton().disabled).toBe(false);
+      expect(el().textContent).not.toContain('同名待確認');
+    });
+
+    it('送出時才撞到同名（預檢之後有人新增）：回名單那一步、那列要重選', async () => {
+      await parse(csv());
+      parentsServiceMock.batchImport.mockReturnValueOnce(
+        throwError(() => ({
+          status: 409,
+          error: {
+            code: 'SAME_NAME_STUDENTS',
+            rows: [{ rowIndex: 1, students: [wang], hiddenElsewhere: true }],
+          },
+        })),
+      );
+      c().onSubmit();
+      fixture.detectChanges();
+      expect(c().step()).toBe(2);
+      expect(el().textContent).toContain('第 2 列（家長 陳美玲）');
+      expect(el().textContent).toContain('別的分校也有同名的學生');
+      expect(submitButton().disabled).toBe(true);
+    });
+
+    it('結果頁：掛到原本學生的列寫這次沒有報名、要報名去學生頁', async () => {
+      parentsServiceMock.batchCheck.mockReturnValueOnce(checked());
+      await parse(csv());
+      fixture.detectChanges();
+      press('就是這位');
+      c().classId.set('class-1');
+      c().plan.set({ billingMode: 'monthly', feeTemplateId: 'fee-1' });
+      parentsServiceMock.batchImport.mockReturnValueOnce(
+        of({
+          parentsCreated: 2,
+          studentsCreated: 1,
+          enrolledCount: 1,
+          invoicedTotal: 0,
+          results: [
+            {
+              rowIndex: 0,
+              status: 'success',
+              parentId: 'p1',
+              studentId: 'old-1',
+              linkedExisting: true,
+            },
+            { rowIndex: 1, status: 'success', parentId: 'p2', studentId: 's2' },
+          ],
+        }),
+      );
+      c().onSubmit();
+      fixture.detectChanges();
+      expect(el().querySelector('[data-testid="import-linked"]')!.textContent).toContain(
+        '第 1 列：李大華已經加到原本那位王小明，沒有再建一位學生。這次沒有報名。要報名的話，請到學生頁。',
+      );
+    });
+  });
 });
