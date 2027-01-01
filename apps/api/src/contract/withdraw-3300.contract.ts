@@ -2115,7 +2115,7 @@ run('退班結算（#3300）', () => {
       expect(await rowOf(e)).toMatchObject({ effectiveTo: null, scheduledWithdrawal: null });
       expect(await schedule(e, { cancelMeals: [d(9)] })).toMatchObject({
         status: 200,
-        data: { shortBilledTo: null },
+        data: { shortBilled: [] },
       });
 
       expect(await rowOf(e)).toEqual({
@@ -2188,17 +2188,19 @@ run('退班結算（#3300）', () => {
       const later = addDaysToDateString(day, 20);
       const sooner = addDaysToDateString(day, 3);
       expect(await schedule(e, { lastDay: sooner })).toMatchObject({
-        data: { shortBilledTo: null },
+        data: { shortBilled: [] },
       });
-      expect(await schedule(e)).toMatchObject({ data: { shortBilledTo: null } });
-      await termBill(e, 1000);
+      expect(await schedule(e)).toMatchObject({ data: { shortBilled: [] } });
       expect(await schedule(e, { lastDay: later })).toMatchObject({
-        data: { shortBilledTo: LAST },
+        data: { shortBilled: [{ periodLabel: '這一期', billedTo: LAST }] },
       });
       expect(await rowOf(e)).toMatchObject({ effectiveTo: later });
-      // 往前改再取消：更早那次預定少開的還是要提醒
+      // 往前改再取消：後面那段還沒講過，那張還是只算到 LAST（#3755）
       await schedule(e, { lastDay: sooner });
-      expect(await cancel(e)).toMatchObject({ status: 200, data: { shortBilledTo: LAST } });
+      expect(await cancel(e)).toMatchObject({
+        status: 200,
+        data: { shortBilled: [{ periodLabel: '這一期', billedTo: LAST }] },
+      });
       expect(await rowOf(e)).toEqual({
         status: 'active',
         effectiveTo: original,
@@ -2215,7 +2217,7 @@ run('退班結算（#3300）', () => {
         `update invoices set voided_at = now(), voided_by = $2, void_reason = '開錯' where id = $1`,
         [wrong, ctx.userId],
       );
-      expect(await cancel(e)).toMatchObject({ status: 200, data: { shortBilledTo: null } });
+      expect(await cancel(e)).toMatchObject({ status: 200, data: { shortBilled: [] } });
     });
 
     it('那天過了：自動退班、通知管得到這間分校的財務管理；再跑一次不重複', async () => {
