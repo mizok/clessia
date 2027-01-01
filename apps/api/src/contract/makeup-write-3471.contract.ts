@@ -239,6 +239,29 @@ run('#3471 ② 排補課的共用寫入', () => {
       expect((await w.candidates())['小明']).toEqual([true, ['class_end_unbilled']]);
     }));
 
+  it('課提早幾天停的：停課以後才報名的，上課那天已經在班上也不算要補；補登報名、起算日在停課以前的照勾', () =>
+    world(async (w) => {
+      // 上課日十天前，二十天前就先停了
+      await w.insert('schedule_changes', {
+        org_id: w.org,
+        session_id: w.cancelled,
+        change_type: 'cancellation',
+        created_at: `${day(-20)}T12:00:00+08:00`,
+      });
+      const joined = async (who: 'xin' | 'ming', from: string, created: string) =>
+        w.q('update enrollments set effective_from = $2, created_at = $3 where id = $1', [
+          w.enrollment[who],
+          from,
+          `${created}T12:00:00+08:00`,
+        ]);
+      await joined('xin', day(-15), day(-15));
+      await joined('ming', day(-30), day(-15));
+      const picked = Object.entries(await w.candidates())
+        .filter(([, [on]]) => on)
+        .map(([name]) => name);
+      expect(picked.sort()).toEqual(['小明', '小華'].sort());
+    }));
+
   it('堂數制：還有剩的照勾，用完或還沒登記的預設不勾、仍列出', () =>
     world(async (w) => {
       await w.q("update enrollments set billing_mode = 'session_pack' where id = any($1::uuid[])", [
