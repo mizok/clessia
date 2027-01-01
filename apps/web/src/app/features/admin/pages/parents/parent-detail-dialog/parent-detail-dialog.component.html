@@ -68,7 +68,11 @@
           @if (pendingBind(); as picked) {
             <!-- #3762：選了先問，按〔加入〕才存 -->
             <div
-              class="mt-2 flex flex-col gap-2 rounded-md border border-zinc-200 bg-zinc-50 p-3"
+              #bindConfirm
+              tabindex="-1"
+              role="group"
+              aria-label="確認要加入的學生"
+              class="mt-2 flex flex-col gap-2 rounded-md border border-zinc-200 bg-zinc-50 p-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
               data-part="bind-confirm"
             >
               <p class="m-0 text-sm text-zinc-800">{{ bindQuestion(picked, parentDetail.name) }}</p>
@@ -80,7 +84,7 @@
                   label="取消"
                   severity="secondary"
                   [text]="true"
-                  (onClick)="pendingBind.set(null)"
+                  (onClick)="cancelBind()"
                 />
                 <p-button label="加入" (onClick)="confirmBind()" />
               </div>

@@ -137,7 +137,7 @@
                 severity="secondary"
                 [text]="true"
                 size="small"
-                (onClick)="matchedConfirmed.set(false)"
+                (onClick)="setMatchedConfirmed(false)"
               />
             } @else {
               <span class="text-sm text-zinc-700">請看一下，系統找到的是不是檔案上的那位。</span>
@@ -145,7 +145,7 @@
                 [label]="'這些都對（' + matchedCount() + ' 位）'"
                 severity="secondary"
                 size="small"
-                (onClick)="matchedConfirmed.set(true)"
+                (onClick)="setMatchedConfirmed(true)"
               />
             }
           </div>

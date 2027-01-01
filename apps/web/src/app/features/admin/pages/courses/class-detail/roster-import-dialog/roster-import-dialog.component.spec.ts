@@ -286,7 +286,7 @@ describe('RosterImportDialogComponent', () => {
       fixture.detectChanges();
 
       expect(shown()).toContain(
-        '系統裡的這位：國二 · 新北市立景美國中 · 家長 王國峰 · 生日 2012-03-04',
+        '系統裡的這位：國二 · 新北市立景美國中 · 家長 王國峰 · 生日 2012/3/4',
       );
       expect(component['selectedStudentIds']()).toEqual([]);
       const button = fixture.debugElement
@@ -603,6 +603,65 @@ describe('RosterImportDialogComponent', () => {
 
     expect(component['conflicts']()).toHaveLength(1);
     expect(component['step']()).toBe('review');
+  });
+
+  it('衝堂提醒出來以後改選、確認、取消確認：提醒收起來，回到「匯入」重查（reviewer3）', async () => {
+    await setup();
+    const conflict = {
+      studentId: 'stu-1',
+      conflictingClassId: 'c9',
+      conflictingClassName: '英文班',
+      conflictingCourseName: '英文',
+      weekday: 3,
+      startTime: '19:00',
+      endTime: '21:00',
+    };
+    batchMatchMock.mockReturnValue(
+      of({
+        results: [
+          M1,
+          {
+            index: 1,
+            status: 'ambiguous',
+            candidates: [cand('a'), cand('b')],
+            reasons: ['same_name'],
+            elsewhere: false,
+          },
+        ],
+      }),
+    );
+    seedRows([row(1, '陳大同', '文山國中'), row(2, '周子芸', '景美國中')]);
+    const buttonLabels = () =>
+      Array.from(fixture.nativeElement.querySelectorAll('p-button') as NodeListOf<HTMLElement>).map(
+        (b) => b.textContent?.trim(),
+      );
+    const raise = () => {
+      component['conflicts'].set([conflict]);
+      fixture.detectChanges();
+      expect(buttonLabels()).toContain('仍要匯入');
+    };
+
+    component['onCandidateChoice'](2, 'a');
+    raise();
+    expect(fixture.nativeElement.textContent).toContain('第 1 列 陳大同');
+    component['onCandidateChoice'](2, 'b');
+    fixture.detectChanges();
+    expect(component['conflicts']()).toEqual([]);
+    expect(buttonLabels()).not.toContain('仍要匯入');
+    expect(buttonLabels()).toContain('匯入');
+
+    raise();
+    component['setMatchedConfirmed'](false);
+    expect(component['conflicts']()).toEqual([]);
+    raise();
+    component['setMatchedConfirmed'](true);
+    expect(component['conflicts']()).toEqual([]);
+
+    // 重查：按「匯入」不帶 skipConflictCheck
+    component['plan'].set({ ...PLAN }); // 畫面上的方案表單還沒填，render 後會回 null
+    batchCreateMock.mockReturnValue(of({ results: [] }));
+    component['submit']();
+    expect(batchCreateMock.mock.calls.at(-1)![0]).toMatchObject({ skipConflictCheck: false });
   });
 
   it('確認後強制匯入會帶 skipConflictCheck', async () => {

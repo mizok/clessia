@@ -42,7 +42,7 @@ import {
 } from './roster-import.util';
 import { SystemClockService } from '@core/system-clock.service';
 import { GRADE_LEVEL_LABELS, type GradeLevel } from '@core/students.service';
-import { gradeSchoolText, studentCode } from '@shared/utils/student-identity.util';
+import { whoTexts } from '@shared/utils/student-identity.util';
 import { shortDate } from '@shared/utils/schedule-effective.util';
 
 type Step = 'upload' | 'schools' | 'review' | 'done';
@@ -69,16 +69,9 @@ interface SkippedRow {
   readonly reason: string;
 }
 
-/** 寫出是誰：「國二 · 景美國中 · 家長 王國峰 · 生日 2012-03-04」，沒有的欄位不寫 */
-function whoText(c: BatchMatchCandidate): string {
-  return [
-    gradeSchoolText(c.grade as GradeLevel, c.school),
-    c.parentNames.length > 0 ? `家長 ${c.parentNames.join('、')}` : '',
-    c.birthday ? `生日 ${c.birthday}` : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
-}
+/** 寫出是誰（年級 · 學校 · 主要家長 · 生日；同名分不開再加編號，`whoTexts`） */
+const whoText = (c: BatchMatchCandidate): string =>
+  whoTexts([{ ...c, grade: c.grade as GradeLevel }])[0];
 
 /** 不會被匯入的列：查無、已在班上、或同名的人只在範圍外分校（#2493，不提供新建） */
 function isBlocked(result: BatchMatchResultItem | null): boolean {
@@ -398,14 +391,10 @@ export class RosterImportDialogComponent {
       if (id && id !== NOT_YET) takenBy.set(id, row.index);
     }
     const candidates = item.result?.candidates ?? [];
-    const texts = candidates.map(whoText);
+    // 同名的幾位一起比：到生日還分不開就加編號（一位有家長、一位沒有不算分開）
+    const texts = whoTexts(candidates.map((c) => ({ ...c, grade: c.grade as GradeLevel })));
     const options = candidates.map((c, i): CandidateOption => {
-      // 兩位寫出來一樣（同年級同校、沒家長沒生日）：加學號末 4 碼分得開
-      const who =
-        texts.filter((t) => t === texts[i]).length > 1
-          ? [texts[i], `編號 ${studentCode(c.id)}`].filter(Boolean).join(' · ')
-          : texts[i];
-      const base = who ? `${c.name}（${who}）` : c.name;
+      const base = texts[i] ? `${c.name}（${texts[i]}）` : c.name;
       const taken = takenBy.get(c.id);
       if (!c.isActive) {
         return {
@@ -488,8 +477,15 @@ export class RosterImportDialogComponent {
     }
   }
 
+  /** 換了人就重查衝堂：舊的提醒是上一批人的，留著會帶 skipConflictCheck 把新選的人送出去（reviewer3） */
   protected onCandidateChoice(index: number, studentId: string): void {
     this.ambiguousChoice.set({ ...this.ambiguousChoice(), [index]: studentId });
+    this.conflicts.set([]);
+  }
+
+  protected setMatchedConfirmed(confirmed: boolean): void {
+    this.matchedConfirmed.set(confirmed);
+    this.conflicts.set([]);
   }
 
   protected readonly isBlocked = isBlocked;
@@ -621,11 +617,14 @@ export class RosterImportDialogComponent {
     return ['一', '二', '三', '四', '五', '六', '日'][weekday - 1] ?? String(weekday);
   }
 
+  /** 衝堂清單寫「第 3 列 陳品睿」：檔案裡同名兩列才分得出是哪一列 */
   protected studentNameOf(studentId: string): string {
     for (const { row, result } of this.reviewRows()) {
-      if (result?.student?.id === studentId) return row.name;
-      if (result?.status === 'ambiguous' && this.ambiguousChoice()[row.index] === studentId) {
-        return row.name;
+      if (
+        result?.student?.id === studentId ||
+        (result?.status === 'ambiguous' && this.ambiguousChoice()[row.index] === studentId)
+      ) {
+        return `第 ${row.index} 列 ${row.name}`;
       }
     }
     return '該學生';

@@ -1,14 +1,18 @@
 import {
+  afterNextRender,
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  effect,
+  ElementRef,
   inject,
+  Injector,
   OnInit,
   signal,
   viewChild,
 } from '@angular/core';
 import { injectPersonSearch } from '@shared/utils/person-search.util';
-import { gradeSchoolText } from '@shared/utils/student-identity.util';
+import { whoTexts, type WhoFields } from '@shared/utils/student-identity.util';
 import { tap } from 'rxjs';
 import { AuthService } from '@core/auth.service';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
@@ -44,6 +48,11 @@ interface InlineNoticeState {
   readonly summary: string;
   readonly detail: string;
 }
+
+const whoFields = (s: Student): WhoFields => ({
+  ...s,
+  school: s.school?.shortName || s.school?.name,
+});
 
 @Component({
   selector: 'app-parent-detail-dialog',
@@ -92,10 +101,16 @@ export class ParentDetailDialogComponent implements OnInit {
   /** 搜尋既有學生：已經在名單上的不再列 */
   protected readonly studentSearch = injectPersonSearch(
     '學生',
-    (search) =>
-      this.studentsService
-        .list({ search, pageSize: 10 })
-        .pipe(tap((res) => this.studentElsewhere.set(!!res.meta?.elsewhere))),
+    (search) => {
+      // 上一次的「別的分校也有」不能留到這次（搜尋失敗時會一直掛著，reviewer3）
+      this.studentElsewhere.set(false);
+      return this.studentsService.list({ search, pageSize: 10 }).pipe(
+        tap((res) => {
+          this.studentElsewhere.set(!!res.meta?.elsewhere);
+          this.rememberMeta(res.data);
+        }),
+      );
+    },
     (student) => !!this.parent()?.students.some((s) => s.id === student.id),
   );
   /** 打的字跟別的分校某位學生全名一樣（#3762）：寫一句請總管理者確認，不說是誰 */
@@ -104,14 +119,21 @@ export class ParentDetailDialogComponent implements OnInit {
   /** 選了要綁的學生、還沒按〔加入〕（#3762：先確認再存） */
   protected readonly pendingBind = signal<Student | null>(null);
 
-  /** 搜尋結果與確認句寫出是誰：「國二 · 景美國中 · 家長 王國峰」，沒有的欄位不寫 */
+  /**
+   * 搜尋結果、確認句、選好的那顆寫出是誰：「國二 · 景美國中 · 家長 王國峰 · 生日 2012/3/4」；
+   * 同名兩位到生日還分不開再加編號（`whoTexts`，跟匯入同一套，reviewer3）。
+   * 在搜尋回來時跟同一批結果一起算好、記住，選好之後換別的字搜尋，那顆的字也不會變。
+   */
+  private readonly metaById = signal<Record<string, string>>({});
   protected studentMeta(student: Student): string {
-    return [
-      gradeSchoolText(student.grade, student.school?.shortName || student.school?.name),
-      student.parentNames?.length ? `家長 ${student.parentNames.join('、')}` : '',
-    ]
-      .filter(Boolean)
-      .join(' · ');
+    return this.metaById()[student.id] ?? whoTexts([whoFields(student)])[0];
+  }
+  private rememberMeta(students: readonly Student[]): void {
+    const texts = whoTexts(students.map(whoFields));
+    this.metaById.update((m) => ({
+      ...m,
+      ...Object.fromEntries(students.map((s, i) => [s.id, texts[i]])),
+    }));
   }
 
   /** 「要把王小明（國二 · 景美國中 · 家長 王大明）加到王媽媽的孩子裡嗎？」（#3762 定案六） */
@@ -120,14 +142,33 @@ export class ParentDetailDialogComponent implements OnInit {
     return `要把${student.name}${meta ? `（${meta}）` : ''}加到${parentName}的孩子裡嗎？`;
   }
 
+  private readonly injector = inject(Injector);
+  private readonly bindConfirm = viewChild<ElementRef<HTMLElement>>('bindConfirm');
+  /** 按了〔取消〕或〔加入〕：搜尋框重新能用時把焦點放回去（搜尋框在確認時是停用的，焦點會掉） */
+  private readonly returnFocus = signal(false);
+  private readonly focusBack = effect(() => {
+    if (!this.returnFocus() || this.binding() || this.pendingBind()) return;
+    this.returnFocus.set(false);
+    afterNextRender(() => document.getElementById('parent-bind-student')?.focus(), {
+      injector: this.injector,
+    });
+  });
+
   protected pickStudent(picked: Student | string | null): void {
     if (!picked || typeof picked === 'string') return;
     this.pendingBind.set(picked);
+    afterNextRender(() => this.bindConfirm()?.nativeElement.focus(), { injector: this.injector });
+  }
+
+  protected cancelBind(): void {
+    this.pendingBind.set(null);
+    this.returnFocus.set(true);
   }
 
   protected confirmBind(): void {
     const picked = this.pendingBind();
     this.pendingBind.set(null);
+    this.returnFocus.set(true);
     this.bindExistingStudent(picked);
   }
 
