@@ -15,7 +15,7 @@ import { ClassesService } from '@core/classes.service';
 import { CoursesService } from '@core/courses.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { ReferenceDataService } from '@core/reference-data.service';
-import { SessionsService, type Session } from '@core/sessions.service';
+import { SessionsService, type Session, type SessionQueryParams } from '@core/sessions.service';
 import type { Staff } from '@core/staff.service';
 import { StudentsService } from '@core/students.service';
 
@@ -663,6 +663,18 @@ describe('SessionsPage', () => {
       await flush();
       expect(barText()).toContain('篩選中 820 堂');
       expect(barText()).toContain('只列前 500 堂，縮短日期再做');
+    });
+
+    it('篩選結果沒列完（#3598）：清單上方說只列前幾堂；列完了不寫', async () => {
+      const capped = () => el().querySelector('[data-testid="result-capped"]')?.textContent?.trim();
+      c().mode.set('results');
+      c().sessions.set(three());
+      c().totalSessions.set(3);
+      await flush();
+      expect(capped()).toBeUndefined();
+      c().totalSessions.set(820);
+      await flush();
+      expect(capped()).toBe('符合的太多，只列前 3 堂，請縮小日期或加篩選');
     });
 
     it('批次中按工具列那顆：已勾 0 堂不開「要做什麼」，勾了才開', async () => {
@@ -2624,6 +2636,231 @@ describe('SessionsPage', () => {
       expect(todo()).toEqual(['此分校今日未點名 3 堂', '此分校本月未指派 2 堂']);
     });
 
+    describe('篩選結果的標題與日期鈕（#3598）', () => {
+      type R = {
+        mode: { set: (v: string) => void };
+        listDateRange: { set: (v: Date[]) => void };
+        totalSessions: { set: (v: number) => void };
+        selectedTeacherIds: { set: (v: string[]) => void };
+        onFilterPendingAttendance: () => void;
+      };
+      const r = () => component as unknown as R;
+      const root = () => fixture.nativeElement as HTMLElement;
+      const lines = () =>
+        (component as unknown as { headlineLines: () => (string | null)[] }).headlineLines();
+      const chip = () => root().querySelector('[data-testid="result-range"]')?.textContent?.trim();
+      const results = (from: string, to: string) => {
+        r().mode.set('results');
+        r().listDateRange.set([parseISO(from), parseISO(to)]);
+        r().totalSessions.set(2);
+        fixture.detectChanges();
+      };
+
+      it('只有日期條件：寫日期與堂數，一天帶星期、多天寫起訖；沒有「清除篩選」', () => {
+        results('2026-12-24', '2026-12-24');
+        expect(lines()).toEqual(['12/24（四）', '2 堂課。']);
+        expect(chip()).toBe('12/24（四）');
+        expect(root().textContent).not.toContain('清除篩選');
+        expect(root().textContent).not.toContain('篩選中');
+        results('2026-12-01', '2026-12-31');
+        expect(lines()).toEqual(['12/1–12/31', '2 堂課。']);
+        expect(chip()).toBe('12/1–12/31');
+      });
+
+      it('還有別的條件：寫「符合篩選的」，不寫日期', () => {
+        results('2026-12-24', '2026-12-24');
+        r().selectedTeacherIds.set(['t1']);
+        expect(lines()).toEqual(['符合篩選的 2 堂課。', null]);
+      });
+
+      it('從未點名進來：標題說還沒點名、有「清除篩選」；再選老師也說篩過', () => {
+        r().onFilterPendingAttendance();
+        r().totalSessions.set(2);
+        fixture.detectChanges();
+        expect(lines()).toEqual(['還沒點名的 2 堂課。', null]);
+        expect(root().textContent).toContain('清除篩選');
+        r().selectedTeacherIds.set(['t1']);
+        expect(lines()).toEqual(['符合篩選、還沒點名的 2 堂課。', null]);
+      });
+
+      /** 開篩選視窗，回它拿到的資料 */
+      const dialogData = () => {
+        const c = component as unknown as {
+          dialogService: { open: (...a: unknown[]) => unknown };
+          openAdvancedFiltersDialog: () => void;
+        };
+        const open = vi
+          .spyOn(c.dialogService, 'open')
+          .mockReturnValue({ onClose: of(undefined) } as never);
+        c.openAdvancedFiltersDialog();
+        return (open.mock.lastCall?.[1] as { data: { canClear: boolean; pendingOnly: boolean } })
+          .data;
+      };
+
+      it('只有未點名這一個條件：頁面有「清除篩選」、視窗也清得掉', () => {
+        r().onFilterPendingAttendance();
+        // 只留未點名：連結順帶帶來的狀態不算在內，免得是它撐住這兩個斷言
+        (
+          component as unknown as { selectedStatuses: { set: (v: string[]) => void } }
+        ).selectedStatuses.set(['scheduled', 'completed', 'cancelled']);
+        fixture.detectChanges();
+        expect(root().textContent).toContain('清除篩選');
+        expect(dialogData()).toMatchObject({ canClear: true, pendingOnly: true });
+      });
+
+      it('只有日期條件：視窗沒有東西可清', () => {
+        results('2026-12-24', '2026-12-24');
+        expect(dialogData()).toMatchObject({ canClear: false, pendingOnly: false });
+      });
+
+      it('只看一天：清單不再寫日期標題；多天每天一個', () => {
+        const rows = ['2026-12-24', '2026-12-25'].map((date, i) => ({
+          id: `s${i}`,
+          sessionDate: date,
+          startTime: '17:00:00',
+          endTime: '18:00:00',
+          status: 'scheduled',
+          className: '國二數學',
+          classId: 'c1',
+          assignmentStatus: 'assigned',
+        }));
+        const list = (component as unknown as { sessions: { set: (v: unknown[]) => void } })
+          .sessions;
+        const headings = () =>
+          [...root().querySelectorAll('h2')]
+            .map((h) => h.textContent!.replace(/\s+/g, ' ').trim())
+            .filter((t) => /^\d+\/\d+ 週/.test(t));
+        results('2026-12-24', '2026-12-24');
+        list.set(rows.slice(0, 1));
+        fixture.detectChanges();
+        expect(root().textContent).toContain('國二數學');
+        expect(headings()).toEqual([]);
+        results('2026-12-24', '2026-12-25');
+        list.set(rows);
+        fixture.detectChanges();
+        expect(headings()).toEqual(['12/24 週四', '12/25 週五']);
+      });
+
+      describe('未點名帶來的條件算進篩選數、在視窗裡清得掉', () => {
+        const filterText = () =>
+          root()
+            .querySelector('[data-testid="toolbar-filter"]')
+            ?.textContent?.replace(/\s+/g, ' ')
+            .trim();
+        /** 選了一位老師，開篩選視窗、以 `result` 關窗；`pending`＝先從未點名進來 */
+        const closeWith = (result: unknown, pending = true) => {
+          results('2026-12-01', '2026-12-30');
+          if (pending) r().onFilterPendingAttendance();
+          r().selectedTeacherIds.set(['t1']);
+          fixture.detectChanges();
+          if (pending) expect(filterText()).toBe('篩選 · 2');
+          const c = component as unknown as {
+            dialogService: { open: (...a: unknown[]) => unknown };
+            openAdvancedFiltersDialog: () => void;
+          };
+          const open = vi
+            .spyOn(c.dialogService, 'open')
+            .mockReturnValue({ onClose: of(result) } as never);
+          const before = chip();
+          c.openAdvancedFiltersDialog();
+          fixture.detectChanges();
+          expect(open).toHaveBeenCalledWith(
+            SessionAdvancedFiltersDialogComponent,
+            expect.objectContaining({
+              data: expect.objectContaining({ pendingOnly: pending, canClear: true }),
+            }),
+          );
+          return before;
+        };
+        const lastQuery = () =>
+          (
+            sessionsServiceMock.list.mock.lastCall as unknown as [SessionQueryParams] | undefined
+          )?.[0];
+
+        it('清除篩選：條件全清、日期不動、重讀', () => {
+          const before = closeWith('clear');
+          expect(before).toBeTruthy();
+          expect(chip()).toBe(before);
+          expect(filterText()).toBe('篩選');
+          expect((component as unknown as { mode: () => string }).mode()).toBe('results');
+          expect(lastQuery()).toMatchObject({ attendanceTaken: undefined, endedOnly: false });
+          expect(lastQuery()?.teacherIds ?? []).toEqual([]);
+        });
+
+        const NO_CANCELLED = ['scheduled', 'completed'];
+        const ALL = ['scheduled', 'completed', 'cancelled'];
+        const apply = (over: object, pending = true) => {
+          const today = format(new Date(), 'yyyy-MM-dd');
+          // 視窗回傳的是未點名那下帶來的狀態，不是全部
+          closeWith(
+            {
+              from: today,
+              to: today,
+              courseIds: [],
+              classIds: [],
+              studentIds: [],
+              teacherIds: [],
+              statuses: NO_CANCELLED,
+              pendingOnly: false,
+              ...over,
+            },
+            pending,
+          );
+        };
+
+        it('取消「只看還沒點名的課」→ 篩選歸零、停課回來', () => {
+          apply({});
+          expect(filterText()).toBe('篩選');
+          expect(lastQuery()).toMatchObject({
+            attendanceTaken: undefined,
+            endedOnly: false,
+            statuses: ALL,
+          });
+        });
+
+        it('取消時視窗回傳的狀態順序不同（取消再勾回）→ 一樣還原', () => {
+          apply({ statuses: ['completed', 'scheduled'] });
+          expect(filterText()).toBe('篩選');
+          expect(lastQuery()).toMatchObject({ attendanceTaken: undefined, statuses: ALL });
+        });
+
+        it('不是從未點名來、停課收著，開視窗改老師再套用 → 停課照樣收著', () => {
+          (
+            component as unknown as { selectedStatuses: { set: (v: string[]) => void } }
+          ).selectedStatuses.set(NO_CANCELLED);
+          apply({ teacherIds: ['t2'] }, false);
+          expect(lastQuery()).toMatchObject({ teacherIds: ['t2'], statuses: NO_CANCELLED });
+        });
+
+        it('還勾著 → 照舊只算一項、停課照藏', () => {
+          apply({ pendingOnly: true });
+          expect(filterText()).toBe('篩選 · 1');
+          expect(lastQuery()).toMatchObject({
+            attendanceTaken: false,
+            endedOnly: true,
+            statuses: NO_CANCELLED,
+          });
+        });
+
+        it('取消、但自己另外改過狀態 → 狀態照他選的', () => {
+          apply({ statuses: ['cancelled'] });
+          expect(filterText()).toBe('篩選 · 1');
+          expect(lastQuery()).toMatchObject({
+            attendanceTaken: undefined,
+            statuses: ['cancelled'],
+          });
+        });
+      });
+
+      it('「回到課表」在工具列，按了回到單日、日期鈕收掉', () => {
+        results('2026-12-24', '2026-12-24');
+        root().querySelector<HTMLButtonElement>('[data-testid="back-to-schedule"]')!.click();
+        fixture.detectChanges();
+        expect((component as unknown as { mode: () => string }).mode()).toBe('day');
+        expect(chip()).toBeUndefined();
+      });
+    });
+
     it('結果模式（篩選中）不提供「隱藏停課」；單日才有', () => {
       expect(labels()).toContain('隱藏停課');
       (component as unknown as { mode: { set: (v: string) => void } }).mode.set('results');
@@ -3667,8 +3904,15 @@ describe('SessionsPage', () => {
       expect(h1().querySelectorAll('br').length).toBe(1);
       expect(h1().textContent?.replace(/\s+/g, '')).toBe('今天1堂課，沒有異動。');
     });
-    it('篩選結果：不拆行', async () => {
-      (component as unknown as { mode: { set: (v: string) => void } }).mode.set('results');
+    it('篩選結果：只有日期條件時日期、堂數各一行；有別的條件不拆行（#3598）', async () => {
+      const c = component as unknown as {
+        mode: { set: (v: string) => void };
+        selectedTeacherIds: { set: (v: string[]) => void };
+      };
+      c.mode.set('results');
+      fixture.detectChanges();
+      expect(h1().querySelectorAll('br').length).toBe(1);
+      c.selectedTeacherIds.set(['t1']);
       fixture.detectChanges();
       expect(h1().querySelectorAll('br').length).toBe(0);
     });

@@ -11,7 +11,6 @@ import {
   type SessionConditionField,
   type SessionConditions,
 } from '@shared/components/session-conditions/session-conditions.component';
-import { ALL_SESSION_STATUSES } from '@shared/utils/session-status';
 
 export interface SessionAdvancedFiltersDialogData {
   /** 頂欄分校（`[]`＝全部） */
@@ -21,6 +20,10 @@ export interface SessionAdvancedFiltersDialogData {
   readonly students: readonly Student[];
   readonly teachers: readonly Staff[];
   readonly value: SessionConditions;
+  /** 從儀表板「未點名」帶來的條件：有帶才列那一格（#3598） */
+  readonly pendingOnly?: boolean;
+  /** 現在有篩選條件（日期不算）：才放「清除篩選」 */
+  readonly canClear?: boolean;
 }
 
 export interface SessionAdvancedFiltersDialogResult {
@@ -32,7 +35,11 @@ export interface SessionAdvancedFiltersDialogResult {
   readonly studentIds: string[];
   readonly teacherIds: string[];
   readonly statuses: string[];
+  readonly pendingOnly: boolean;
 }
+
+/** 按了「清除篩選」：條件清掉、日期不動（#3598） */
+export const CLEAR_SESSION_FILTERS = 'clear';
 
 /**
  * 課表頁的「篩選」（12-04 擁有者：只留一個入口，桌機手機同一支）。欄位是共用條件元件，按「套用」才寫回。
@@ -60,12 +67,14 @@ export class SessionAdvancedFiltersDialogComponent {
   ];
   protected readonly value = signal<SessionConditions>(this.data?.value ?? EMPTY_CONDITIONS);
 
+  protected readonly pendingOnly = signal(!!this.data?.pendingOnly);
+
   protected close(): void {
     this.ref.close();
   }
 
-  protected clearAll(): void {
-    this.value.set({ ...EMPTY_CONDITIONS, statuses: [...ALL_SESSION_STATUSES] });
+  protected clearFilters(): void {
+    this.ref.close(CLEAR_SESSION_FILTERS);
   }
 
   protected apply(): void {
@@ -78,6 +87,7 @@ export class SessionAdvancedFiltersDialogComponent {
       studentIds: [...v.studentIds],
       teacherIds: [...v.teacherIds],
       statuses: [...v.statuses],
+      pendingOnly: this.pendingOnly(),
     } satisfies SessionAdvancedFiltersDialogResult);
   }
 }

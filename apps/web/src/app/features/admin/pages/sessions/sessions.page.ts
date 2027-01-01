@@ -3,7 +3,6 @@ import {
   AUDIT_LOG_PERMISSION,
   AuditLogButtonComponent,
 } from '@shared/components/audit-log-button/audit-log-button.component';
-import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import {
   Component,
   DestroyRef,
@@ -35,7 +34,10 @@ import {
   startOfWeek,
 } from 'date-fns';
 import type { Subscription } from 'rxjs';
+import { FormsModule } from '@angular/forms';
 import type { MenuItem } from 'primeng/api';
+import { DatePickerModule } from 'primeng/datepicker';
+import { PopoverModule } from 'primeng/popover';
 import { DialogService } from 'primeng/dynamicdialog';
 
 import { RoutesCatalog, type RouteObj } from '@core/smart-enums/routes-catalog';
@@ -95,7 +97,6 @@ const iso = (d: Date) => format(d, 'yyyy-MM-dd');
     CampusScopeLineComponent,
     EmptyStateComponent,
     AuditLogButtonComponent,
-    TextSwapDirective,
     LiveRefreshButtonComponent,
     LiveRefreshControlsComponent,
     PullToRefreshDirective,
@@ -105,6 +106,9 @@ const iso = (d: Date) => format(d, 'yyyy-MM-dd');
     CampusScopeNoteComponent,
     PopupMenuComponent,
     DatePipe,
+    DatePickerModule,
+    FormsModule,
+    PopoverModule,
     RouterLink,
     SessionBatchComponent,
     ScheduleGanttComponent,
@@ -152,24 +156,45 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
   protected readonly resultChapters = computed(() => groupByDate(this.displayedSessions()));
   /** 一次最多拿幾堂（甘特與篩選結果都不分頁） */
   protected readonly FETCH_LIMIT = FETCH_LIMIT;
-  /** 色面標題用的區間（`10/1–10/31`）；只選了起日時只寫一天 */
+  /** 篩選結果只看一天（起訖同一天，或只選了起日） */
+  protected readonly singleDay = computed(() => {
+    const [from, to] = this.listDateRange();
+    return !!from && (!to || isSameDay(from, to));
+  });
+  /** 篩選結果的日期：`10/1–10/31`，一天寫 `10/1（四）`；標題與工具列日期鈕共用 */
   protected readonly rangeLabel = computed(() => {
     const [from, to] = this.listDateRange();
     if (!from) return '';
-    return to ? `${format(from, 'M/d')}–${format(to, 'M/d')}` : format(from, 'M/d');
+    if (this.singleDay()) return `${format(from, 'M/d')}（${WEEKDAY[from.getDay()]}）`;
+    return `${format(from, 'M/d')}–${format(to!, 'M/d')}`;
   });
 
-  /** 色面標題的兩行（A6：「…堂課，」換行「…堂有異動。」）；篩選結果那句不拆 */
+  /** 色面標題的兩行（A6：「…堂課，」換行「…堂有異動。」）；篩選結果只有日期條件時，日期一行、堂數一行 */
   protected readonly headlineLines = computed<[string, string | null]>(() => {
     const h = this.headline();
-    const i = this.mode() === 'results' ? -1 : h.indexOf('，');
+    if (this.mode() === 'results') {
+      const range = this.rangeLabel();
+      return range && h.startsWith(range) ? [range, h.slice(range.length).trim()] : [h, null];
+    }
+    const i = h.indexOf('，');
     return i < 0 ? [h, null] : [h.slice(0, i + 1), h.slice(i + 1)];
   });
 
   protected readonly headline = computed(() => {
     if (this.mode() === 'results') {
+      // #3598：只有日期條件才寫日期；還有別的條件寫日期會被讀成「那天只有這幾堂」
+      const n = `${this.displayedTotal()} 堂課。`;
+      const picked =
+        this.selectedCourseIds().length +
+          this.selectedTeacherIds().length +
+          this.selectedClassIds().length +
+          this.selectedStudentIds().length >
+        0;
+      // 儀表板未點名帶來的條件，標題直接說
+      if (this.attendanceTakenFilter() === false)
+        return `${picked ? '符合篩選、' : ''}還沒點名的 ${n}`;
       const range = this.rangeLabel();
-      return `${range ? range + '，' : ''}符合篩選的 ${this.displayedTotal()} 堂課。`;
+      return this.hasActiveFilters() || !range ? `符合篩選的 ${n}` : `${range} ${n}`;
     }
     const all = this.displayedSessions();
     if (all.length === 0) return `${this.dayName()}沒有排課。`;

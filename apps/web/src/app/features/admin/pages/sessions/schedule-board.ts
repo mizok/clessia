@@ -30,6 +30,7 @@ import { OverlayContainerService } from '@core/overlay-container.service';
 import { StudentsService, type Student } from '@core/students.service';
 import { SystemClockService, taipeiWallClock } from '@core/system-clock.service';
 import {
+  CLEAR_SESSION_FILTERS,
   SessionAdvancedFiltersDialogComponent,
   type SessionAdvancedFiltersDialogData,
   type SessionAdvancedFiltersDialogResult,
@@ -113,6 +114,10 @@ const FILTER_KEYS = {
   students: 'students',
   statuses: 'statuses',
 } as const;
+
+/** 未點名的連結帶來的那組狀態（排掉停課）；勾選順序不算 */
+const isPendingStatuses = (statuses: readonly string[]): boolean =>
+  [...statuses].sort().join() === [...DEFAULT_STATUSES].sort().join();
 
 /**
  * 課表（單日，`SessionsPage`）與週總覽（`SessionsWeekPage`）共用的那一半：篩選、取數、批次處理、
@@ -249,8 +254,13 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
     if (this.selectedTeacherIds().length > 0) count++;
     if (this.selectedClassIds().length > 0) count++;
     if (this.selectedStudentIds().length > 0) count++;
-    // 判準是「有沒有在濾」而不是「跟預設一不一樣」——見 shared/utils/session-status.ts（#640）
-    if (statusesAreFiltering(this.selectedStatuses())) count++;
+    // 儀表板未點名帶來的條件（#3598）：不算進去就看不出有在篩
+    const pending = this.attendanceTakenFilter() !== undefined || this.endedOnlyFilter();
+    if (pending) count++;
+    // 判準是「有沒有在濾」而不是「跟預設一不一樣」——見 shared/utils/session-status.ts（#640）。
+    // 未點名的連結順帶排掉停課（停課本來就不用點名）：同一下帶來的，不多算一項
+    const statuses = this.selectedStatuses();
+    if (statusesAreFiltering(statuses) && !(pending && isPendingStatuses(statuses))) count++;
     return count;
   });
 
@@ -261,7 +271,10 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
       this.selectedClassIds().length > 0 ||
       this.selectedStudentIds().length > 0 ||
       // **刻意是「跟預設一不一樣」**：這個 signal 控的是「清除篩選」，清除的目標就是回到預設
-      !this.isDefaultStatuses(),
+      !this.isDefaultStatuses() ||
+      // 儀表板未點名帶來的條件（#3598）
+      this.attendanceTakenFilter() !== undefined ||
+      this.endedOnlyFilter(),
   );
 
   /** 目前狀態篩選正在隱藏幾堂已停課（#640）。0 = 沒有東西被隱藏 */
@@ -604,6 +617,8 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
         teacherIds: this.selectedTeacherIds(),
         statuses: this.selectedStatuses(),
       },
+      pendingOnly: this.attendanceTakenFilter() === false,
+      canClear: this.hasActiveFilters(),
     };
     const ref = this.dialogService.open(SessionAdvancedFiltersDialogComponent, {
       width: 'var(--dlg-w-md)',
@@ -616,12 +631,23 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
       data,
     });
 
-    ref?.onClose.subscribe((result?: SessionAdvancedFiltersDialogResult) => {
+    type Closed = SessionAdvancedFiltersDialogResult | typeof CLEAR_SESSION_FILTERS;
+    ref?.onClose.subscribe((result?: Closed) => {
       if (!result) return;
+      if (result === CLEAR_SESSION_FILTERS) return this.clearFilters();
       this.selectedCourseIds.set(result.courseIds);
       this.selectedTeacherIds.set(result.teacherIds);
       this.selectedClassIds.set(result.classIds);
-      this.selectedStatuses.set(result.statuses);
+      // 取消「只看還沒點名的課」：同一下帶來的狀態一起還原，不然停課還藏著、篩選數不歸零；自己另外改過的不動
+      const dropPending =
+        this.attendanceTakenFilter() === false &&
+        !result.pendingOnly &&
+        isPendingStatuses(result.statuses);
+      this.selectedStatuses.set(dropPending ? [...ALL_SESSION_STATUSES] : result.statuses);
+      if (!result.pendingOnly) {
+        this.attendanceTakenFilter.set(undefined);
+        this.endedOnlyFilter.set(false);
+      }
       this.selectedStudentIds.set(result.studentIds);
       // 在篩選都設好之後：週總覽選了日期區間是帶著篩選去課表的篩選結果
       this.applyFilterDateRange(result.from, result.to);
