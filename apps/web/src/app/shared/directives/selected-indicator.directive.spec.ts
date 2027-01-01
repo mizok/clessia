@@ -125,6 +125,27 @@ describe('SelectedIndicatorDirective（#1641、#3773）', () => {
     expect(t.at()).toEqual(['0px', '52px', '80px', '44px']);
   });
 
+  it('手機兩個字的分頁：按鈕撐到 44 寬，底線只跟字一樣寬、從字的左緣開始；膠囊照整顆', () => {
+    const rect = (left: number, width: number) => ({ left, width }) as DOMRect;
+    const proto = Range.prototype as { getBoundingClientRect?: () => DOMRect };
+    const original = proto.getBoundingClientRect;
+    proto.getBoundingClientRect = () => rect(208, 28);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect(200, 44));
+    try {
+      const t = setup();
+      t.box['b'] = [76, 0, 44, 44];
+      t.fixture.componentInstance.tab.set('b');
+      t.fixture.detectChanges();
+      expect(t.at()).toEqual(['84px', '0px', '28px', '44px']);
+
+      const fill = setup('fill');
+      expect(fill.at()).toEqual(['0px', '0px', '60px', '44px']);
+    } finally {
+      if (original) proto.getBoundingClientRect = original;
+      else delete proto.getBoundingClientRect;
+    }
+  });
+
   it('課表日期列（line）不變：沒有分頁的樣子，也不從內容區的淡入淡出裡拆出來', () => {
     const { nav } = setup('line');
     expect([...nav.classList].sort()).toEqual(['selected-indicator', READY]);

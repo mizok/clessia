@@ -87,7 +87,19 @@ export class SelectedIndicatorDirective {
       x += n.offsetLeft;
       y += n.offsetTop;
     }
-    const box = { x, y, w: target.offsetWidth, h: target.offsetHeight };
+    let w = target.offsetWidth;
+    if (this.indicatorKind() === 'tab') {
+      // 底線跟字一樣寬：手機的按鈕最小 44 寬，兩個字的分頁會比字寬一截（按得到的範圍不變）
+      const range = document.createRange();
+      range.selectNodeContents(target);
+      // jsdom 的 Range 沒有排版
+      const text = range.getBoundingClientRect?.();
+      if (text?.width) {
+        x += Math.round(text.left - target.getBoundingClientRect().left);
+        w = Math.round(text.width);
+      }
+    }
+    const box = { x, y, w, h: target.offsetHeight };
     const next = Object.values(box).join();
     // 換選中時字重變了，ResizeObserver 會緊接著再來一次：位置一樣就不動，不然會把正在滑的截掉
     if (next === this.last) return;
