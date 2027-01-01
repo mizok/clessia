@@ -1491,8 +1491,9 @@
   ::view-transition-group(*.vt-still) {
     animation: none;
   }
-  /* 新畫面是活的，底線的 transition 在裡面照跑；舊的整張不要，不然字會疊兩份 */
-  ::view-transition-new(*.vt-still) {
+  /* 新畫面是活的，底線的 transition 在裡面照跑；舊的整張不要，不然字會疊兩份。
+     只有一邊（從別頁進系統設定、離開它）就照預設淡入淡出，不然整排會先跳出來蓋在舊頁上 */
+  ::view-transition-new(*.vt-still):not(:only-child) {
     animation: none;
   }
   ::view-transition-old(*.vt-still):not(:only-child) {
