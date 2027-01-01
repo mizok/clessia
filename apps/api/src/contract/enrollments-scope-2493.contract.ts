@@ -405,4 +405,34 @@ run('#2493 報名改／改狀態／刪／批次比對看分校範圍', () => {
       expect.objectContaining({ index: 1, status: 'ambiguous', reasons: ['duplicate_rows'] }),
     ]);
   });
+
+  it('GET /students?search（#3762）：受限分校打的字跟別校學生全名一樣才說 elsewhere，只打一半不說；不受限不帶', async () => {
+    const list = async (scope: 'all' | 'c1', search: string) => {
+      ctx.campusScope = scope === 'all' ? null : [fx.c1];
+      try {
+        const res = await app.request(
+          `/api/students?search=${encodeURIComponent(search)}&withToday=false`,
+          {},
+          env,
+        );
+        expect(res.status).toBe(200);
+        return (await res.json()) as { data: Array<{ id: string }>; meta: { elsewhere?: boolean } };
+      } finally {
+        ctx.campusScope = null;
+      }
+    };
+    // 張別校只在 C2：全名（含空白）→ 有，但不給是誰
+    const full = await list('c1', '張 別校');
+    expect(full.meta.elsewhere).toBe(true);
+    expect(full.data).toEqual([]);
+    // 只打姓或一半名字：不說
+    expect((await list('c1', '張')).meta.elsewhere).toBe(false);
+    expect((await list('c1', '別校')).meta.elsewhere).toBe(false);
+    // 王同名：範圍內 w1 照列，C2 的 w2 只說「有」
+    const both = await list('c1', '王同名');
+    expect(both.meta.elsewhere).toBe(true);
+    expect(both.data.map((s) => s.id)).toEqual([fx.w1]);
+    // 不受限：看得到全部，不帶 elsewhere
+    expect((await list('all', '張別校')).meta.elsewhere).toBeUndefined();
+  });
 });

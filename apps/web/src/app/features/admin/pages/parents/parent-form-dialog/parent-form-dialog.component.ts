@@ -29,6 +29,8 @@ import {
   type Student,
 } from '@core/students.service';
 import { injectPersonSearch } from '@shared/utils/person-search.util';
+import { gradeSchoolText } from '@shared/utils/student-identity.util';
+import { tap } from 'rxjs';
 import { AuthService } from '@core/auth.service';
 import type { BatchPlan } from '@core/enrollments.service';
 import { SchoolsService, type School } from '@core/schools.service';
@@ -184,9 +186,24 @@ export class ParentFormDialogComponent {
   /** 搜尋既有學生：已經在名單上的不再列 */
   protected readonly studentSearch = injectPersonSearch(
     '學生',
-    (search) => this.studentsService.list({ search, pageSize: 10 }),
+    (search) =>
+      this.studentsService
+        .list({ search, pageSize: 10 })
+        .pipe(tap((res) => this.studentElsewhere.set(!!res.meta?.elsewhere))),
     (student) => this.selectedStudents().some((s) => s.id === student.id),
   );
+  /** 打的字跟別的分校某位學生全名一樣（#3762）：寫一句請總管理者確認，不說是誰 */
+  protected readonly studentElsewhere = signal(false);
+
+  /** 搜尋結果與選好的寫出是誰：「國二 · 景美國中 · 家長 王國峰」；表單的儲存就是確認（#3762 定案六） */
+  protected studentMeta(student: Student): string {
+    return [
+      gradeSchoolText(student.grade, student.school?.name),
+      student.parentNames?.length ? `家長 ${student.parentNames.join('、')}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
 
   protected updateNewStudent(patch: Partial<ReturnType<typeof this.newStudent>>): void {
     this.newStudent.update((n) => ({ ...n, ...patch }));

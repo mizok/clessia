@@ -8,6 +8,8 @@ import {
   viewChild,
 } from '@angular/core';
 import { injectPersonSearch } from '@shared/utils/person-search.util';
+import { gradeSchoolText } from '@shared/utils/student-identity.util';
+import { tap } from 'rxjs';
 import { AuthService } from '@core/auth.service';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -90,10 +92,44 @@ export class ParentDetailDialogComponent implements OnInit {
   /** 搜尋既有學生：已經在名單上的不再列 */
   protected readonly studentSearch = injectPersonSearch(
     '學生',
-    (search) => this.studentsService.list({ search, pageSize: 10 }),
+    (search) =>
+      this.studentsService
+        .list({ search, pageSize: 10 })
+        .pipe(tap((res) => this.studentElsewhere.set(!!res.meta?.elsewhere))),
     (student) => !!this.parent()?.students.some((s) => s.id === student.id),
   );
+  /** 打的字跟別的分校某位學生全名一樣（#3762）：寫一句請總管理者確認，不說是誰 */
+  protected readonly studentElsewhere = signal(false);
   protected readonly binding = signal(false);
+  /** 選了要綁的學生、還沒按〔加入〕（#3762：先確認再存） */
+  protected readonly pendingBind = signal<Student | null>(null);
+
+  /** 搜尋結果與確認句寫出是誰：「國二 · 景美國中 · 家長 王國峰」，沒有的欄位不寫 */
+  protected studentMeta(student: Student): string {
+    return [
+      gradeSchoolText(student.grade, student.school?.name),
+      student.parentNames?.length ? `家長 ${student.parentNames.join('、')}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+
+  /** 「要把王小明（國二 · 景美國中 · 家長 王大明）加到王媽媽的孩子裡嗎？」（#3762 定案六） */
+  protected bindQuestion(student: Student, parentName: string): string {
+    const meta = this.studentMeta(student);
+    return `要把${student.name}${meta ? `（${meta}）` : ''}加到${parentName}的孩子裡嗎？`;
+  }
+
+  protected pickStudent(picked: Student | string | null): void {
+    if (!picked || typeof picked === 'string') return;
+    this.pendingBind.set(picked);
+  }
+
+  protected confirmBind(): void {
+    const picked = this.pendingBind();
+    this.pendingBind.set(null);
+    this.bindExistingStudent(picked);
+  }
 
   /**
    * 綁定一個**既有**的學生。
