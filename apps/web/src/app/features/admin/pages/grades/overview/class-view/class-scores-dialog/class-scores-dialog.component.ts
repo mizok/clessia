@@ -1,3 +1,4 @@
+import { injectCanOpen } from '@core/page-access';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -80,6 +81,7 @@ export class ClassScoresDialogComponent implements OnInit {
   private readonly messageService = inject(MessageService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly router = inject(Router);
+  private readonly canOpen = injectCanOpen();
   private readonly ref = inject(DynamicDialogRef);
   private readonly config = inject(DynamicDialogConfig<ClassScoresDialogData>);
 
@@ -243,6 +245,13 @@ export class ClassScoresDialogComponent implements OnInit {
   protected goToScoreEntry(exam: AcademyExam): void {
     this.router.navigate(['/admin/grades/exams', 'academy', exam.id, 'scores']);
     this.ref.close();
+  }
+
+  private classUrl(): string {
+    return `/admin/courses/${this.classData?.courseId}/classes/${this.classData?.id}`;
+  }
+  protected canOpenClass(): boolean {
+    return this.canOpen(this.classUrl());
   }
 
   protected goToClassDetail(): void {

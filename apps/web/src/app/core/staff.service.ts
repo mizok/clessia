@@ -17,8 +17,7 @@ export type StaffStatus = 'active' | 'inactive' | 'archived';
  * **抄的清單必須有機制守**（c11）：
  *
  * - **順序與內容跟權威清單逐項相同**，由 `npm run harness` 的 A7d 守著
- * - **少一個值會讓 `PERMISSION_OPTIONS` 編譯失敗** ——
- *   它是從這個陣列生成的，而標籤表是 `Record<Permission, …>`
+ * - **少一個值會讓 `PERMISSION_LEVEL` 編譯失敗**（`Record<Permission, …>`）
  *
  * 之前這裡是一串手寫的 union，跟選項清單各一份，**兩份都少了 `manage_org_settings`**
  * （#772）：那個權限擋得住 API 的寫入，畫面上卻沒有人給得出來。
@@ -37,6 +36,43 @@ export const PERMISSIONS = [
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
+
+/**
+ * 管理員只分普通、高級兩級（#3705）。照抄 `apps/api/src/lib/permissions.ts` 的同名表，由 `npm run harness` 對。
+ * `owner`＝兩級都不含，只有擁有者能給（指定管理員、看全部分校）。用 `Record`：新增權限漏標級別就編譯不過。
+ */
+export const PERMISSION_LEVEL: Record<Permission, 'basic' | 'advanced' | 'owner'> = {
+  basic_operations: 'basic',
+  manage_courses: 'advanced',
+  manage_students: 'advanced',
+  manage_finance: 'advanced',
+  manage_staff: 'advanced',
+  manage_roles: 'owner',
+  manage_org_settings: 'advanced',
+  view_reports: 'advanced',
+  all_campuses: 'owner',
+  send_announcements: 'advanced',
+};
+
+export type AdminLevel = 'basic' | 'advanced';
+
+/** 每一級給的那一組權限；高級含普通的 */
+export const LEVEL_PERMISSIONS: Record<AdminLevel, readonly Permission[]> = {
+  basic: PERMISSIONS.filter((p) => PERMISSION_LEVEL[p] === 'basic'),
+  advanced: PERMISSIONS.filter((p) => PERMISSION_LEVEL[p] !== 'owner'),
+};
+
+/** 級別不另存，用那組值比對；對不上（舊的混搭）是 null＝還沒選，不猜。看哪幾間分校另外選，不影響級別 */
+export function levelOf(held: readonly string[]): AdminLevel | null {
+  const mine = new Set(held.filter((p) => p !== 'all_campuses'));
+  return (
+    (['basic', 'advanced'] as const).find(
+      (level) =>
+        LEVEL_PERMISSIONS[level].length === mine.size &&
+        LEVEL_PERMISSIONS[level].every((p) => mine.has(p)),
+    ) ?? null
+  );
+}
 
 /**
  * 全部權限（含日後新增的）。後端 `lib/permissions.ts` 的 `WILDCARD_PERMISSION`。

@@ -179,8 +179,9 @@ describe('CampusFormDialogComponent —— A6 campusForm（#1314 SE3）', () => 
   it('編輯：點名方式是另一個動作，不在表單裡；存表單不帶它（#3493）', () => {
     const { el, attendanceMode, update, save, type } = setup(['manage_org_settings']);
     expect(attendanceMode).toHaveBeenCalledWith('cp-1');
-    expect(el.querySelector('[data-part="mode-now"]')!.textContent).toContain('日到班');
-    expect(el.querySelector('app-select-field')).toBeNull();
+    expect(el.querySelector<HTMLInputElement>('input[name="campus-mode"]:checked')!.value).toBe(
+      'daily_checkin',
+    );
     type('campus-phone', '02-1234-5678');
     save();
     expect(update.mock.calls[0]?.[1]).toMatchObject({ phone: '02-1234-5678' });
@@ -202,19 +203,23 @@ describe('CampusFormDialogComponent —— A6 campusForm（#1314 SE3）', () => 
     expect(closed).toHaveBeenCalledWith(CAMPUS);
   });
 
-  it('新增：點名方式只有兩個選項、各寫選了會怎樣；清不掉；不查現況', () => {
-    const { el, cmp, attendanceMode, create, save, type } = setup(['manage_org_settings'], null);
+  it('新增：點名方式是兩個附說明的選項，選了就好、不跳視窗；不查現況', () => {
+    const { el, fixture, attendanceMode, create, save, type } = setup(
+      ['manage_org_settings'],
+      null,
+    );
     expect(attendanceMode).not.toHaveBeenCalled();
-    expect(el.textContent).not.toContain('沿用');
-    const help = el.querySelector('[data-part="mode-help"]')!.textContent!;
-    expect(help).toContain('日到班：學生在門口刷一次卡，當天所有的課都算到');
-    expect(help).toContain('隨堂點名：每堂課逐一點名');
-    expect((cmp as any).modeOptions.map((o: { label: string }) => o.label)).toEqual([
-      '日到班',
-      '隨堂點名',
+    const radios = [...el.querySelectorAll<HTMLInputElement>('input[name="campus-new-mode"]')];
+    expect(radios.map((r) => [r.value, r.checked])).toEqual([
+      ['daily_checkin', true],
+      ['per_session', false],
     ]);
-    (cmp as any).setMode('per_session');
-    (cmp as any).setMode(null);
+    expect(radios[0]!.closest('label')!.textContent).toContain('學生到門口刷一次卡');
+    expect(radios[1]!.closest('label')!.textContent).toContain('每堂課都要點名');
+    radios[1]!.click();
+    fixture.detectChanges();
+    expect(radios.map((r) => r.checked)).toEqual([false, true]);
+    expect(el.querySelectorAll('dialog[open]')).toHaveLength(1);
     type('campus-name', '新分校');
     save();
     expect(create.mock.calls[0]?.[0]).toMatchObject({ attendanceMode: 'per_session' });

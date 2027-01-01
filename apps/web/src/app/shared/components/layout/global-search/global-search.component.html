@@ -7,7 +7,7 @@
     #head
     class="min-w-0 flex-1 border-0 bg-transparent px-0.5 py-px text-md text-white outline-none placeholder:text-zinc-400"
     type="search"
-    placeholder="找學生、家長、帳單、班級"
+    [placeholder]="placeholder()"
     aria-label="全站搜尋"
     role="combobox"
     aria-autocomplete="list"
@@ -62,7 +62,7 @@
       #own
       class="min-w-0 flex-1 border-0 bg-transparent text-base text-zinc-900 outline-none placeholder:text-zinc-600"
       type="search"
-      placeholder="找學生、家長、帳單、班級"
+      [placeholder]="placeholder()"
       aria-label="全站搜尋"
       role="combobox"
       aria-autocomplete="list"
@@ -82,7 +82,11 @@
   >
     @if (!query().trim()) {
       <p class="m-0 p-3 text-md text-zinc-600">
-        打學生或家長名字、家長電話後四碼、帳單編號、班名或課程名
+        @if (onlyStudents()) {
+          打學生或家長的名字，或家長電話後四碼
+        } @else {
+          打學生或家長名字、家長電話後四碼、帳單編號、班名或課程名
+        }
       </p>
     } @else if (failed()) {
       <p class="m-0 p-3 text-md text-zinc-600">沒有搜到，可能是連線問題。再打一次試試。</p>
@@ -118,7 +122,9 @@
       } @empty {
         @if (r.failed.length === 0) {
           <p class="m-0 p-3 text-md text-zinc-600">
-            找不到「{{ query().trim() }}」。試試只打姓氏、家長電話的後四碼、帳單編號或班名。
+            找不到「{{ query().trim() }}」。試試只打姓氏{{
+              onlyStudents() ? '或家長電話的後四碼。' : '、家長電話的後四碼、帳單編號或班名。'
+            }}
           </p>
         }
       }

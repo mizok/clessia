@@ -94,7 +94,9 @@ describe('PrintCardsDialogComponent', () => {
     const list = students(2, 1);
     await d.resolve(list);
     expect(d.text()).toContain('會印 2 位的到班卡');
-    expect(d.text()).toContain('略過 1 位還沒有到班卡的學生');
+    expect(d.text()).toContain(
+      '有 1 位學生還沒有到班卡，這次先不印。第一次發卡，請找有高級權限的人來印。',
+    );
     d.accept().click();
     expect(d.close).toHaveBeenCalledWith(list.slice(0, 2));
   });

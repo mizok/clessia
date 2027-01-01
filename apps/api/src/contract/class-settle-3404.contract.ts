@@ -1341,6 +1341,25 @@ run('班結束後要處理的名單（#3404）', () => {
       });
     });
 
+    it('停權的人當場開單：明細記下停權沒來的堂，改決定時不再拿那幾堂來問（#3580）', async () => {
+      const { klass, ids } = await january('當場開停權');
+      const kid = await enroll(klass, { status: 'suspended', changed: '2026-01-06' });
+      await endClass(klass);
+      const month = { periodMonth: '2026-01-01', billingPeriodId: null };
+      expect(await decide(kid, {}, { unbilled: [{ ...month, amount: 400 }] })).toMatchObject({
+        ok: true,
+        opened: [{ amount: 400 }],
+      });
+      const [item] = await q<{ skipped: string[] }>(
+        "select suspended_session_ids as skipped from invoice_items where enrollment_id = $1 and type = 'tuition'",
+        [kid.id],
+      );
+      expect([...item!.skipped].sort()).toEqual(
+        ['2026-01-07', '2026-01-12', '2026-01-14'].map((d) => ids.get(d)!).sort(),
+      );
+      expect((await formOf(kid))!.invoices.flatMap((i) => i.suspended)).toEqual([]);
+    });
+
     it('班在本校、帳單在分校：只看得到一邊的不能送', async () => {
       const { klass } = await january('決定跨校');
       const kid = await enroll(klass);

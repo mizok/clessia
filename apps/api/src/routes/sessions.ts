@@ -371,7 +371,7 @@ const SessionMealSchema = z.object({
   classId: z.string(),
   /** 只來試聽的：不會收到課務通知，要請行政自己通知 */
   trialOnly: z.boolean(),
-  /** 餐訂在哪一校；別校的也列，已開帳的別校餐要請那校處理 */
+  /** 餐訂在哪一校（＝那班的分校；別校的不列，#3764） */
   campusName: z.string(),
 });
 const SessionMealPlanSchema = z
@@ -381,10 +381,7 @@ const SessionMealPlanSchema = z
     /** 已經開進帳單，這裡不動 */
     billed: z.array(SessionMealSchema),
     /** 之前因為沒課取消、現在又有課的 */
-    restorable: z.array(
-      // `restoreCampusName`＝選訂回的話會訂在哪一校
-      SessionMealSchema.extend({ onLeave: z.boolean(), restoreCampusName: z.string() }),
-    ),
+    restorable: z.array(SessionMealSchema.extend({ onLeave: z.boolean() })),
   })
   .openapi('SessionMealPlan');
 

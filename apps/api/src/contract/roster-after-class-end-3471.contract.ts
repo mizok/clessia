@@ -5,9 +5,10 @@ import { saveDecisionsInTx, undecidedSessions } from '../lib/cancelled-unmade';
 import { createChildDb } from '../lib/child-db';
 import { endFinishedClasses } from '../lib/class-auto-end';
 import { applyClassEnd } from '../lib/class-end';
+import { reopenClass } from '../lib/class-reopen';
 import { classSettleList } from '../lib/class-settle';
 import { enqueueClassSettleNotices } from '../lib/class-settle-notice';
-import { planSettlement } from '../lib/withdraw-settlement';
+import { planSettlement, readEnrollment, readUnbilled } from '../lib/withdraw-settlement';
 import { PERMISSIONS } from '../lib/permissions';
 import { withTx } from '../lib/pg-tx';
 import { packsLeft } from '../lib/session-pack-sql';
@@ -503,7 +504,7 @@ run('#3471 班結束之後的課認名單', () => {
   describe('同一班退掉又重報，一堂只算一筆（定案 issuecomment-8254121023、8254195734）', () => {
     const FEB = '2026-02-10';
     /** 1 月四堂＋2/10 一堂；舊的跟著班 1/30 結束，班恢復到 2/28，2/1 重新報名 */
-    const rejoined = async (was: string, now: string, own = false) => {
+    const rejoined = async (was: string, now: string, own = false, pausedFrom?: string) => {
       const c = await january();
       // 課都排完了才按堂算
       await q("update classes set sessions_through = '2026-02-28' where id = $1", [c.klass]);
@@ -512,6 +513,13 @@ run('#3471 班結束之後的課認名單', () => {
         c.klass,
         own ? { to: '2026-01-20', mode: was } : { to: END, mode: was },
       );
+      if (pausedFrom) {
+        await q("update enrollments set status = 'suspended' where id = $1", [old.id]);
+        await q('update enrollment_pauses set started_at = $2 where enrollment_id = $1', [
+          old.id,
+          `${pausedFrom}T00:00:00+08:00`,
+        ]);
+      }
       if (own) await q("update enrollments set status = 'withdrawal' where id = $1", [old.id]);
       await autoEnd();
       await q(
@@ -600,6 +608,97 @@ run('#3471 班結束之後的課認名單', () => {
       const makeup = await session(w.klass, MADE);
       await q('update sessions set makeup_for_session_id = $2 where id = $1', [makeup, w.last]);
       expect(await w.billed()).toEqual([2, 2000]);
+    });
+
+    it.each([
+      ['停權到班結束', false, 3],
+      ['停權中自己 1/20 退班', true, 2],
+    ] as const)(
+      '%s、2/1 重報，1/27 調到 2/3 有來上：退班試算兩筆合起來只算一次（#3580）',
+      async (_, own, oldUsed) => {
+        const w = await rejoined('period', 'period', own, '2026-01-14');
+        await move(w.last, '2026-01-27', MADE, own ? null : [w.old.student]);
+        await came(w.old, [w.ids[0]!, w.ids[1]!, w.last, w.feb]);
+        // 2/3 來過，最後上課日只能選到那天以後；舊的照樣只數到自己的結束日
+        const usage = async (kid: Kid, lastDay: string) => {
+          const input = { orgId: ctx.orgId, enrollmentId: kid.id, today: FEB, now: '23:59' };
+          const enrollment = (await readEnrollment(pool!, ctx.orgId, kid.id))!;
+          const { unbilled } = await readUnbilled(pool!, input, enrollment, lastDay, null);
+          return unbilled.map((u) => [u.usage.used, u.usage.suspended, u.usage.total]);
+        };
+        // 來了四堂（1/6、1/13、2/3、2/10），兩筆加起來就是四堂；停權沒來的只有 1/20
+        expect([await usage(w.old, own ? '2026-01-20' : FEB), await usage(w.again, FEB)]).toEqual([
+          [[oldUsed, 1, 5]],
+          [[4 - oldUsed, 0, 5]],
+        ]);
+      },
+    );
+
+    describe('已經開過帳才退班：試算上了幾堂（#3580）', () => {
+      const usage = async (kid: Kid, lastDay: string, today = FEB) => {
+        const res = await planSettlement(pool!, {
+          orgId: ctx.orgId,
+          enrollmentId: kid.id,
+          lastDay,
+          today,
+          now: '23:59',
+        });
+        if (!res.ok) throw new Error(res.reason);
+        return res.plan.invoices.map((i) => [i.usage.used, i.usage.total]);
+      };
+
+      /** 1/25 班延到 2/28、沒勾他：還在籍，照原本的 1/30 結束 */
+      const notExtended = async () => {
+        const { klass, last } = await january();
+        const kid = await enroll(klass, { to: END });
+        await bill(kid);
+        const extended = await reopenClass(pool!, {
+          orgId: ctx.orgId,
+          classId: klass,
+          endDate: '2026-02-28',
+          today: '2026-01-25',
+          now: '12:00:00',
+          enrollmentIds: [],
+          sessionIds: [],
+          userId: ctx.admin,
+          userName: null,
+          at: new Date('2026-01-25T12:00:00+08:00'),
+        });
+        expect(typeof extended, String(extended)).toBe('object');
+        return { klass, last, kid };
+      };
+
+      it('班延長沒勾他、1/27 調到 2/3 名單有他，1/30 退班：四堂都算', async () => {
+        const { last, kid } = await notExtended();
+        await move(last, '2026-01-27', MADE, [kid.student]);
+        expect(await usage(kid, END, END)).toEqual([[4, 4]]);
+      });
+
+      it('重報的那筆期繳開過帳：1/27 調到 2/3 有來上，算舊的，新的只算 2/10', async () => {
+        const w = await rejoined('period', 'period');
+        const inv = await bill(w.again);
+        await q(
+          `update invoice_items set period_month = null,
+                  billing_period_id = (select id from billing_periods where org_id = $2 and name = $3)
+            where invoice_id = $1`,
+          [inv, ctx.orgId, w.klass],
+        );
+        await move(w.last, '2026-01-27', MADE, null);
+        await came(w.old, [w.last, w.feb]);
+        expect(await usage(w.again, FEB)).toEqual([[1, 1]]);
+      });
+
+      it('班延長沒勾他、1/31 加一堂名單有他，上課前先請假：那堂不算上過', async () => {
+        const { klass, kid } = await notExtended();
+        await session(klass, '2026-01-31', [kid.student]);
+        await q(
+          `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by,
+                                       submitted_by_role, created_at)
+           values ($1, $2, '2026-01-31', '2026-01-31', $3, 'admin', '2026-01-28')`,
+          [ctx.orgId, kid.student, ctx.admin],
+        );
+        expect(await usage(kid, END, END)).toEqual([[4, 5]]);
+      });
     });
 
     it('期繳→買堂數：舊的收 4 堂，新包不扣；買堂數→月繳：扣舊包，1 月不另收', async () => {
@@ -1116,7 +1215,7 @@ run('#3471 班結束之後的課認名單', () => {
         now: '23:59',
       });
       expect(planned.ok && planned.plan.invoices.map((i) => i.usage)).toEqual([
-        { used: 2, total: 2, unit: 'session' },
+        { used: 2, total: 2, unit: 'session', suspended: 0, handled: 0 },
       ]);
     });
 

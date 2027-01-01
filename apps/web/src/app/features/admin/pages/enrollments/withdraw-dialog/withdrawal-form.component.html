@@ -99,17 +99,23 @@
   @if (rows().length > 0) {
     <section class="flex flex-col gap-2">
       <h3 class="m-0 text-md font-semibold text-zinc-700">這班的帳單</h3>
-      <p class="m-0 text-sm text-zinc-600">每張帳單各自選。</p>
+      @if (asks()) {
+        <p class="m-0 text-sm text-zinc-600">請一張一張看，選好怎麼處理。</p>
+      }
       @for (row of rows(); track row.invoice.id) {
         <div
           class="flex flex-col gap-2 rounded-md bg-zinc-50 p-3"
           [attr.data-invoice]="row.invoice.id"
         >
-          <div class="flex flex-wrap items-baseline justify-between gap-x-3">
-            <span class="text-base font-semibold text-zinc-900">{{ row.title }}</span>
-            <span class="text-sm text-zinc-600"
-              >{{ row.usage }}・{{ money(row.invoice.amount) }}・{{ row.paidText }}</span
-            >
+          <h4 class="m-0 text-base font-semibold text-zinc-900">{{ row.title }}</h4>
+          <div class="flex flex-col gap-1 text-base text-zinc-700">
+            @for (line of row.lines; track $index) {
+              <p class="m-0">
+                @for (part of line; track $index) {
+                  <span [class.font-semibold]="$odd">{{ part }}</span>
+                }
+              </p>
+            }
           </div>
           @if (row.ask) {
             <div
@@ -130,7 +136,7 @@
                   <span>{{ row.option }}</span>
                   @if (row.paid === 'part') {
                     <span class="text-sm font-normal text-zinc-600"
-                      >還沒繳的先少收，超過的才退</span
+                      >還沒繳的部分先少收，多繳的才退。</span
                     >
                   }
                 </span>
@@ -166,13 +172,6 @@
                 }}</span>
               </div>
             }
-          } @else {
-            <p class="m-0 text-sm text-zinc-600">{{ row.keptText }}</p>
-          }
-          @if (row.invoice.othersAmount > 0) {
-            <p class="m-0 text-sm text-zinc-600">
-              同一張還有別的項目 {{ money(row.invoice.othersAmount) }}，照收。
-            </p>
           }
           @if (row.splitText; as split) {
             <p class="m-0 text-sm text-zinc-700" [attr.data-testid]="'split-' + row.invoice.id">
@@ -186,15 +185,19 @@
 
   @if (unbilledRows().length > 0) {
     <section class="flex flex-col gap-2">
-      <h3 class="m-0 text-md font-semibold text-zinc-700">還沒開帳的月份</h3>
+      <h3 class="m-0 text-md font-semibold text-zinc-700">還沒開帳單的月份</h3>
       <p class="m-0 text-sm text-zinc-600">
-        填這段要收多少，退班時會開一張帳單；填 0 開 0 元帳單。
+        這些還沒有開帳單。請填要收多少錢，按下<strong class="font-semibold"
+          >「{{ submitName() }}」</strong
+        >就會一起開好。不用收錢的話請填 0，會開一張 0 元的帳單。
       </p>
       @for (u of unbilledRows(); track u.key) {
         <div class="flex flex-col gap-2 rounded-md bg-zinc-50 p-3" [attr.data-unbilled]="u.key">
-          <div class="flex flex-wrap items-baseline justify-between gap-x-3">
-            <span class="text-base font-semibold text-zinc-900">{{ u.title }}</span>
-            <span class="text-sm text-zinc-600">{{ u.usage }}</span>
+          <h4 class="m-0 text-base font-semibold text-zinc-900">{{ u.name }}</h4>
+          <div class="flex flex-col gap-1 text-base text-zinc-700">
+            @for (line of u.usage; track $index) {
+              <p class="m-0">{{ line }}</p>
+            }
           </div>
           <label class="text-sm font-semibold text-zinc-700" [for]="'unbilled-' + u.key"
             >要收多少（元）</label
@@ -214,6 +217,10 @@
         </div>
       }
     </section>
+  }
+
+  @if (pausedText(); as paused) {
+    <p class="m-0 text-base text-zinc-700" data-testid="withdraw-paused">{{ paused }}</p>
   }
 
   @if (keepNoteTitle(); as title) {
@@ -237,7 +244,9 @@
   @if (mealRows().length > 0) {
     <section class="flex flex-col gap-1">
       <h3 class="m-0 text-md font-semibold text-zinc-700">取消這些天的餐</h3>
-      <p class="m-0 text-sm text-zinc-600">這幾天在這間分校沒有別的課了。不勾的照送照收。</p>
+      <p class="m-0 text-sm text-zinc-600">
+        這幾天他在這間分校沒有別的課了。打勾的會取消；沒有打勾的會照原本的安排，不取消。
+      </p>
       <app-meal-cancel-list
         [meals]="mealRows()"
         [today]="plan().today"

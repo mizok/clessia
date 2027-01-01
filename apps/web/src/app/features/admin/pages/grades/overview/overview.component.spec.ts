@@ -1,3 +1,4 @@
+import { AuthService } from '@core/auth.service';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
@@ -9,6 +10,11 @@ import { CampusContextService } from '@core/campus-context.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { ScoresService, type ScoresOverview } from '@core/scores.service';
 import { OverviewComponent } from './overview.component';
+
+let permissions = ['basic_operations', 'manage_courses', 'manage_org_settings'];
+afterEach(() => {
+  permissions = ['basic_operations', 'manage_courses', 'manage_org_settings'];
+});
 
 describe('OverviewComponent（#991 grades G3）', () => {
   const exam = (id: string, scoreCount: number, expectedCount: number) =>
@@ -34,6 +40,10 @@ describe('OverviewComponent（#991 grades G3）', () => {
       imports: [OverviewComponent],
       providers: [
         provideRouter([]),
+        {
+          provide: AuthService,
+          useValue: { hasPermission: (p: string) => permissions.includes(p) },
+        },
         { provide: AcademyExamsService, useValue: { list } },
         { provide: ScoresService, useValue: { overview, studentAggregatesAll } },
         {
@@ -149,6 +159,11 @@ describe('OverviewComponent（#991 grades G3）', () => {
         }),
       ),
     );
+    // 普通管理員進不了班級頁：班名改連那場考試的成績（#3705）
+    permissions = ['basic_operations'];
+    expect(render().querySelector('a[href^="/admin/courses"]')).toBeNull();
+    TestBed.resetTestingModule();
+    permissions = ['basic_operations', 'manage_courses'];
     const host = render();
     const text = host.textContent!.replace(/\s+/g, ' ');
 

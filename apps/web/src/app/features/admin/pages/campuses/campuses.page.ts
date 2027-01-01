@@ -73,10 +73,6 @@ import { StatusPillComponent } from '../../../../shared/components/status/status
 export class CampusesPage implements OnInit {
   /** 沒權限看的人，工具列與 ⋯ 都不放操作紀錄（#3394） */
   private readonly canViewAuditLog = inject(AuthService).hasPermission(AUDIT_LOG_PERMISSION);
-  /** 主要行動。**寫成 readonly property 不是模板裡的物件字面量** ——
-   *  字面量每輪變更偵測都會產生新物件，讓 signal input 每次都判定為「變了」。 */
-  protected readonly primaryAction: PageAction = { label: '新增分校', icon: 'pi pi-plus' };
-
   readonly summary = signal({
     total: 0,
     activeCount: 0,
@@ -84,6 +80,11 @@ export class CampusesPage implements OnInit {
   });
   /** 新增分校是機構層的事：受分校限制的管理員 API 一律 403（#2493） */
   protected readonly canCreateCampus = inject(AuthService).hasPermission('all_campuses');
+  /** 主要行動。**寫成 readonly property 不是模板裡的物件字面量** ——
+   *  字面量每輪變更偵測都會產生新物件，讓 signal input 每次都判定為「變了」。 */
+  protected readonly primaryAction: PageAction | null = this.canCreateCampus
+    ? { label: '新增分校', icon: 'pi pi-plus' }
+    : null;
   private readonly campusesService = inject(CampusesService);
   /** 重抓的資料平滑換上；新增／刪除造成的重抓帶 rows，那一列淡入或淡出（#1641 5b） */
   private readonly viewTransition = injectViewTransition();
@@ -130,7 +131,9 @@ export class CampusesPage implements OnInit {
 
   /** 手機（<640）工具列 ⋯：新增分校、操作紀錄（#3204） */
   protected readonly mobileMenuItems: MenuItem[] = [
-    { label: '新增分校', icon: 'pi pi-plus', command: () => this.openCreateDialog() },
+    ...(this.canCreateCampus
+      ? [{ label: '新增分校', icon: 'pi pi-plus', command: () => this.openCreateDialog() }]
+      : []),
     ...(this.canViewAuditLog
       ? [{ label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() }]
       : []),

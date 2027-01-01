@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, admin]
 created: 2026-09-12
-updated: 2026-12-10
+updated: 2026-12-31
 ---
 
 # 學校管理
@@ -15,11 +15,11 @@ updated: 2026-12-10
 **路由**：`/admin/settings/schools`
 **角色**：管理員（`admin`）
 **選單位置**：**選單不露出**（只能從別頁導過來或直接打網址）
-**額外權限**：無
+**額外權限**：`manage_org_settings`（`permissionGuard` + 選單隱藏）
 
 <!-- generated:route-facts end -->
 
-**權限變體**：任何 admin 角色都進得去（不論 `permissions`），頁內的寫入鈕也不會因為缺權限而消失 —— 按下去由 API 擋。逐權限的量測見 [[specs/sitemap/_shared/permission-matrix]]。
+**權限變體**：哪一級進得來見 [[specs/sitemap/_shared/permission-matrix]]「普通與高級：頁面」；自己做不了的按鈕與連結不出現（#3705）。
 
 **進入方式**：[[specs/sitemap/admin/settings]] 的「學校」tab / 直接網址 / 舊網址 redirect
 

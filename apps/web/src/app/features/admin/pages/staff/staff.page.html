@@ -116,13 +116,11 @@
           title="還沒有人員"
           description="老師與行政各自一個帳號，排課、點名才指得到人。只有你一個人用的話可以先不建。"
         >
-          @if (canManageStaff) {
-            <p-button label="新增人員" icon="pi pi-plus" (onClick)="openCreateDialog()" />
-          } @else {
-            <p class="m-0 text-md text-zinc-600" data-testid="empty-who">
-              需要「帳號管理」權限的管理員才能新增人員。
-            </p>
-          }
+          <p-button
+            [label]="primaryAction.label"
+            icon="pi pi-plus"
+            (onClick)="openCreateDialog()"
+          />
           @if (setupOpen()) {
             <a
               class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-3 hover:text-zinc-900"
@@ -175,16 +173,25 @@
                 >
                   <!-- A6 `.pp`：姓名（點開編輯）＋還沒登入過＋Email｜角色＋權限｜科目＋分校｜狀態＋電話｜⋯ -->
                   <div class="col-start-1 min-w-0 wide:col-auto">
-                    <button
-                      type="button"
-                      class="min-h-11 cursor-pointer border-0 bg-transparent p-0 text-left text-lg leading-normal font-bold underline-offset-3 hover:underline focus-visible:outline-2 focus-visible:outline-accent-500 wide:min-h-0"
-                      [class.text-zinc-900]="staff.status === 'active'"
-                      [class.text-zinc-600]="staff.status !== 'active'"
-                      [attr.aria-label]="staff.displayName + ' 的編輯'"
-                      (click)="openEdit(staff)"
-                    >
-                      {{ staff.displayName }}
-                    </button>
+                    @if (canManage(staff)) {
+                      <button
+                        type="button"
+                        class="min-h-11 cursor-pointer border-0 bg-transparent p-0 text-left text-lg leading-normal font-bold underline-offset-3 hover:underline focus-visible:outline-2 focus-visible:outline-accent-500 wide:min-h-0"
+                        [class.text-zinc-900]="staff.status === 'active'"
+                        [class.text-zinc-600]="staff.status !== 'active'"
+                        [attr.aria-label]="staff.displayName + ' 的編輯'"
+                        (click)="openEdit(staff)"
+                      >
+                        {{ staff.displayName }}
+                      </button>
+                    } @else {
+                      <span
+                        class="text-lg font-bold"
+                        [class.text-zinc-900]="staff.status === 'active'"
+                        [class.text-zinc-600]="staff.status !== 'active'"
+                        >{{ staff.displayName }}</span
+                      >
+                    }
                     <!-- #1100 #38（同家長列表）：只標啟用中的人；機台不是人在登入，不標 -->
                     @if (
                       staff.hasLoggedIn === false &&
@@ -224,21 +231,29 @@
                       }
                     }
                     @if (staff.isOwner) {
-                      <!-- 機構擁有者（12-05）：權限誰都不能改，不給「權限 N 項」那顆鈕 -->
+                      <!-- 機構擁有者（12-05）：權限誰都不能改，不寫級別 -->
                       <span
                         class="inline-flex h-5.5 items-center rounded-full bg-accent-50 px-2 text-sm font-semibold text-accent-700"
                         [attr.data-testid]="'staff-owner-' + staff.id"
                         >機構擁有者</span
                       >
                     } @else if (staff.roles.includes('admin')) {
-                      <button
-                        type="button"
-                        class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-sm leading-normal text-zinc-700 underline decoration-zinc-300 underline-offset-3 hover:decoration-current max-wide:-my-[11px] wide:inline-block wide:min-h-0"
-                        [attr.data-testid]="'permission-count-' + staff.id"
-                        (click)="openPermissions(staff)"
-                      >
-                        權限 {{ staff.permissions.length }} 項
-                      </button>
+                      @if (canManage(staff)) {
+                        <button
+                          type="button"
+                          class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-sm leading-normal text-zinc-700 underline decoration-zinc-300 underline-offset-3 hover:decoration-current max-wide:-my-[11px] wide:inline-block wide:min-h-0"
+                          [attr.data-testid]="'staff-level-' + staff.id"
+                          (click)="openEdit(staff)"
+                        >
+                          {{ levelText(staff) }}
+                        </button>
+                      } @else {
+                        <span
+                          class="text-sm text-zinc-700"
+                          [attr.data-testid]="'staff-level-' + staff.id"
+                          >{{ levelText(staff) }}</span
+                        >
+                      }
                     }
                   </div>
 

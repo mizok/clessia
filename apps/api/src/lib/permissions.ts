@@ -30,7 +30,7 @@ export type Permission = (typeof PERMISSIONS)[number];
 
 /**
  * 管理員只分兩級（#3705，擁有者 12-31）：`basic`＝普通、高級都有；`advanced`＝只有高級；
- * `owner`＝兩級都不含，只有擁有者能給（指定管理員、看全部分校）。
+ * `owner`＝兩級都不含：看全部分校只有擁有者能給；管管理員（`manage_roles`）誰都給不出去（`role-assignment.ts`）。
  * 用 `Record` 是為了**漏標就編譯不過** —— 新增權限時一定要決定它屬於哪一級。級別不另存，用這兩組值比對。
  */
 export const PERMISSION_LEVEL: Record<Permission, 'basic' | 'advanced' | 'owner'> = {

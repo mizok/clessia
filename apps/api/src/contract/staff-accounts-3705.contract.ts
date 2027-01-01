@@ -157,6 +157,11 @@ run('#3705 高級管理員開帳號、看全部分校可以不選分校', () => 
     ctx.permissions = [...ADVANCED_PERMISSIONS];
     ctx.campusScope = null;
   };
+  /** 機構擁有者 */
+  const asOwner = () => {
+    ctx.permissions = ['*'];
+    ctx.campusScope = null;
+  };
   /** 看得到全部分校、有 manage_roles */
   const asFull = () => {
     ctx.permissions = [...PERMISSIONS];
@@ -310,6 +315,51 @@ run('#3705 高級管理員開帳號、看全部分校可以不選分校', () => 
       const { id } = await person('平板', { kiosk: [] });
       const res = await send('PUT', `/${id}`, { displayName: '後門', campusIds: [fx.campus] });
       expect([res.status, res.body.data?.displayName]).toEqual([200, '後門']);
+    });
+  });
+
+  describe('管管理員的權限不給任何人（擁有者送也一樣）', () => {
+    const WITH = ['basic_operations', 'manage_roles'];
+
+    it('新增管理員帶它 → 403，沒有建出來', async () => {
+      asOwner();
+      const to = email();
+      const res = await send('POST', '', {
+        displayName: '新管理員',
+        email: to,
+        roles: ['admin'],
+        permissions: WITH,
+        campusIds: [fx.campus],
+      });
+      expect(res).toMatchObject({ status: 403, code: 'FORBIDDEN' });
+      expect(await q('select 1 from ba_user where email = $1', [to])).toHaveLength(0);
+    });
+
+    it('修改時加上它 → 403，權限與姓名都沒動；老師改成管理員時帶也一樣', async () => {
+      asOwner();
+      const { id } = await person('陳主任', { admin: ['basic_operations'] });
+      expect(
+        await send('PUT', `/${id}`, { displayName: '不該存', roles: ['admin'], permissions: WITH }),
+      ).toMatchObject({ status: 403, code: 'FORBIDDEN' });
+      expect((await send('GET', `/${id}`)).body.data).toMatchObject({
+        displayName: '陳主任',
+        permissions: ['basic_operations'],
+      });
+      const teacher = await person('林老師', { teacher: [] });
+      expect(
+        await send('PUT', `/${teacher.id}`, { roles: ['admin'], permissions: WITH }),
+      ).toMatchObject({ status: 403 });
+      expect(await rolesOf(teacher.id)).toEqual(['teacher']);
+    });
+
+    it('原本就有的：照原樣存可以，拿掉也可以；拿掉之後加不回來', async () => {
+      asOwner();
+      const { id } = await person('舊主任', { admin: WITH });
+      const put = (permissions: string[]) =>
+        send('PUT', `/${id}`, { roles: ['admin'], permissions });
+      expect((await put(WITH)).status).toBe(200);
+      expect((await put(['basic_operations'])).status).toBe(200);
+      expect((await put(WITH)).status).toBe(403);
     });
   });
 

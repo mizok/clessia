@@ -57,6 +57,12 @@ tags: [specs, admin, student-affairs, parents]
 
 > 帳號狀態（active / inactive / archived）不在新增/編輯表單中設定，由列表頁的操作按鈕管理。
 
+**編輯存檔時 Email 或電話改不了**（#3705）：整筆不存、視窗不關、填的內容都留著，下方寫原因、找誰，以及其他資料怎麼存（字在 `parent-form-dialog.component.ts` 的 `EDIT_BLOCKED`）：
+
+- 孩子在操作者看不到的分校 → 請看得到所有相關分校的管理員改 Email
+- 家長也是管理員（或權限比操作者多）→ 請機構擁有者改
+- 家長就是機構擁有者 → 只有他本人能改
+
 **驗證規則**：
 
 - Email 和手機至少填一個，可同時填
