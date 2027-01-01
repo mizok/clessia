@@ -388,14 +388,24 @@ export interface ResumeInput {
 }
 
 /** 退班時一張帳單的錢（#3300；#3477 起少收多少由財務填） */
+/** 上了幾堂／幾天；`total` 0＝看不出共幾堂 */
+export interface WithdrawalUsage {
+  used: number;
+  total: number;
+  unit: 'session' | 'day';
+  /** 停權沒來、還沒決定過的堂（#3580），不算在 `used` 裡 */
+  suspended: number;
+  /** 停權沒來、之前處理過的堂：算在 `used` 裡，不再問 */
+  handled: number;
+}
+
 export interface WithdrawalPlanInvoice {
   id: string;
   invoiceNo: string | null;
   type: 'tuition' | 'session_pack';
   periodName: string | null;
   periodMonth: string | null;
-  /** 上了幾堂／幾天；`total` 0＝看不出涵蓋哪一段，全部都要收 */
-  usage: { used: number; total: number; unit: 'session' | 'day' };
+  usage: WithdrawalUsage;
   /** 這班在這張帳單上的錢 */
   amount: number;
   /** 同一張帳單上別班、餐費的錢 */
@@ -412,7 +422,7 @@ export interface WithdrawalUnbilled {
   periodMonth: string | null;
   billingPeriodId: string | null;
   periodName: string | null;
-  usage: { used: number; total: number; unit: 'session' | 'day' };
+  usage: WithdrawalUsage;
   /** 這段到最後上課日要上幾堂（#3501 billed_sessions） */
   billedSessions: number | null;
 }
@@ -437,6 +447,8 @@ export interface WithdrawalPlan {
   /** 這班的帳單，沒繳清、已繳清都列：每張填少收或全部照收 */
   invoices: WithdrawalPlanInvoice[];
   unbilled: WithdrawalUnbilled[];
+  /** 還沒開帳、整段都在停權的月或期：不用開單，寫一行就好 */
+  pausedPeriods: Pick<WithdrawalUnbilled, 'periodMonth' | 'billingPeriodId' | 'periodName'>[];
   /** `invoiceId`：已經開進哪一張；還沒開是 null */
   meals: { date: string; unitPrice: number; invoiceId: string | null }[];
   /** 吃過、還沒開進帳單的餐：照收，算進總額 */

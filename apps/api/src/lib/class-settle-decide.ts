@@ -128,7 +128,7 @@ export function decideClassSettle(
         // 只列出來看的（課都上完、還欠錢）沒有東西可以少收
         invoices: form.invoices.map((i) => ({
           id: i.id,
-          usage: { used: 0, total: 1, unit: 'session' as const },
+          usage: { used: 0, total: 1, unit: 'session' as const, suspended: 0, handled: 0 },
           amount: i.total,
           othersAmount: 0,
           netPaid: i.netPaid,

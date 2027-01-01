@@ -28,6 +28,8 @@ if ((!URL || !KEY || !DB) && process.env['CONTRACT_REQUIRED']) {
     '[contract] CONTRACT_REQUIRED 但沒有 SUPABASE_URL／SUPABASE_SERVICE_ROLE_KEY／DATABASE_URL',
   );
 }
+/** 沒停過權的人（#3580） */
+const NO_PAUSE = { suspended: 0, handled: 0 };
 const run = URL && KEY && DB ? describe : describe.skip;
 
 const pool = DB ? new Pool({ connectionString: DB }) : null;
@@ -398,7 +400,7 @@ run('退班結算（#3300）', () => {
       await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
       await q('update classes set start_date = $2 where id = $1', [fx.math, ago(20)]);
       expect((await quote(e)).data.invoices).toEqual([
-        expect.objectContaining({ id, usage: { used: 21, total: 61, unit: 'day' } }),
+        expect.objectContaining({ id, usage: { used: 21, total: 61, unit: 'day', ...NO_PAUSE } }),
       ]);
     } finally {
       await q('update classes set start_date = null where id = $1', [fx.math]);
@@ -415,7 +417,7 @@ run('退班結算（#3300）', () => {
     expect(r.data.invoices).toEqual([
       expect.objectContaining({
         id,
-        usage: { used: 2, total: 2, unit: 'session' },
+        usage: { used: 2, total: 2, unit: 'session', ...NO_PAUSE },
         maxWaive: 4000,
         laterSessions: 0,
       }),
@@ -450,7 +452,7 @@ run('退班結算（#3300）', () => {
       const id = await termBill(e, 5000);
       await endClass(at(8));
       expect(await open(e)).toEqual({
-        [id]: { used: 3, total: 5, unit: 'session' },
+        [id]: { used: 3, total: 5, unit: 'session', ...NO_PAUSE },
       });
     });
 
@@ -460,7 +462,7 @@ run('退班結算（#3300）', () => {
       const id = await termBill(e, 5000);
       await endClass(at(8));
       expect(await open(e)).toEqual({
-        [id]: { used: 41, total: 81, unit: 'day' },
+        [id]: { used: 41, total: 81, unit: 'day', ...NO_PAUSE },
       });
     });
 
@@ -470,7 +472,7 @@ run('退班結算（#3300）', () => {
       await endClass(at(8));
       const id = await termBill(e, 4000);
       expect(await open(e)).toEqual({
-        [id]: { used: 3, total: 4, unit: 'session' },
+        [id]: { used: 3, total: 4, unit: 'session', ...NO_PAUSE },
       });
     });
 
@@ -480,7 +482,7 @@ run('退班結算（#3300）', () => {
       await endClass(at(8));
       const id = await termBill(e, 4900);
       expect(await open(e)).toEqual({
-        [id]: { used: 41, total: 49, unit: 'day' },
+        [id]: { used: 41, total: 49, unit: 'day', ...NO_PAUSE },
       });
     });
 
@@ -493,8 +495,8 @@ run('退班結算（#3300）', () => {
       const second = await termBill(e, 5000);
       await endClass(at(8));
       expect(await open(e)).toEqual({
-        [first]: { used: 3, total: 6, unit: 'session' },
-        [second]: { used: 3, total: 5, unit: 'session' },
+        [first]: { used: 3, total: 6, unit: 'session', ...NO_PAUSE },
+        [second]: { used: 3, total: 5, unit: 'session', ...NO_PAUSE },
       });
     });
 
@@ -506,7 +508,7 @@ run('退班結算（#3300）', () => {
       const id = await termBill(e, 5000);
       await endClass(at(8));
       expect(await open(e)).toEqual({
-        [id]: { used: 3, total: 5, unit: 'session' },
+        [id]: { used: 3, total: 5, unit: 'session', ...NO_PAUSE },
       });
     });
 
@@ -521,7 +523,7 @@ run('退班結算（#3300）', () => {
       expect(res.status).toBe(200);
       await endClass(at(8));
       expect(await open(e)).toEqual({
-        [id]: { used: 3, total: 5, unit: 'session' },
+        [id]: { used: 3, total: 5, unit: 'session', ...NO_PAUSE },
       });
     });
   });
@@ -2320,8 +2322,8 @@ run('退班結算（#3300）', () => {
       expect(data).toMatchObject({ lastDay: LAST, maxDay: AFTER, scheduled: { due: true } });
       expect(data.invoices.map((i: { id: string; usage: object }) => [i.id, i.usage])).toEqual(
         expect.arrayContaining([
-          [before, { used: 4, total: 5, unit: 'session' }],
-          [during, { used: 4, total: 4, unit: 'session' }],
+          [before, { used: 4, total: 5, unit: 'session', ...NO_PAUSE }],
+          [during, { used: 4, total: 4, unit: 'session', ...NO_PAUSE }],
         ]),
       );
       // 20 天後那堂在預定那天之後：預定期間報名結束日是預定那天，一樣要列出來
@@ -2368,7 +2370,7 @@ run('退班結算（#3300）', () => {
         expect(r.data.invoices).toEqual([
           expect.objectContaining({
             id,
-            usage: { used: 4, total: 5, unit: 'session' },
+            usage: { used: 4, total: 5, unit: 'session', ...NO_PAUSE },
             laterSessions: 0,
           }),
         ]);
@@ -2424,7 +2426,7 @@ run('退班結算（#3300）', () => {
         vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${later}T12:00:00+08:00`) });
         const r = await quote(e, `?lastDay=${later}`);
         expect(r.data.invoices).toEqual([
-          expect.objectContaining({ id, usage: { used: 49, total: 81, unit: 'day' } }),
+          expect.objectContaining({ id, usage: { used: 49, total: 81, unit: 'day', ...NO_PAUSE } }),
         ]);
       } finally {
         await q('update classes set end_date = null where id = $1', [fx.math]);
