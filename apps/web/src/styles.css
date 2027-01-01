@@ -1035,27 +1035,14 @@
     pointer-events: none;
   }
   /* 底線分頁（#3773）：框跟選中那顆一樣大、只畫下緣，換行也跟得上。用 border 不用 height：1.5px 才會跟原本一樣對齊像素 */
-  .selected-indicator--tab::after,
-  .selected-indicator--fill::after {
+  .selected-indicator--tab::after {
     top: 0;
     bottom: auto;
     box-sizing: border-box;
     height: var(--indicator-h, 0);
     background: none;
     transform: translate(var(--indicator-x, 0), var(--indicator-y, 0));
-  }
-  .selected-indicator--tab::after {
     border-bottom: 1.5px solid var(--zinc-900);
-  }
-  /* 膠囊式單選：整塊底色在字的後面移；圓角、顏色各頁用變數給 */
-  .selected-indicator--fill {
-    isolation: isolate;
-  }
-  .selected-indicator--fill::after {
-    z-index: -1;
-    border-radius: var(--indicator-radius, 0);
-    background: var(--indicator-bg, var(--color-white));
-    box-shadow: var(--indicator-shadow, none);
   }
   .selected-indicator--ready::after {
     transition:

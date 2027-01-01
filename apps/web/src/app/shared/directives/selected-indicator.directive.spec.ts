@@ -125,7 +125,7 @@ describe('SelectedIndicatorDirective（#1641、#3773）', () => {
     expect(t.at()).toEqual(['0px', '52px', '80px', '44px']);
   });
 
-  it('手機兩個字的分頁：按鈕撐到 44 寬，底線只跟字一樣寬、從字的左緣開始；膠囊照整顆', () => {
+  it('手機兩個字的分頁：按鈕撐到 44 寬，底線只跟字一樣寬、從字的左緣開始；日期列照整格', () => {
     const rect = (left: number, width: number) => ({ left, width }) as DOMRect;
     const proto = Range.prototype as { getBoundingClientRect?: () => DOMRect };
     const original = proto.getBoundingClientRect;
@@ -138,8 +138,8 @@ describe('SelectedIndicatorDirective（#1641、#3773）', () => {
       t.fixture.detectChanges();
       expect(t.at()).toEqual(['84px', '0px', '28px', '44px']);
 
-      const fill = setup('fill');
-      expect(fill.at()).toEqual(['0px', '0px', '60px', '44px']);
+      const line = setup('line');
+      expect(line.at()).toEqual(['0px', '0px', '60px', '44px']);
     } finally {
       if (original) proto.getBoundingClientRect = original;
       else delete proto.getBoundingClientRect;
@@ -152,15 +152,13 @@ describe('SelectedIndicatorDirective（#1641、#3773）', () => {
     expect(nav.style.getPropertyValue('view-transition-name')).toBe('');
   });
 
-  it('分頁、膠囊：留在原地的記號；會換路由的另外標', () => {
-    const t = setup('fill');
-    expect(t.nav.classList).toContain('selected-indicator--fill');
+  it('分頁：留在原地的記號；會換路由的另外標', () => {
+    const t = setup();
+    expect(t.nav.classList).toContain('selected-indicator--tab');
     expect(t.nav.classList).toContain('vt-still');
     expect(t.nav.classList).not.toContain('vt-still--route');
     t.fixture.componentInstance.routes.set(true);
-    t.fixture.componentInstance.kind.set('tab');
     t.fixture.detectChanges();
-    expect(t.nav.classList).toContain('selected-indicator--tab');
     expect(t.nav.classList).toContain('vt-still--route');
   });
 });

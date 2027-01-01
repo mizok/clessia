@@ -29,7 +29,8 @@ let running: Promise<void> | null = null;
  * 不是點擊。包錯地方的話，VT 只拍到點擊當下幾乎沒變的畫面，內容還是瞬間跳。
  *
  * 動畫本身不在這裡：內容區（`route-content`）沿用換頁的同層淡入淡出（styles.css）。
- * 分頁、分段鈕用 `SelectedIndicatorDirective`：那一排留在原地不淡，只有底線（底色）滑過去。
+ * 分頁用 `SelectedIndicatorDirective`：那一排留在原地不淡，只有底線滑過去。
+ * 整塊底色的分段鈕加 `vt-still` 與唯一的 `view-transition-name`：留在原地、底色直接換。
  * 那個名字只在頁內 VT 期間生效（`<html data-vt>`），換頁時它不會脫離內容區單獨動。
  * 列表的 `.vt-row` 只在 `{ rows: true }`（`data-vt="rows"`）時生效。
  *

@@ -111,16 +111,15 @@
               <!-- A6 `.seg`（p-grades.html:10–13）：外框包整組、鈕之間只有左分隔線、鈕沒有各自的框；
                鈕高走 tbar-control（桌機 40，稿 38 —— R5 #1903 工具列同高） -->
               <div
-                class="grades__range flex [--indicator-bg:var(--zinc-900)] flex-[1_1_100%] overflow-hidden rounded-md border border-solid border-zinc-300 bg-white wide:flex-none"
+                class="grades__range vt-still flex flex-[1_1_100%] overflow-hidden rounded-md border border-solid border-zinc-300 bg-white wide:flex-none"
                 role="group"
                 aria-label="期間"
-                [appSelectedIndicator]="rangeFilter()"
-                indicatorKind="fill"
+                style="view-transition-name: grades-range"
               >
                 @for (opt of rangeOptions; track opt.value) {
                   <button
                     type="button"
-                    class="grades__range-btn tbar-control flex-1 cursor-pointer border-0 bg-transparent px-2 text-md leading-normal text-zinc-900 not-first:border-l not-first:border-solid not-first:border-zinc-300 transition-colors duration-(--motion-enter) aria-pressed:font-semibold aria-pressed:text-white motion-reduce:transition-none wide:flex-none wide:px-4"
+                    class="grades__range-btn tbar-control flex-1 cursor-pointer border-0 bg-white px-2 text-md leading-normal text-zinc-900 not-first:border-l not-first:border-solid not-first:border-zinc-300 aria-pressed:bg-zinc-900 aria-pressed:font-semibold aria-pressed:text-white wide:flex-none wide:px-4"
                     [attr.aria-pressed]="rangeFilter() === opt.value"
                     (click)="onRangeChange(opt.value)"
                   >

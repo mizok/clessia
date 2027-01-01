@@ -76,16 +76,14 @@
           [model]="createMenuItems"
         />
         <span
-          class="inline-flex rounded-md bg-zinc-200 p-0.5 [--indicator-radius:var(--radius-sm)] [--indicator-shadow:var(--shadow-sm)] max-[640.02px]:basis-full max-[640.02px]:[&>button]:flex-1"
+          class="inline-flex rounded-md bg-zinc-200 p-0.5 max-[640.02px]:basis-full max-[640.02px]:[&>button]:flex-1"
           role="group"
           aria-label="考試型態"
-          [appSelectedIndicator]="examType()"
-          indicatorKind="fill"
         >
           @for (opt of examTypeOptions; track opt.value) {
             <button
               type="button"
-              class="min-h-11 cursor-pointer rounded-sm wide:min-h-8 border-0 bg-transparent px-3 text-md leading-normal font-semibold text-zinc-700 aria-pressed:text-zinc-900"
+              class="min-h-11 cursor-pointer rounded-sm wide:min-h-8 border-0 bg-transparent px-3 text-md leading-normal font-semibold text-zinc-700 aria-pressed:bg-white aria-pressed:text-zinc-900 aria-pressed:shadow-sm"
               [attr.aria-pressed]="examType() === opt.value"
               (click)="onExamTypeChange(opt.value)"
             >

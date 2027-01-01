@@ -10,13 +10,14 @@ import {
   input,
 } from '@angular/core';
 
-/** line＝課表日期列的粗底線；tab＝底線分頁；fill＝膠囊式單選的整塊底色 */
-export type IndicatorKind = 'line' | 'tab' | 'fill';
+/** line＝課表日期列的粗底線；tab＝底線分頁 */
+export type IndicatorKind = 'line' | 'tab';
 
 let seq = 0;
 
 /**
- * 「目前選中的那一格」的標示（#1641 項 3、#3773；設計稿 motion.md）：文字不動，只有底線（或底色）滑過去。
+ * 「目前選中的那一格」的標示（#1641 項 3、#3773；設計稿 motion.md）：文字不動，只有底線滑過去。
+ * 整塊底色的分段鈕不用這支：底色滑過去會蓋住中間那幾顆的字，直接換。
  *
  * 標示是容器上的**一條**（styles.css `.selected-indicator::after`），量選中那一格的位置與大小
  * 寫成 `--indicator-x／y／w／h`，用 CSS transition 移過去。用量的而不是用「第 i 格 × 1/7」算：
@@ -24,7 +25,7 @@ let seq = 0;
  *
  * **只有換選中才滑**。進頁、數字後來才到、轉向、換行把格子推開，都是直接到位。
  *
- * tab／fill 這一排在頁內切換的淡入淡出裡留在原地（`.vt-still`）：不然整個內容區淡一次，分頁的字會跟著閃。
+ * tab 這一排在頁內切換的淡入淡出裡留在原地（`.vt-still`）：不然整個內容區淡一次，分頁的字會跟著閃。
  * 切分頁會換路由的（系統設定）再加 `indicatorAcrossRoutes`，同層換頁時也留在原地。
  */
 @Directive({
@@ -32,10 +33,9 @@ let seq = 0;
   host: {
     class: 'selected-indicator',
     '[class.selected-indicator--tab]': "indicatorKind() === 'tab'",
-    '[class.selected-indicator--fill]': "indicatorKind() === 'fill'",
-    '[class.vt-still]': "indicatorKind() !== 'line'",
+    '[class.vt-still]': "indicatorKind() === 'tab'",
     '[class.vt-still--route]': 'indicatorAcrossRoutes()',
-    '[style.view-transition-name]': "indicatorKind() !== 'line' ? vtName : null",
+    '[style.view-transition-name]': "indicatorKind() === 'tab' ? vtName : null",
   },
 })
 export class SelectedIndicatorDirective {
