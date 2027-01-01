@@ -21,6 +21,18 @@ describe('checkRoleAssignment', () => {
     expect(checkRoleAssignment(base)).toEqual({ ok: true });
   });
 
+  it('manage_roles 誰都給不出去，擁有者也一樣；新增與修改都擋，沒動到的不擋', () => {
+    for (const targetUserId of ['someone-else', null]) {
+      const grant = (grantedPermissions: string[]) =>
+        checkRoleAssignment({ ...base, permissions: ['*'], targetUserId, grantedPermissions });
+      expect(grant(['basic_operations', 'manage_roles'])).toMatchObject({
+        ok: false,
+        reason: 'owner-only',
+      });
+      expect(grant(['basic_operations'])).toEqual({ ok: true });
+    }
+  });
+
   it('只有 manage_staff 不能指定角色或權限', () => {
     const verdict = checkRoleAssignment({ ...base, permissions: ['manage_staff'] });
 

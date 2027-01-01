@@ -68,6 +68,7 @@ import {
 } from './lib/scss-contrast.mjs';
 import { countDesktopFirst, desktopFirstFiles } from './lib/mobile-first.mjs';
 import { orphanModuleImports } from './lib/orphan-imports.mjs';
+import { permissionLevelProblem } from './lib/permission-levels.mjs';
 import { destructivePrimaryActions, headerActionButtons } from './lib/page-actions.mjs';
 import { usesRawSupabase, usesRawPool } from './lib/parent-route-scan.mjs';
 import guardRules from './rules/pre-guard.rules.json' with { type: 'json' };
@@ -2557,6 +2558,20 @@ test('@source 列單一檔案：A27 仍抓得到陷阱、A24 不對同目錄其�
     writeFileSync(twFile, original);
     rmSync(trap, { force: true });
     rmSync(sibling, { force: true });
+  }
+});
+
+test('權限分級（#3705）：一樣才過；不一樣、任一邊或兩邊都讀不到就紅', () => {
+  const source = (level) =>
+    `export const PERMISSION_LEVEL = {\n  basic_operations: 'basic',\n  manage_staff: '${level}',\n};`;
+  assert.equal(permissionLevelProblem(source('advanced'), source('advanced')), null);
+  for (const [api, web] of [
+    [source('advanced'), source('basic')],
+    [source('advanced'), ''],
+    ['', source('advanced')],
+    ['', ''],
+  ]) {
+    assert.match(permissionLevelProblem(api, web), /不一致或讀不到/);
   }
 });
 

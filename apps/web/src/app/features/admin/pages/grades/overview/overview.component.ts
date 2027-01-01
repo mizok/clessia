@@ -1,3 +1,4 @@
+import { injectCanOpen } from '@core/page-access';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -45,6 +46,7 @@ import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/c
 export class OverviewComponent {
   readonly page = input<RouteObj>();
   private readonly academyExams = inject(AcademyExamsService);
+  protected readonly canOpen = injectCanOpen();
   private readonly scores = inject(ScoresService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly campusCtx = inject(CampusContextService);

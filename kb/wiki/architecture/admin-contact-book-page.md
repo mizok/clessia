@@ -3,7 +3,7 @@ title: 聯絡簿管理端頁的設計
 summary: 管理端的聯絡簿是監看不是撰寫：日期區間列表＋未簽收篩選（API 無分頁且 count 是 exact，所以前端篩是誠實的），編輯已存在的一則走同一支 upsert，但不做「挑學生開新的一則」——那是老師端 P3 的工作流。「今天哪些該寫還沒寫」這輪不做，現有 API 做出來會漏班且是 N+1。
 category: architecture
 status: active
-updated: 2026-12-25
+updated: 2027-01-01
 tags: [architecture, admin, contact-book]
 ---
 
@@ -93,9 +93,12 @@ contact-book.page          日期區間 + 學生 autocomplete + 未簽收 toggle
 | ---------- | -------------------------------------------------------------------------------------------------- |
 | 路徑       | `/admin/contact-book`                                                                              |
 | catalog    | 新增 `ADMIN_CONTACT_BOOK`，group `ADMIN_STUDENT_AFFAIRS`（學務管理，與學生／家長／報名／請假同組） |
-| permission | **不加**                                                                                           |
+| permission | `basic_operations`（#3705；普通、高級都有）                                                        |
 
-**為什麼不加 permission**：`index.ts:264` 的 mount 是
+> 2027-01-01（#3705）：現在掛 `basic_operations`。後端的寫入（`PUT /api/contact-book`、催填）檢查它，
+> 讀取只看角色。以下是當初不加的理由，只留作紀錄。
+
+**當初為什麼不加 permission**：`index.ts:264` 的 mount 是
 `mount('/api/contact-book', contactBookRoute, ['admin', 'teacher'])` ——
 **只有角色，沒有 permission**。`core/staff.service.ts` 的 `Permission` union 裡
 也沒有任何一個是為聯絡簿設的（最接近的 `manage_students` 管的是學生資料本身）。
@@ -122,7 +125,6 @@ contact-book.page          日期區間 + 學生 autocomplete + 未簽收 toggle
 | 挑學生開新的一則              | 那是老師端 P3 的工作流（決定 3）                            |
 | 班級維度的檢視                | entry 只有 student × date，**沒有 classId** —— 資料上做不到 |
 | 家長簽收動作                  | P4 家長端；這頁只讀簽收狀態                                 |
-| `permissionGuard`             | 後端沒有對應的 permission（見上）                           |
 | 班級的 `usesContactBook` 開關 | 那是班級編輯頁的事，不搬過來                                |
 
 ## 影響的既有元件

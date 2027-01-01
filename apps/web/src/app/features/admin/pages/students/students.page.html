@@ -55,20 +55,22 @@
     </div>
     <!-- 手機（<640）的「⋯」在搜尋那一行：放在 filter-bar 的行動位置會自己多佔一列（沒在篩時沒有 chip 列可以搭）。
          同一份選單，兩顆入口各管一個寬度 -->
-    <button
-      filterBarSearch
-      type="button"
-      class="hover-pad inline-flex size-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent text-zinc-700 hover:before:bg-zinc-100 hover:text-zinc-900 min-[640.02px]:hidden"
-      aria-label="更多動作"
-      data-testid="students-page-menu-mobile"
-      (click)="pageMenu.toggle($event)"
-    >
-      <i class="pi pi-ellipsis-h" aria-hidden="true"></i>
-    </button>
+    @if (hasMobileMenu()) {
+      <button
+        filterBarSearch
+        type="button"
+        class="hover-pad inline-flex size-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent text-zinc-700 hover:before:bg-zinc-100 hover:text-zinc-900 min-[640.02px]:hidden"
+        aria-label="更多動作"
+        data-testid="students-page-menu-mobile"
+        (click)="pageMenu.toggle($event)"
+      >
+        <i class="pi pi-ellipsis-h" aria-hidden="true"></i>
+      </button>
+    }
     <!-- 手機沒有底部欄（#3155 盤點表：新增學生折——現場報名在櫃台辦），「新增學生」收進搜尋那一行的 ⋯ -->
     <app-page-actions
       filterBarAction
-      [primary]="primaryAction"
+      [primary]="canManageStudents ? primaryAction : null"
       [primaryOnMobile]="false"
       (primaryClick)="openCreateDialog()"
     >
@@ -92,6 +94,11 @@
 </div>
 
 <div class="page-wrap flex flex-col gap-4 pt-0 pb-28 wide:pb-32">
+  @if (!canManageStudents) {
+    <p class="m-0 mt-4 text-md text-zinc-700" data-testid="ask-advanced">
+      要調課、停課，或是改學生資料，請找有高級權限的人幫忙。
+    </p>
+  }
   <app-reload-veil [loading]="loading()">
     <app-skeleton
       reloadSkeleton
@@ -144,15 +151,17 @@
               </div>
             } @else {
               <p class="m-0 text-md text-zinc-600" data-testid="empty-who">
-                需要「學生管理」權限的管理員才能新增學生。
+                要加學生，請找有高級權限的人幫忙。
               </p>
             }
-            <a
-              class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-3 hover:text-zinc-900"
-              routerLink="/admin/courses"
-              data-testid="empty-prev"
-              >上一步：開班</a
-            >
+            @if (canManageCourses) {
+              <a
+                class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-3 hover:text-zinc-900"
+                routerLink="/admin/courses"
+                data-testid="empty-prev"
+                >上一步：開班</a
+              >
+            }
           </div>
         </app-empty-state>
       }
