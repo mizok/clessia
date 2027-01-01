@@ -4,6 +4,7 @@
  * 兩件事在這裡而不是在元件裡：它們是這個功能唯一會出錯的部分，
  * 而且錯的方式都很安靜（配錯欄、對錯學校），必須測得到。
  */
+import { GRADE_LEVEL_LABELS, type GradeLevel } from '@core/students.service';
 
 /** batchCreate 的上限。切塊送出會造成部分寫入，所以在解析階段就擋 */
 export const MAX_ROSTER_ROWS = 50;
@@ -15,8 +16,18 @@ export interface RosterRow {
   readonly index: number;
   readonly name: string;
   readonly school: string;
+  /** 第三欄選填的年級（#3762）：只拿來提示，看不懂就是 null、`gradeUnreadable` 為 true */
+  readonly grade: GradeLevel | null;
+  readonly gradeUnreadable: boolean;
   readonly error: string | null;
 }
+
+const GRADE_BY_TEXT = new Map<string, GradeLevel>(
+  (Object.entries(GRADE_LEVEL_LABELS) as Array<[GradeLevel, string]>).flatMap(([code, label]) => [
+    [label, code],
+    [code, code],
+  ]),
+);
 
 export interface SchoolOption {
   readonly id: string;
@@ -43,7 +54,7 @@ export function parseRosterSheet(sheetRows: unknown[][]): {
 } {
   const dataRows = sheetRows
     .slice(DATA_START_ROW)
-    .map((row) => ({ name: text(row?.[0]), school: text(row?.[1]) }))
+    .map((row) => ({ name: text(row?.[0]), school: text(row?.[1]), grade: text(row?.[2]) }))
     .filter((row) => row.name !== '' || row.school !== '');
 
   if (dataRows.length > MAX_ROSTER_ROWS) {
@@ -57,6 +68,9 @@ export function parseRosterSheet(sheetRows: unknown[][]): {
     index: i + 1,
     name: row.name,
     school: row.school,
+    grade: GRADE_BY_TEXT.get(row.grade.replace(/\s/g, '').toUpperCase()) ?? null,
+    gradeUnreadable:
+      row.grade !== '' && !GRADE_BY_TEXT.has(row.grade.replace(/\s/g, '').toUpperCase()),
     error: !row.name ? '缺少姓名' : !row.school ? '缺少就讀學校' : null,
   }));
 

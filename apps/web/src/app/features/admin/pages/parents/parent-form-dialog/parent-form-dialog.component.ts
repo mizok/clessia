@@ -29,6 +29,8 @@ import {
   type Student,
 } from '@core/students.service';
 import { injectPersonSearch } from '@shared/utils/person-search.util';
+import { whoTexts, type WhoFields } from '@shared/utils/student-identity.util';
+import { tap } from 'rxjs';
 import { AuthService } from '@core/auth.service';
 import type { BatchPlan } from '@core/enrollments.service';
 import { SchoolsService, type School } from '@core/schools.service';
@@ -73,6 +75,11 @@ export interface ParentFormPrefill {
     note: string | null;
   };
 }
+const whoFields = (s: Student): WhoFields => ({
+  ...s,
+  school: s.school?.shortName || s.school?.name,
+});
+
 @Component({
   selector: 'app-parent-form-dialog',
   standalone: true,
@@ -199,9 +206,37 @@ export class ParentFormDialogComponent {
   /** 搜尋既有學生：已經在名單上的不再列 */
   protected readonly studentSearch = injectPersonSearch(
     '學生',
-    (search) => this.studentsService.list({ search, pageSize: 10 }),
+    (search) => {
+      // 上一次的「別的分校也有」不能留到這次（搜尋失敗時會一直掛著，reviewer3）
+      this.studentElsewhere.set(false);
+      return this.studentsService.list({ search, pageSize: 10 }).pipe(
+        tap((res) => {
+          this.studentElsewhere.set(!!res.meta?.elsewhere);
+          this.rememberMeta(res.data);
+        }),
+      );
+    },
     (student) => this.selectedStudents().some((s) => s.id === student.id),
   );
+  /** 打的字跟別的分校某位學生全名一樣（#3762）：寫一句請總管理者確認，不說是誰 */
+  protected readonly studentElsewhere = signal(false);
+
+  /**
+   * 搜尋結果、確認句、選好的那顆寫出是誰：「國二 · 景美國中 · 家長 王國峰 · 生日 2012/3/4」；
+   * 同名兩位到生日還分不開再加編號（`whoTexts`，跟匯入同一套，reviewer3）。
+   * 在搜尋回來時跟同一批結果一起算好、記住，選好之後換別的字搜尋，那顆的字也不會變。
+   */
+  private readonly metaById = signal<Record<string, string>>({});
+  protected studentMeta(student: Student): string {
+    return this.metaById()[student.id] ?? whoTexts([whoFields(student)])[0];
+  }
+  private rememberMeta(students: readonly Student[]): void {
+    const texts = whoTexts(students.map(whoFields));
+    this.metaById.update((m) => ({
+      ...m,
+      ...Object.fromEntries(students.map((s, i) => [s.id, texts[i]])),
+    }));
+  }
 
   protected updateNewStudent(patch: Partial<ReturnType<typeof this.newStudent>>): void {
     this.newStudent.update((n) => ({ ...n, ...patch }));

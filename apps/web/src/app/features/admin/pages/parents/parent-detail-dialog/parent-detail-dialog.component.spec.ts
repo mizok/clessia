@@ -313,6 +313,128 @@ describe('ParentDetailDialogComponent', () => {
     });
   });
 
+  /** #3762：搜尋結果寫出是誰；選了先問，按〔加入〕才存；別的分校有同名只說有 */
+  describe('綁定既有學生：先確認再存（#3762）', () => {
+    const PICKED = {
+      id: 'student-2',
+      name: '周子芸',
+      grade: 'J2',
+      school: { id: 's1', name: '景美國中', shortName: null },
+      parentNames: ['王國峰'],
+    };
+    const component = () =>
+      fixture.componentInstance as unknown as {
+        pickStudent: (s: unknown) => void;
+        studentMeta: (s: unknown) => string;
+      };
+    const el = () => fixture.nativeElement as HTMLElement;
+    const buttons = () =>
+      Array.from(el().querySelectorAll<HTMLButtonElement>('[data-part="bind-confirm"] button'));
+
+    it('選了不馬上存：寫出是誰、給王媽媽看什麼，按〔加入〕才送', () => {
+      component().pickStudent(PICKED);
+      fixture.detectChanges();
+
+      expect(parentsServiceMock.update).not.toHaveBeenCalled();
+      const text = el().querySelector('[data-part="bind-confirm"]')?.textContent ?? '';
+      expect(text).toContain('要把周子芸（國二 · 景美國中 · 家長 王國峰）加到王媽媽的孩子裡嗎？');
+      expect(text).toContain('加入以後，王媽媽會看得到他的出缺席、成績和帳單。');
+
+      buttons()
+        .find((b) => b.textContent?.includes('加入'))!
+        .click();
+      expect(parentsServiceMock.update).toHaveBeenCalledWith('parent-1', {
+        studentIds: ['student-1', 'student-2'],
+      });
+    });
+
+    it('按〔取消〕不送，問句收起來；沒有的欄位不寫', () => {
+      component().pickStudent({ ...PICKED, school: null, parentNames: [] });
+      fixture.detectChanges();
+      expect(el().textContent).toContain('要把周子芸（國二）加到王媽媽的孩子裡嗎？');
+
+      buttons()
+        .find((b) => b.textContent?.includes('取消'))!
+        .click();
+      fixture.detectChanges();
+      expect(parentsServiceMock.update).not.toHaveBeenCalled();
+      expect(el().querySelector('[data-part="bind-confirm"]')).toBeNull();
+    });
+
+    it('同校同年級、都沒有家長沒有生日的兩位：搜尋結果與確認句不一樣（加編號，reviewer3）', async () => {
+      vi.useFakeTimers();
+      const twin = (id: string) => ({
+        id: `61000000-0000-0000-0000-00000000${id}`,
+        name: '周子芸',
+        grade: 'J2',
+        school: { id: 's1', name: '景美國中', shortName: null },
+        parentNames: [],
+        birthday: null,
+      });
+      studentsServiceMock.list.mockReturnValueOnce(
+        of({ data: [twin('00a1'), twin('00b2')] }) as never,
+      );
+      await typeSearch(fixture, '#parent-bind-student', '周子芸');
+      const [a, b] = [component().studentMeta(twin('00a1')), component().studentMeta(twin('00b2'))];
+      expect(a).toBe('國二 · 景美國中 · 編號 00A1');
+      expect(b).toBe('國二 · 景美國中 · 編號 00B2');
+
+      component().pickStudent(twin('00b2'));
+      fixture.detectChanges();
+      expect(el().querySelector('[data-part="bind-confirm"]')?.textContent).toContain(
+        '要把周子芸（國二 · 景美國中 · 編號 00B2）加到王媽媽的孩子裡嗎？',
+      );
+      vi.useRealTimers();
+      fixture.destroy();
+      vi.unstubAllGlobals();
+    });
+
+    it('確認框出現時焦點移進去；按〔取消〕回到搜尋框', async () => {
+      component().pickStudent(PICKED);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(document.activeElement).toBe(el().querySelector('[data-part="bind-confirm"]'));
+
+      buttons()
+        .find((b) => b.textContent?.includes('取消'))!
+        .click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(document.activeElement).toBe(el().querySelector('#parent-bind-student'));
+    });
+
+    it('搜尋失敗時，上一次的「別的分校也有同名」不留著（reviewer3）', async () => {
+      vi.useFakeTimers();
+      studentsServiceMock.list.mockReturnValueOnce(
+        of({ data: [], meta: { elsewhere: true } }) as never,
+      );
+      await typeSearch(fixture, '#parent-bind-student', '張別校');
+      expect(el().querySelector('[data-part="student-elsewhere"]')).not.toBeNull();
+      studentsServiceMock.list.mockReturnValueOnce(throwError(() => new Error('x')) as never);
+      await typeSearch(fixture, '#parent-bind-student', '張別校二');
+      expect(el().querySelector('[data-part="student-elsewhere"]')).toBeNull();
+      vi.useRealTimers();
+      fixture.destroy();
+      vi.unstubAllGlobals();
+    });
+
+    it('API 說別的分校有同名全名：寫那句、不說是誰；沒說就不寫', async () => {
+      vi.useFakeTimers();
+      studentsServiceMock.list.mockReturnValueOnce(
+        of({ data: [], meta: { elsewhere: true } }) as never,
+      );
+      await typeSearch(fixture, '#parent-bind-student', '張別校');
+      expect(el().querySelector('[data-part="student-elsewhere"]')?.textContent?.trim()).toBe(
+        '別的分校也有同名的學生，請先請總管理者確認是不是同一位。',
+      );
+      await typeSearch(fixture, '#parent-bind-student', '張');
+      expect(el().querySelector('[data-part="student-elsewhere"]')).toBeNull();
+      vi.useRealTimers();
+      fixture.destroy();
+      vi.unstubAllGlobals();
+    });
+  });
+
   /**
    * **#641 這支唯一真正危險的地方。**
    *

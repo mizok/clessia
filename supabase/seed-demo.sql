@@ -571,6 +571,36 @@ BEGIN
     JOIN _demo_class c ON c.idx = e.cls
     JOIN public.classes cl ON cl.id = c.id;
 
+  -- 同名同姓驗收（#3762，計畫席 01-01）：兩組、固定 id。放在報名之後，帳單、出勤照上面的一般規則跟著產生。
+  -- A 組同名不同校、不同分校：陳品睿（國三 · 景美國中，景美國三國文 A 班）／陳品睿（國一 · 實踐國中，文山國一數學 A 班）
+  -- B 組同名同校同年級、都沒生日：周子芸 ×2（國二 · 景美國中），家長王國峰／吳志偉；一位在國二數學 A 班、一位沒報名
+  -- 沒寫緊急聯絡電話：db:demo 只替有電話、沒有主要家長的學生建家長帳號，這四位不會被它碰到
+  INSERT INTO public.students (id, org_id, name, grade, birthday, gender, school_id, is_active, created_at)
+  SELECT x.id::uuid, v_org, x.name, x.grade::public.grade_level, x.birthday,
+         x.gender::public.student_gender, sc.id, true, v_term_start - 5
+    FROM (VALUES
+      ('61000000-0000-0000-0000-000000000041', '陳品睿', 'J3', '景美國中', v_today - 15 * 365, 'male'),
+      ('61000000-0000-0000-0000-000000000042', '陳品睿', 'J1', '實踐國中', v_today - 13 * 365, 'male'),
+      ('61000000-0000-0000-0000-000000000043', '周子芸', 'J2', '景美國中', NULL::date,         'female'),
+      ('61000000-0000-0000-0000-000000000044', '周子芸', 'J2', '景美國中', NULL::date,         'female')
+    ) AS x(id, name, grade, school, birthday, gender)
+    JOIN public.schools sc ON sc.org_id = v_org AND sc.short_name = x.school;
+  INSERT INTO public.parent_student_relations (parent_id, student_id, relation, is_primary)
+  SELECT f.parent_id, x.id::uuid, f.relation, true
+    FROM (VALUES (6, '61000000-0000-0000-0000-000000000043'),
+                 (8, '61000000-0000-0000-0000-000000000044')) AS x(fam, id)
+    JOIN _demo_family f ON f.fam = x.fam
+   WHERE f.parent_id IS NOT NULL;
+  INSERT INTO public.enrollments (org_id, class_id, student_id, status, effective_from,
+                                  billing_mode, fee_template_id, agreed_amount, created_by)
+  SELECT v_org, c.id, x.id::uuid, 'active', v_term_start,
+         c.mode::public.billing_mode, cl.default_fee_template_id, c.fee, v_desk
+    FROM (VALUES ('61000000-0000-0000-0000-000000000041', 3),
+                 ('61000000-0000-0000-0000-000000000042', 8),
+                 ('61000000-0000-0000-0000-000000000043', 11)) AS x(id, cls)
+    JOIN _demo_class c ON c.idx = x.cls
+    JOIN public.classes cl ON cl.id = c.id;
+
   -- 堂數包：國三數學 A 班 12 堂為主，一位買 20 堂、一位只剩 0 堂
   INSERT INTO public.session_packs (org_id, enrollment_id, purchased_count, purchased_at, note, created_by)
   SELECT v_org, en.id,

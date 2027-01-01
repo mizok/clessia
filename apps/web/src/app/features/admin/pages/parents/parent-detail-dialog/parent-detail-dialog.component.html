@@ -42,17 +42,54 @@
           <p-autocomplete
             inputId="parent-bind-student"
             [ngModel]="null"
-            (ngModelChange)="studentSearch.clearError(); bindExistingStudent($event)"
+            (ngModelChange)="studentSearch.clearError(); pickStudent($event)"
             [showEmptyMessage]="!studentSearch.error()"
             [emptyMessage]="studentSearch.emptyText()"
             [suggestions]="studentSearch.suggestions()"
             (completeMethod)="studentSearch.search($event.query)"
             optionLabel="name"
             placeholder="輸入姓名綁定既有學生"
-            [disabled]="binding()"
+            [disabled]="binding() || !!pendingBind()"
             [fluid]="true"
             [appendTo]="'body'"
-          />
+          >
+            <ng-template #item let-student>
+              <div class="flex flex-col gap-1">
+                <span>{{ student.name }}</span>
+                <span class="text-[0.8125rem] text-zinc-600">{{ studentMeta(student) }}</span>
+              </div>
+            </ng-template>
+          </p-autocomplete>
+          @if (studentElsewhere()) {
+            <p class="mt-1 mb-0 text-sm text-zinc-600" data-part="student-elsewhere">
+              別的分校也有同名的學生，請先請總管理者確認是不是同一位。
+            </p>
+          }
+          @if (pendingBind(); as picked) {
+            <!-- #3762：選了先問，按〔加入〕才存 -->
+            <div
+              #bindConfirm
+              tabindex="-1"
+              role="group"
+              aria-label="確認要加入的學生"
+              class="mt-2 flex flex-col gap-2 rounded-md border border-zinc-200 bg-zinc-50 p-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+              data-part="bind-confirm"
+            >
+              <p class="m-0 text-sm text-zinc-800">{{ bindQuestion(picked, parentDetail.name) }}</p>
+              <p class="m-0 text-sm text-zinc-600">
+                加入以後，{{ parentDetail.name }}會看得到他的出缺席、成績和帳單。
+              </p>
+              <div class="flex justify-end gap-2">
+                <p-button
+                  label="取消"
+                  severity="secondary"
+                  [text]="true"
+                  (onClick)="cancelBind()"
+                />
+                <p-button label="加入" (onClick)="confirmBind()" />
+              </div>
+            </div>
+          }
           @if (studentSearch.error(); as msg) {
             <span
               class="mt-1 block text-xs text-error-600"
