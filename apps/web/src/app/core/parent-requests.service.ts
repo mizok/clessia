@@ -5,6 +5,7 @@ import type { Observable } from 'rxjs';
 import { environment } from '@env/environment';
 import type { CampusCounts } from './campus-context.service';
 import type { BillingMode } from './fee-templates.service';
+import type { SessionMealChoice, SessionMealPlan } from './sessions.service';
 
 /** 頁面分組 → 伺服器把報名、試聽兩套狀態對到同一組（#1707） */
 export type ParentRequestGroup = 'pending' | 'active' | 'done' | 'rejected' | 'cancelled';
@@ -66,6 +67,8 @@ export interface ScheduleTrialInput {
   sessionIds: string[];
   /** 不給或 0 = 免費試聽；要收錢需要財務權限 */
   fee?: number;
+  /** 預覽列出來的便當怎麼選（#3765）；沒有要問的不帶 */
+  meals?: SessionMealChoice;
 }
 
 export interface ScheduleTrialResult {
@@ -77,6 +80,16 @@ export interface ScheduleTrialResult {
   dueDate: string;
   /** 改安排：他已經報名原本那班（#3489） */
   enrolled: boolean;
+  /** 預覽（`dryRun`）才有：要問行政的便當（#3765） */
+  meals?: SessionMealPlan;
+}
+
+/** 試聽完成、取消、退回待處理的回應；預覽才有 `meals` */
+export interface TrialStatusResult {
+  data: ParentRequest;
+  /** 拿掉的試聽，他已經報名那班（#3489） */
+  enrolled: boolean;
+  meals?: SessionMealPlan;
 }
 
 /** `POST /enrollment/:id/approve`（#1726）：沒給的欄位由伺服器決定（試算金額、機構預設期限） */
@@ -154,16 +167,24 @@ export class ParentRequestsService {
     );
   }
 
-  /** 完成（手動標）、取消、退回待處理；取消與退回待處理會作廢試聽單（收過錢 409）。排定走 scheduleTrial。
-   * `enrolled`＝拿掉的試聽，他已經報名那班（#3489） */
+  /** 完成（手動標）、取消、退回待處理；取消與退回待處理會作廢試聽單（收過錢 409）。排定走 scheduleTrial */
   setTrialStatus(
     id: string,
     status: Exclude<TrialRequestStatus, 'scheduled'>,
-  ): Observable<{ data: ParentRequest; enrolled: boolean }> {
-    return this.http.patch<{ data: ParentRequest; enrolled: boolean }>(
-      `${this.endpoint}/trial/${id}`,
-      { status },
-    );
+    meals?: SessionMealChoice,
+  ): Observable<TrialStatusResult> {
+    return this.http.patch<TrialStatusResult>(`${this.endpoint}/trial/${id}`, { status, meals });
+  }
+
+  /** 取消、退回待處理前先看那天的便當，什麼都不寫（#3765） */
+  previewTrialStatus(
+    id: string,
+    status: Exclude<TrialRequestStatus, 'scheduled'>,
+  ): Observable<TrialStatusResult> {
+    return this.http.patch<TrialStatusResult>(`${this.endpoint}/trial/${id}`, {
+      status,
+      dryRun: true,
+    });
   }
 
   /** 安排試聽＝一個交易掛班、勾堂、開試聽單、申請轉已排定 */
@@ -172,5 +193,16 @@ export class ParentRequestsService {
       `${this.endpoint}/trial/${id}/schedule`,
       body,
     );
+  }
+
+  /** 安排、改安排前先看那幾天的便當，什麼都不寫（#3765） */
+  previewScheduleTrial(
+    id: string,
+    body: Pick<ScheduleTrialInput, 'classId' | 'sessionIds'>,
+  ): Observable<{ data: ScheduleTrialResult }> {
+    return this.http.post<{ data: ScheduleTrialResult }>(`${this.endpoint}/trial/${id}/schedule`, {
+      ...body,
+      dryRun: true,
+    });
   }
 }

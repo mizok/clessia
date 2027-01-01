@@ -354,6 +354,17 @@ export interface ClassEndPreview {
     readonly campusName: string;
     readonly campusNames: readonly string[];
   }[];
+  /** 來試聽的人那幾天的便當（#3765）：勾了才取消；已經開進帳單的只列 */
+  readonly trialMeals: readonly {
+    readonly mealId: string;
+    readonly name: string;
+    readonly date: string;
+    readonly today: boolean;
+    readonly campusName: string;
+    /** 那天還有課的別校 */
+    readonly campusNames: readonly string[];
+    readonly billed: boolean;
+  }[];
   /** 排在會取消的課上的試聽：只列 */
   readonly trials: readonly {
     readonly requestId: string;
@@ -399,6 +410,8 @@ export interface BatchClassEnd {
   readonly todayMeals: ClassEndPreview['todayMeals'];
   /** 整批都停用後，別校還有課的餐：勾了才取消 */
   readonly elsewhereMeals: ClassEndPreview['elsewhereMeals'];
+  /** 整批都停用後，來試聽的人那幾天的便當：勾了才取消 */
+  readonly trialMeals: ClassEndPreview['trialMeals'];
 }
 
 /** `batch-end` 一次最多幾班（後端同值，超過 400） */

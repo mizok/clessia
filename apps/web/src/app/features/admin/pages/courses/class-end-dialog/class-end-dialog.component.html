@@ -59,7 +59,7 @@
             </p>
           </section>
 
-          @if (data.meals.length > 0 || data.elsewhereMeals.length === 0) {
+          @if (data.meals.length > 0 || data.elsewhereMeals.length + data.trialMeals.length === 0) {
             <section class="flex flex-col gap-1" data-testid="end-meals">
               <h3 class="m-0 text-md font-semibold text-zinc-700">
                 @if (data.meals.length > 0) {
@@ -86,6 +86,7 @@
           <app-class-end-meal-picks
             [elsewhereMeals]="data.elsewhereMeals"
             [todayMeals]="data.todayMeals"
+            [trialMeals]="data.trialMeals"
             [(picked)]="picked"
           />
 

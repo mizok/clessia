@@ -56,6 +56,7 @@ export function openClassEnd(
         meals: p.meals,
         todayMeals: p.todayMeals,
         elsewhereMeals: p.elsewhereMeals,
+        trialMeals: p.trialMeals,
         trials: p.trials,
         requests: p.requests,
         requestCount: p.requestCount,

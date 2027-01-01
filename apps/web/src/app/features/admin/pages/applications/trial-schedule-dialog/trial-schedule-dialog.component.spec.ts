@@ -1,12 +1,13 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AuthService } from '@core/auth.service';
 import { ClassesService } from '@core/classes.service';
 import { ParentRequestsService, type ParentRequest } from '@core/parent-requests.service';
-import { SessionsService } from '@core/sessions.service';
+import { ReferenceDataService } from '@core/reference-data.service';
+import { SessionsService, type SessionMealPlan } from '@core/sessions.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { TrialScheduleDialogComponent } from './trial-schedule-dialog.component';
 
@@ -44,9 +45,11 @@ const ses = (id: string, sessionDate: string) => ({
 
 async function setup(
   request: ParentRequest = req(),
-  opts: { classes?: object[]; permissions?: string[] } = {},
+  opts: { classes?: object[]; permissions?: string[]; meals?: Partial<SessionMealPlan> } = {},
 ) {
+  const plan = { cancellable: [], billed: [], restorable: [], ...opts.meals };
   const parents = {
+    previewScheduleTrial: vi.fn().mockReturnValue(of({ data: { meals: plan } })),
     scheduleTrial: vi.fn().mockReturnValue(
       of({
         data: {
@@ -78,6 +81,7 @@ async function setup(
       { provide: ParentRequestsService, useValue: parents },
       { provide: ClassesService, useValue: classes },
       { provide: SessionsService, useValue: sessions },
+      { provide: ReferenceDataService, useValue: { campuses: signal([]) } },
       { provide: SystemClockService, useValue: { todayTaipei: signal('2026-12-08') } },
       { provide: AuthService, useValue: { hasPermission: (p: string) => permissions.includes(p) } },
     ],
@@ -88,17 +92,27 @@ async function setup(
   fixture.componentInstance.closed.subscribe(closed);
   fixture.detectChanges();
   await fixture.whenStable();
-  fixture.detectChanges();
+  const settle = () => {
+    fixture.detectChanges();
+    vi.advanceTimersByTime(300);
+    fixture.detectChanges();
+  };
+  settle();
   const el = fixture.nativeElement as HTMLElement;
   const box = (id: string) => el.querySelector<HTMLInputElement>(`[data-testid="session-${id}"]`)!;
   const submit = () => {
+    settle();
     el.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit'));
     fixture.detectChanges();
   };
-  return { fixture, el, parents, classes, sessions, closed, box, submit };
+  return { fixture, el, parents, classes, sessions, closed, box, submit, settle };
 }
 
 describe('TrialScheduleDialogComponent', () => {
+  // 便當的查詢等勾完才送（rxjs timer 用 setInterval）
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] }));
+  afterEach(() => void vi.useRealTimers());
+
   it('只有一班：直接選它；列今天起的堂（排序）、預設勾第一堂；查的是這門課、這班', async () => {
     const { el, classes, sessions, box } = await setup();
     expect(classes.list).toHaveBeenCalledWith(
@@ -241,5 +255,98 @@ describe('TrialScheduleDialogComponent', () => {
     TestBed.resetTestingModule();
     const none = await setup(req(), { classes: [] });
     expect(none.el.querySelector('[data-testid="no-classes"]')).not.toBeNull();
+  });
+
+  // ── 那幾天的便當（#3765）──────────
+  const moved = () =>
+    req({
+      status: 'scheduled',
+      trial: {
+        classId: 'cls-a',
+        className: 'A 班',
+        invoiceId: 'i0',
+        sessions: [
+          { id: 's0', date: '2026-12-08', startTime: '17:00', endTime: '19:00', cancelled: false },
+        ],
+      },
+    });
+  const lunch = {
+    mealId: 'm1',
+    studentName: '林小華',
+    date: '2026-12-08',
+    today: false,
+    trialOnly: true,
+    campusName: '大安校',
+  };
+
+  it('改安排：查選的那班那幾堂；那天的便當要問，預設取消，送出帶選擇', async () => {
+    const { el, parents, submit } = await setup(moved(), {
+      permissions: ['manage_finance'],
+      meals: { cancellable: [{ ...lunch, elsewhere: [] }] },
+    });
+    expect(parents.previewScheduleTrial).toHaveBeenCalledTimes(1);
+    expect(parents.previewScheduleTrial).toHaveBeenCalledWith('t1', {
+      classId: 'cls-a',
+      sessionIds: ['s1'],
+    });
+    const asked = el.querySelector('[data-testid="session-meals"]')!.textContent!;
+    expect(asked).toContain('林小華 12/8 訂了便當。試聽改安排以後，便當也要取消嗎？');
+    expect(asked).toContain('12/9 要吃便當的話，請到「餐費管理」另外訂。');
+    submit();
+    expect(parents.scheduleTrial.mock.calls[0]![1]).toMatchObject({
+      sessionIds: ['s1'],
+      meals: { cancel: ['m1'], keep: [], restore: [], drop: [] },
+    });
+  });
+
+  it('新的那天會問要不要訂回：不再叫人另外訂', async () => {
+    const { el } = await setup(moved(), {
+      permissions: ['manage_finance'],
+      meals: {
+        cancellable: [{ ...lunch, elsewhere: [] }],
+        restorable: [{ ...lunch, mealId: 'm2', date: '2026-12-09', onLeave: false }],
+      },
+    });
+    expect(el.textContent).toContain('林小華 12/9 的便當之前取消了，要訂回來嗎？');
+    expect(el.textContent).not.toContain('另外訂');
+  });
+
+  it('換了堂就重查；還沒查完不能送；沒有堂就不查', async () => {
+    const { fixture, parents, box, settle, el } = await setup();
+    box('s2').click();
+    fixture.detectChanges();
+    el.querySelector('form')!.dispatchEvent(new Event('submit'));
+    expect(parents.scheduleTrial).not.toHaveBeenCalled();
+    settle();
+    expect(parents.previewScheduleTrial).toHaveBeenLastCalledWith('t1', {
+      classId: 'cls-a',
+      sessionIds: ['s1', 's2'],
+    });
+    const before = parents.previewScheduleTrial.mock.calls.length;
+    box('s1').click();
+    box('s2').click();
+    settle();
+    expect(parents.previewScheduleTrial).toHaveBeenCalledTimes(before);
+  });
+
+  it('送出時便當變了：不關，說試聽還沒有動，重查後再送', async () => {
+    const { el, parents, closed, submit, settle } = await setup();
+    parents.scheduleTrial.mockReturnValueOnce(
+      throwError(() => ({ status: 409, error: { code: 'MEALS_CHANGED' } })),
+    );
+    parents.previewScheduleTrial.mockReturnValue(
+      of({
+        data: {
+          meals: { cancellable: [], billed: [], restorable: [{ ...lunch, onLeave: false }] },
+        },
+      }),
+    );
+    submit();
+    settle();
+    expect(closed).not.toHaveBeenCalled();
+    expect(el.textContent).toContain('試聽還沒有安排');
+    submit();
+    expect(parents.scheduleTrial.mock.calls[1]![1]).toMatchObject({ meals: { restore: ['m1'] } });
+    expect(closed).toHaveBeenCalled();
   });
 });

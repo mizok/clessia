@@ -14,6 +14,7 @@ import {
 import { SystemClockService } from '@core/system-clock.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import {
+  defaultPicked,
   day,
   hasMeals,
   notTold,
@@ -101,9 +102,9 @@ export class DeactivateCourseDialogComponent {
     () => this.openClasses().filter((c) => !c.endDate && !this.dates().get(c.classId)).length,
   );
 
-  /** 要取消的餐：兩個選項各記各的（那天沒課的餐不一樣），預設都勾別校還有課的 */
+  /** 要取消的餐：兩個選項各記各的（那天沒課的餐不一樣），預設勾哪些見 `defaultPicked` */
   protected readonly endPicked = signal<ReadonlySet<string>>(
-    new Set(this.endData?.elsewhereMeals.map((m) => m.mealId)),
+    new Set(this.endData ? defaultPicked(this.endData) : []),
   );
   protected readonly keepPicked = signal<ReadonlySet<string>>(new Set());
   /** 上一次預覽列過的餐：重算時留著行政取消的勾 */
@@ -229,9 +230,13 @@ export class DeactivateCourseDialogComponent {
     this.keep.set(loaded);
     if (!('data' in loaded)) return;
     this.openClasses.set(loaded.data.openClasses);
-    const ids = loaded.data.elsewhereMeals.map((m) => m.mealId);
+    const { elsewhereMeals, trialMeals } = loaded.data;
+    const ids = [...elsewhereMeals, ...trialMeals].map((m) => m.mealId);
+    const preset = new Set(defaultPicked(loaded.data));
     const before = this.keepPicked();
-    this.keepPicked.set(new Set(ids.filter((id) => !this.keepListed.has(id) || before.has(id))));
+    this.keepPicked.set(
+      new Set(ids.filter((id) => (this.keepListed.has(id) ? before : preset).has(id))),
+    );
     this.keepListed = new Set(ids);
   }
 

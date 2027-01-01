@@ -278,6 +278,24 @@ describe('SessionMealPicksComponent（#3479）', () => {
     expect(lines[0]!.previousElementSibling!.tagName).toBe('LEGEND');
   });
 
+  it('試聽（#3765）：標題寫他的名字、試聽怎麼了；名單變了說試聽還沒有動', () => {
+    const trialOnly = { trialOnly: true };
+    const ui = render(
+      {
+        cancellable: [lost('a', '小美', trialOnly)],
+        restorable: [back('b', '小美', { ...trialOnly, date: '2027-01-29' })],
+      },
+      { trial: '改安排' },
+    );
+    expect([...ui.host.querySelectorAll('legend')].map((l) => l.textContent)).toEqual([
+      '小美 1/27 訂了便當。試聽改安排以後，便當也要取消嗎？',
+      '小美 1/29 的便當之前取消了，要訂回來嗎？',
+    ]);
+    ui.meals.changed.set(true);
+    ui.fixture.detectChanges();
+    expect(ui.text()).toContain('請您再看一次。試聽還沒有改安排。');
+  });
+
   it('沒有餐：整塊不出現，也不帶選擇', () => {
     const ui = render({});
     expect(ui.text().trim()).toBe('');

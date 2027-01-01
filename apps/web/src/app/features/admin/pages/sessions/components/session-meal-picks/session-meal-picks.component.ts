@@ -64,7 +64,7 @@ const fold = (rows: readonly Row[]): Pick<Group, 'rows' | 'shown' | 'folded'> =>
     : { rows, shown: rows, folded: [] };
 };
 
-/** 停課、調課、恢復上課的視窗共用：那天訂的餐要不要取消、之前取消的要不要訂回（#3479） */
+/** 停課、調課、恢復上課，和試聽取消、改日期（#3765）共用：那天訂的餐要不要取消、之前取消的要不要訂回（#3479） */
 @Component({
   selector: 'app-session-meal-picks',
   imports: [InlineNoticeComponent, NgTemplateOutlet],
@@ -189,10 +189,15 @@ export class SessionMealPicksComponent {
   readonly meals = input.required<SessionMealsState>();
   /** 按下去會做的事，標題與「課還沒有…」用 */
   readonly action = input<'停課' | '調課' | '恢復上課'>('停課');
-  protected readonly changedText = computed(
-    () =>
-      `剛剛有人改了便當，請您再看一次。課還沒有${{ 停課: '停', 調課: '改', 恢復上課: '恢復' }[this.action()]}。`,
-  );
+  /** 動的是一位學生的試聽，不是整堂課：標題寫他的名字（#3765） */
+  readonly trial = input<'取消' | '退回' | '改安排' | '安排'>();
+  protected readonly changedText = computed(() => {
+    const trial = this.trial();
+    const undone = trial
+      ? `試聽還沒有${trial}`
+      : `課還沒有${{ 停課: '停', 調課: '改', 恢復上課: '恢復' }[this.action()]}`;
+    return `剛剛有人改了便當，請您再看一次。${undone}。`;
+  });
   /** 調課：改過去是哪一天。那天的便當不會自動訂，有人的便當受影響才寫 */
   readonly reorder = input('');
   /** 沒讀到，按了「再試一次」 */
@@ -212,7 +217,9 @@ export class SessionMealPicksComponent {
   protected readonly groups = computed<readonly Group[]>(() => [
     ...groupBy(this.meals().plan().cancellable, (m) => m.date).map(([first, list]) => ({
       key: `cancel-${first.date}`,
-      title: `${md(first.date)} 有 ${list.length} 位學生訂了便當。${this.action()}以後，要取消嗎？`,
+      title: this.trial()
+        ? `${first.studentName} ${md(first.date)} 訂了便當。試聽${this.trial()}以後，便當也要取消嗎？`
+        : `${md(first.date)} 有 ${list.length} 位學生訂了便當。${this.action()}以後，要取消嗎？`,
       hint: first.today ? '今天的便當可能已經訂出去了' : '',
       result: '打勾的會取消，不收錢。沒有打勾的照樣訂、照樣收錢。',
       all: '全部取消',
@@ -222,7 +229,9 @@ export class SessionMealPicksComponent {
     })),
     ...groupBy(this.meals().plan().restorable, (m) => m.date).map(([first, list]) => ({
       key: `restore-${first.date}`,
-      title: `${md(first.date)} 有 ${list.length} 位學生的便當之前取消了，要訂回來嗎？`,
+      title: this.trial()
+        ? `${first.studentName} ${md(first.date)} 的便當之前取消了，要訂回來嗎？`
+        : `${md(first.date)} 有 ${list.length} 位學生的便當之前取消了，要訂回來嗎？`,
       hint: first.today ? '今天的便當請先確認還訂得到' : '',
       result: '打勾的會訂回來，照原本的價錢收。',
       all: '全部訂回',

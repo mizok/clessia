@@ -10,7 +10,7 @@ import {
 } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { addDays, format, parseISO } from 'date-fns';
-import { catchError, map, of, switchMap } from 'rxjs';
+import { catchError, map, of, switchMap, timer } from 'rxjs';
 
 import { AuthService } from '@core/auth.service';
 import { ClassesService, type Class } from '@core/classes.service';
@@ -26,6 +26,11 @@ import {
   SelectFieldComponent,
   type SelectFieldOption,
 } from '@shared/components/select-field/select-field.component';
+import { SessionMealPicksComponent } from '../../sessions/components/session-meal-picks/session-meal-picks.component';
+import {
+  SessionMealsState,
+  isMealsChanged,
+} from '../../sessions/components/session-meal-picks/session-meals-state';
 
 /** 列出今天起幾天內的堂（試聽排得太遠的少見；要更遠先到課表加堂） */
 const WINDOW_DAYS = 60;
@@ -42,7 +47,7 @@ const MAX_LISTED = 12;
  */
 @Component({
   selector: 'app-trial-schedule-dialog',
-  imports: [DialogFrameComponent, SelectFieldComponent],
+  imports: [DialogFrameComponent, SelectFieldComponent, SessionMealPicksComponent],
   template: `
     <app-dialog-frame
       [title]="(rescheduling ? '改安排試聽 · ' : '安排試聽 · ') + request().student.name"
@@ -147,6 +152,13 @@ const MAX_LISTED = 12;
           }
         </div>
 
+        <app-session-meal-picks
+          [meals]="meals"
+          [trial]="rescheduling ? '改安排' : '安排'"
+          [reorder]="newDates()"
+          (retry)="loadMeals()"
+        />
+
         @if (summary(); as text) {
           <p class="m-0 rounded-md bg-zinc-100 p-3 text-md text-zinc-800" data-testid="summary">
             {{ text }}
@@ -176,7 +188,7 @@ const MAX_LISTED = 12;
           type="submit"
           form="trial-schedule-form"
           class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 aria-disabled:opacity-55 wide:h-9"
-          [attr.aria-disabled]="!!missing() || saving()"
+          [attr.aria-disabled]="!!missing() || saving() || !meals.ready()"
           data-testid="submit"
         >
           {{ saving() ? '安排中…' : rescheduling ? '改安排並重開試聽單' : '安排並開試聽單' }}
@@ -248,6 +260,25 @@ export class TrialScheduleDialogComponent {
     [1, 2].filter((n) => n <= (this.sessions()?.length ?? 0)),
   );
 
+  /** 那幾天的便當（#3765）：查完才能送 */
+  protected readonly meals = new SessionMealsState();
+  /** 班或勾的堂變了才重查 */
+  private readonly mealsKey = computed(() =>
+    this.missing() ? '' : [this.classId(), ...this.sessionIds()].join(' '),
+  );
+  private readonly sessionIds = computed(() =>
+    (this.sessions() ?? []).filter((s) => this.picked().has(s.id)).map((s) => s.id),
+  );
+  /** 改安排才多出來的日子：那天的便當不會自動訂；下面會問要不要訂回的那天不用寫 */
+  protected readonly newDates = computed(() => {
+    const before = new Set(this.request().trial?.sessions.map((s) => s.date));
+    const asked = new Set(this.meals.plan().restorable.map((m) => m.date));
+    const added = (this.sessions() ?? [])
+      .filter(({ id, sessionDate: d }) => this.picked().has(id) && !before.has(d) && !asked.has(d))
+      .map((s) => format(parseISO(s.sessionDate), 'M/d'));
+    return before.size > 0 && added.length > 0 ? `${[...new Set(added)].join('、')} ` : '';
+  });
+
   protected readonly missing = computed(() => {
     if (!this.classId()) return '還沒選班';
     if (this.picked().size === 0) return '還沒勾試聽哪幾堂';
@@ -271,6 +302,10 @@ export class TrialScheduleDialogComponent {
       const r = this.request();
       untracked(() => this.loadClasses(r));
     });
+    effect(() => {
+      this.mealsKey();
+      untracked(() => this.loadMeals());
+    });
     // 課堂載好：改安排沿用原本勾的（還在清單上的），不然預設勾第一堂
     effect(() => {
       const list = this.sessions();
@@ -281,6 +316,21 @@ export class TrialScheduleDialogComponent {
         this.picked.set(new Set(kept.length ? kept : list.slice(0, 1).map((s) => s.id)));
       });
     });
+  }
+
+  protected loadMeals(): void {
+    if (!this.mealsKey()) {
+      this.meals.clear();
+      return;
+    }
+    const body = { classId: this.classId()!, sessionIds: this.sessionIds() };
+    // 還在勾的時候不送
+    this.meals.load(
+      timer(300).pipe(
+        switchMap(() => this.parentRequests.previewScheduleTrial(this.request().id, body)),
+        map((res) => res.data),
+      ),
+    );
   }
 
   private loadClasses(r: ParentRequest): void {
@@ -337,17 +387,17 @@ export class TrialScheduleDialogComponent {
   }
 
   protected submit(): void {
-    if (this.missing() || this.saving()) return;
+    if (this.missing() || this.saving() || !this.meals.ready()) return;
     this.saving.set(true);
     this.error.set(null);
-    const sessionIds = (this.sessions() ?? [])
-      .filter((s) => this.picked().has(s.id))
-      .map((s) => s.id);
+    this.meals.changed.set(false);
+    const meals = this.meals.choice();
     this.parentRequests
       .scheduleTrial(this.request().id, {
         classId: this.classId()!,
-        sessionIds,
+        sessionIds: this.sessionIds(),
         ...(this.fee() > 0 ? { fee: this.fee() } : {}),
+        ...(meals ? { meals } : {}),
       })
       .subscribe({
         next: (res) => {
@@ -356,6 +406,11 @@ export class TrialScheduleDialogComponent {
         },
         error: (err: { error?: { error?: string } }) => {
           this.saving.set(false);
+          if (isMealsChanged(err)) {
+            this.meals.changed.set(true);
+            this.loadMeals();
+            return;
+          }
           // 伺服器的話已經是人話（班不對、堂過了、收過錢…），照說；錯誤留在表單、勾的不清
           this.error.set(err?.error?.error ?? '安排失敗，請稍後再試');
         },

@@ -28,6 +28,7 @@ import {
   type ParentRequestGroup,
   type ScheduleTrialResult,
   type TrialRequestStatus,
+  type TrialStatusResult,
 } from '@core/parent-requests.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
@@ -57,6 +58,11 @@ import type { ParentRelation } from '@core/parents.service';
 import { LoginLinkDialogComponent } from '@shared/components/login-link-dialog/login-link-dialog.component';
 import { ApproveRequestDialogComponent } from './approve-request-dialog/approve-request-dialog.component';
 import { TrialScheduleDialogComponent } from './trial-schedule-dialog/trial-schedule-dialog.component';
+import {
+  TrialRemoveDialogComponent,
+  type TrialRemoveDialogData,
+} from './trial-remove-dialog/trial-remove-dialog.component';
+import { isMealsChanged } from '../sessions/components/session-meal-picks/session-meals-state';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
@@ -719,19 +725,64 @@ export class ApplicationsPage {
     status: Exclude<TrialRequestStatus, 'scheduled'>,
   ): void {
     if (status === r.status) return;
-    this.parentRequests.setTrialStatus(r.id, status).subscribe({
-      next: (res) => {
-        this.replaceRequest(res.data);
-        this.warnIfEnrolled(res.enrolled);
+    if (status === 'completed') {
+      this.sendTrialStatus(r, status);
+      return;
+    }
+    // 試聽拿掉的那天有便當要問才開視窗，沒有就直接做（#3765）
+    this.parentRequests.previewTrialStatus(r.id, status).subscribe({
+      next: ({ meals }) => {
+        if (meals && meals.cancellable.length + meals.billed.length + meals.restorable.length > 0)
+          this.askTrialMeals({ request: r, status, meals });
+        else this.sendTrialStatus(r, status);
       },
-      error: (err: { status?: number; error?: { error?: string } }) => {
-        // 下拉已經在畫面上選了新值；換一個新物件讓它重畫回原本的狀態
-        this.replaceRequest({ ...r });
-        // 409＝試聽單收過錢（取消、退回待處理會作廢它），照伺服器的話說
-        const detail = err.status === 409 ? (err.error?.error ?? '請稍後再試') : '請稍後再試';
-        this.messages.add({ severity: 'error', summary: '儲存失敗', detail });
+      error: (err) => this.trialStatusFailed(r, err),
+    });
+  }
+
+  private sendTrialStatus(
+    r: ParentRequest,
+    status: Exclude<TrialRequestStatus, 'scheduled'>,
+  ): void {
+    this.parentRequests.setTrialStatus(r.id, status).subscribe({
+      next: (res) => this.trialStatusDone(res),
+      error: (err) => {
+        // 查完到送出之間剛好有人訂了便當：重查一次，會開視窗問
+        if (isMealsChanged(err)) this.setTrialStatus(r, status);
+        else this.trialStatusFailed(r, err);
       },
     });
+  }
+
+  private askTrialMeals(data: TrialRemoveDialogData): void {
+    this.dialog
+      .open(TrialRemoveDialogComponent, {
+        width: 'var(--dlg-w-md)',
+        modal: true,
+        showHeader: false,
+        appendTo: 'body',
+        data,
+      })
+      ?.onClose.pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((res: TrialStatusResult | undefined) => {
+        if (res) this.trialStatusDone(res);
+      });
+  }
+
+  private trialStatusDone(res: TrialStatusResult): void {
+    this.replaceRequest(res.data);
+    this.warnIfEnrolled(res.enrolled);
+  }
+
+  private trialStatusFailed(
+    r: ParentRequest,
+    err: { status?: number; error?: { error?: string } },
+  ): void {
+    // 下拉已經在畫面上選了新值；換一個新物件讓它重畫回原本的狀態
+    this.replaceRequest({ ...r });
+    // 409＝試聽單收過錢（取消、退回待處理會作廢它），照伺服器的話說
+    const detail = err.status === 409 ? (err.error?.error ?? '請稍後再試') : '請稍後再試';
+    this.messages.add({ severity: 'error', summary: '儲存失敗', detail });
   }
 
   protected openSchedule(r: ParentRequest): void {
