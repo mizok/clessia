@@ -670,6 +670,8 @@ run('批次停用班級（#3454）', () => {
         [await enroll(home, kid), plus(-10)],
       );
       await enroll(far, kid);
+      // 本校那班這次也收掉別人：不能算成是他要離開本校
+      await enroll(home, await student('同批別人'));
       for (const cls of [home, far]) await addSession(cls, plus(6));
       const ids: string[] = [];
       for (const [n, campus] of [
