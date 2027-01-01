@@ -82,8 +82,10 @@ describe('WithdrawDialogComponent（#3300）', () => {
           : of({ data: { ...PLAN, ...over } }),
       );
     withdraw.mockReset().mockReturnValue(of({ data: { lastDay: '', due: 1500, refund: 0 } }));
-    schedule.mockReset().mockReturnValue(of({ data: { shortBilledTo: null } }));
-    cancelPlan.mockReset().mockReturnValue(of({ data: { shortBilledTo: '2027-01-31' } }));
+    schedule.mockReset().mockReturnValue(of({ data: { shortBilled: [] } }));
+    cancelPlan
+      .mockReset()
+      .mockReturnValue(of({ data: { shortBilled: [{ hint: '1 月學費只算到 1/31' }] } }));
     close.mockReset();
     TestBed.configureTestingModule({
       imports: [WithdrawDialogComponent],
@@ -423,6 +425,9 @@ describe('WithdrawDialogComponent（#3300）', () => {
     await fill('[data-testid="waive-i1"]', '2500');
     await fill('#withdraw-keep-note', '只上了三堂');
     await fill('#withdraw-reason', '搬家');
+    expect(text()).toContain(
+      '這幾天他在這間分校沒有別的課了。打勾的會取消；沒有打勾的會照原本的安排，不取消。',
+    );
     // 1,500＋160−80（取消）＋80（今天那餐）
     expect(total()).toBe('還要收 1,660 元');
     submit().click();
@@ -746,7 +751,7 @@ describe('WithdrawDialogComponent（#3300）', () => {
       expect(close).toHaveBeenCalledWith({
         kind: 'scheduled',
         lastDay: '2027-01-31',
-        shortBilledTo: null,
+        shortBilled: [],
       });
     });
 
@@ -773,7 +778,10 @@ describe('WithdrawDialogComponent（#3300）', () => {
       expect(close).not.toHaveBeenCalled();
       button('取消預定')!.click();
       expect(cancelPlan).toHaveBeenLastCalledWith('e1');
-      expect(close).toHaveBeenCalledWith({ kind: 'cancelled', shortBilledTo: '2027-01-31' });
+      expect(close).toHaveBeenCalledWith({
+        kind: 'cancelled',
+        shortBilled: [{ hint: '1 月學費只算到 1/31' }],
+      });
     });
 
     it('那天過了：不能取消，照平常算帳；開進帳單的餐預設取消，當時留下來的照留', async () => {

@@ -25,9 +25,7 @@ function nextSteps(result: WithdrawResult): string[] {
   }
   return [
     result.kind === 'scheduled' ? `上到 ${shortDate(result.lastDay)}，帳單先不動` : '',
-    result.shortBilledTo
-      ? `預定期間開的學費只算到 ${shortDate(result.shortBilledTo)}，請到帳單補收`
-      : '',
+    ...result.shortBilled.map((b) => b.hint),
   ].filter(Boolean);
 }
 
@@ -54,9 +52,9 @@ export function openWithdrawal(
     map((result) => ({
       severity: 'success' as const,
       summary: SUMMARY[result.kind],
-      detail: [`${enrollment.studentName}・${enrollment.className}`, ...nextSteps(result)].join(
-        '。',
-      ),
+      detail: [`${enrollment.studentName}・${enrollment.className}`, ...nextSteps(result)]
+        .join('。')
+        .replaceAll('。。', '。'),
     })),
   );
 }

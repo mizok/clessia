@@ -350,10 +350,10 @@ describe('#680 PUT /api/staff/:id —— 改 roles 時沒帶 permissions 不得�
    * **反向對照 2**：有帶值時用帶的那個，不要被「沿用既有」蓋掉。
    */
   it('有帶 permissions 時用帶的那一份', async () => {
-    const { status, adminRow } = await put({ roles: ['admin'], permissions: ['manage_roles'] });
+    const { status, adminRow } = await put({ roles: ['admin'], permissions: ['manage_courses'] });
 
     expect(status).toBe(200);
-    expect(adminRow?.permissions).toEqual(['manage_roles']);
+    expect(adminRow?.permissions).toEqual(['manage_courses']);
   });
 
   /**

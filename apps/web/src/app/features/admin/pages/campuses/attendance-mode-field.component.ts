@@ -23,8 +23,26 @@ export const MODE_LABEL: Record<AttendanceMode, string> = {
   daily_checkin: '日到班',
 };
 
+/** 新增、編輯分校共用的兩個選項（#3767） */
+export const MODE_OPTIONS: readonly { value: AttendanceMode; label: string; help: string }[] = [
+  {
+    value: 'daily_checkin',
+    label: MODE_LABEL.daily_checkin,
+    help: '學生到門口刷一次卡，當天的課就都算有來，老師不用一堂一堂點名。',
+  },
+  {
+    value: 'per_session',
+    label: MODE_LABEL.per_session,
+    help: '每堂課都要點名，由老師或行政來點。',
+  },
+];
+
+export const MODE_OPTION_CLASS =
+  'flex min-h-11 cursor-pointer items-start gap-2 rounded-md border border-solid border-zinc-300 bg-white px-3 py-2 text-base font-semibold has-checked:border-zinc-900 has-checked:ring-1 has-checked:ring-zinc-900 has-checked:ring-inset has-disabled:cursor-not-allowed';
+
 /**
- * 編輯分校裡的「點名方式」：一行現況＋一顆鈕（#3492、#3493，擁有者定案⑬）。
+ * 編輯分校裡的「點名方式」：兩個附說明的選項框，選著的是現況（#3492、#3493、#3767）。
+ * 點另一個只開確認視窗，確認成功、重讀之後才換過去。
  * 不跟表單一起存：切換、預約、取消都是當下就生效的動作。讀不到時給重試，不猜現況。
  */
 @Component({
@@ -32,13 +50,44 @@ export const MODE_LABEL: Record<AttendanceMode, string> = {
   standalone: true,
   imports: [BackdropCloseDirective, DialogFrameComponent],
   template: `
-    <span class="mb-1 block text-md font-semibold text-zinc-700">點名方式</span>
+    <span class="mb-1 block text-md font-semibold text-zinc-700" id="campus-mode-label"
+      >點名方式</span
+    >
     @if (state(); as s) {
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <p class="m-0 min-w-0 flex-1 text-base text-zinc-900" data-part="mode-now" role="status">
-          {{ nowText() }}
-        </p>
-        @if (s.scheduled) {
+      <div class="flex flex-col gap-2" role="radiogroup" aria-labelledby="campus-mode-label">
+        @for (opt of modes; track opt.value) {
+          <label
+            [class]="modeOptionClass"
+            [class.opacity-55]="opt.value !== s.mode && !canChange()"
+          >
+            <input
+              type="radio"
+              name="campus-mode"
+              class="m-0 mt-1 flex-none accent-zinc-900"
+              [value]="opt.value"
+              [checked]="opt.value === s.mode"
+              [disabled]="opt.value !== s.mode && !canChange()"
+              (change)="choose($event)"
+            />
+            <span class="min-w-0">
+              {{ opt.label }}
+              <small class="block text-sm font-normal text-zinc-700">{{ opt.help }}</small>
+            </span>
+          </label>
+        }
+      </div>
+      @if (s.scheduled; as next) {
+        <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+          <p
+            class="m-0 min-w-0 flex-1 text-base text-zinc-900"
+            data-part="mode-scheduled"
+            role="status"
+          >
+            {{ day(next.from) }} 起會改成{{ labels[next.mode] }}。
+            @if (s.locked) {
+              這個月已經有點名紀錄，所以要等 {{ day(next.from) }} 才會改。
+            }
+          </p>
           <button
             type="button"
             class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"
@@ -47,19 +96,19 @@ export const MODE_LABEL: Record<AttendanceMode, string> = {
           >
             取消預約
           </button>
-        }
-        @if (!s.scheduled || !s.locked) {
-          <button
-            type="button"
-            data-part="mode-change"
-            class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"
-            [disabled]="busy()"
-            (click)="open()"
-          >
-            {{ s.scheduled ? '現在就改' : '改成' + targetLabel() }}
-          </button>
-        }
-      </div>
+          @if (!s.locked) {
+            <button
+              type="button"
+              data-part="mode-change"
+              class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"
+              [disabled]="busy()"
+              (click)="open()"
+            >
+              現在就改
+            </button>
+          }
+        </div>
+      }
     } @else if (failed()) {
       <p class="m-0 text-base text-zinc-700" data-part="mode-failed">
         沒有讀到點名方式，可能是連線問題
@@ -77,10 +126,6 @@ export const MODE_LABEL: Record<AttendanceMode, string> = {
     @if (rowError()) {
       <p class="m-0 mt-1 text-sm font-semibold text-error-700" role="alert">{{ rowError() }}</p>
     }
-    <p class="m-0 mt-1 text-sm text-zinc-600" data-part="mode-help">
-      日到班：學生在門口刷一次卡，當天所有的課都算到，不逐堂點名。<br />
-      隨堂點名：每堂課逐一點名，由老師或行政點（看「一般」分頁的「誰負責點名」）。
-    </p>
 
     <dialog
       #dialog
@@ -167,6 +212,10 @@ export class AttendanceModeFieldComponent {
   /** 切換、預約、取消成功：列表要重讀 */
   readonly changed = output<void>();
 
+  protected readonly modes = MODE_OPTIONS;
+  protected readonly modeOptionClass = MODE_OPTION_CLASS;
+  protected readonly labels = MODE_LABEL;
+
   protected readonly option =
     'flex min-h-11 cursor-pointer items-center gap-2 rounded-md border border-solid border-zinc-300 bg-white px-3 py-2 text-base font-semibold has-checked:border-zinc-900 has-checked:ring-1 has-checked:ring-zinc-900 has-checked:ring-inset has-disabled:cursor-not-allowed';
 
@@ -182,13 +231,10 @@ export class AttendanceModeFieldComponent {
     this.state()?.mode === 'daily_checkin' ? 'per_session' : 'daily_checkin',
   );
   protected readonly targetLabel = computed(() => MODE_LABEL[this.target()]);
-  protected readonly nowText = computed(() => {
+  /** 另一個選項能不能點：已經預約、這個月又有紀錄時，只能取消預約 */
+  protected readonly canChange = computed(() => {
     const s = this.state();
-    if (!s) return '';
-    const now = MODE_LABEL[s.mode];
-    return s.scheduled
-      ? `${now}，${this.day(s.scheduled.from)} 起改成${MODE_LABEL[s.scheduled.mode]}`
-      : now;
+    return !!s && !this.busy() && !(s.scheduled && s.locked);
   });
   protected readonly submitLabel = computed(() => {
     if (this.busy()) return '處理中…';
@@ -243,6 +289,15 @@ export class AttendanceModeFieldComponent {
         if (this.campus().id === id) this.failed.set(true);
       },
     });
+  }
+
+  /** 還沒確認以前，選著的要留在原本那個：瀏覽器已經改選了，先放回去再開視窗 */
+  protected choose(event: Event): void {
+    const now = (event.target as HTMLElement)
+      .closest('[role="radiogroup"]')
+      ?.querySelector<HTMLInputElement>(`input[value="${this.state()?.mode}"]`);
+    if (now) now.checked = true;
+    this.open();
   }
 
   protected open(): void {

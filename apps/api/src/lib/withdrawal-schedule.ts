@@ -4,6 +4,7 @@ import { resolveCampusScope } from './campus-scope';
 import { hasPermission } from './permissions';
 import { withTx } from './pg-tx';
 import { closeRequestsOnEnd } from './record-payment';
+import { shortBilled, type ShortBill } from './short-billed';
 import { RECIPIENTS_SQL, type Recipient } from './staff-digests';
 import {
   cancelMeals,
@@ -43,8 +44,9 @@ export type ScheduleResult =
   | {
       readonly ok: true;
       readonly mealsCancelled: number;
-      /** 舊的預定期間開過只算到那天的學費，新的日期更晚：差的那段要另外補收 */
-      readonly shortBilledTo: string | null;
+      /** 預定期間開的學費少收了哪幾期（#3755）；通知的去重鍵用 `planId`（被取代或取消的那筆預定） */
+      readonly shortBilled: readonly ShortBill[];
+      readonly planId: string | null;
     }
   | { readonly ok: false; readonly reason: ScheduleError };
 
@@ -65,7 +67,8 @@ export async function scheduleWithdrawal(
     if (!input.cancelMeals.every((d) => mealDates.has(d))) return { ok: false, reason: 'stale' };
 
     const enrollment = (await readEnrollment(db, input.orgId, input.enrollmentId))!;
-    const shortBilledTo = await endOpenPlan(db, input, input.lastDay);
+    const short = await shortBilled(db, { ...input, newEnd: input.lastDay });
+    const planId = await endOpenPlan(db, input);
     await db.query(
       `insert into public.enrollment_withdrawal_plans
          (org_id, enrollment_id, last_day, reason, prior_effective_to, created_by)
@@ -81,7 +84,7 @@ export async function scheduleWithdrawal(
     );
     await setEnd(db, input, input.lastDay);
     const mealsCancelled = await cancelMeals(db, input, enrollment.student_id);
-    return { ok: true, mealsCancelled, shortBilledTo };
+    return { ok: true, mealsCancelled, shortBilled: short, planId };
   });
 }
 
@@ -102,9 +105,10 @@ export async function cancelScheduledWithdrawal(
     ) {
       return { ok: false, reason: 'closed' };
     }
-    const shortBilledTo = await endOpenPlan(db, input, null);
+    const short = await shortBilled(db, { ...input, newEnd: enrollment.effective_to });
+    const planId = await endOpenPlan(db, input);
     await setEnd(db, input, enrollment.effective_to);
-    return { ok: true, mealsCancelled: 0, shortBilledTo };
+    return { ok: true, mealsCancelled: 0, shortBilled: short, planId };
   });
 }
 
@@ -114,33 +118,17 @@ const setEnd = (db: PoolClient, { orgId, enrollmentId }: PlanKey, day: string | 
     [orgId, enrollmentId, day],
   );
 
-/**
- * 結束進行中的預定。回傳預定期間開過、只算到哪天的學費：新的結束日 `until`（null＝沒有）比那天晚就是少開了。
- * 看整段預定歷史，不只最後一次 —— 日期往前改再取消，更早那次少開的一樣要補。
- */
+/** 結束進行中的預定，回傳那筆的 id；沒有是 null */
 async function endOpenPlan(
   db: PoolClient,
   { orgId, enrollmentId }: PlanKey,
-  until: string | null,
 ): Promise<string | null> {
-  await db.query(
+  const { rows } = await db.query<{ id: string }>(
     `update public.enrollment_withdrawal_plans set ended_at = now()
-      where org_id = $1::uuid and enrollment_id = $2::uuid and ended_at is null`,
+      where org_id = $1::uuid and enrollment_id = $2::uuid and ended_at is null returning id`,
     [orgId, enrollmentId],
   );
-  const { rows } = await db.query<{ billed_to: string | null }>(
-    `select min(w.last_day)::text as billed_to
-       from public.enrollment_withdrawal_plans w
-       join public.invoice_items ii on ii.enrollment_id = w.enrollment_id and ii.type = 'tuition'
-       join public.invoices i on i.id = ii.invoice_id and i.voided_at is null
-        and i.created_at >= w.created_at and i.created_at < w.ended_at
-       left join public.billing_periods bp on bp.id = ii.billing_period_id
-      where w.org_id = $1::uuid and w.enrollment_id = $2::uuid
-        and coalesce(bp.end_date, (ii.period_month + interval '1 month - 1 day')::date) > w.last_day
-        and ($3::date is null or $3::date > w.last_day)`,
-    [orgId, enrollmentId, until],
-  );
-  return rows[0]?.billed_to ?? null;
+  return rows[0]?.id ?? null;
 }
 
 const monthDay = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;

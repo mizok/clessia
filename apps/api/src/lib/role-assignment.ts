@@ -16,6 +16,9 @@ import { hasPermission, isOwner } from './permissions';
  * 登入連結，拿到自己原本沒有的權限。只有持有全部權限者（`*`）能開任何權限。
  * 這條**也約束不受分校限制的管理員** —— 它跟分校無關。
  *
+ * 第四條（擁有者 2027-01-01，#3705）：**`manage_roles` 不給任何人**，擁有者送也擋。管理員的事只有他本人做。
+ * 原本就有的人不受影響，也拿得掉。
+ *
  * 見 kb/wiki/architecture/authorization-scope.md 洞 3。
  */
 export interface RoleAssignmentInput {
@@ -46,7 +49,7 @@ export type RoleAssignmentVerdict =
   | { readonly ok: true }
   | {
       readonly ok: false;
-      readonly reason: 'self' | 'missing-permission' | 'exceeds-own';
+      readonly reason: 'self' | 'missing-permission' | 'exceeds-own' | 'owner-only';
       readonly message: string;
     };
 
@@ -66,6 +69,10 @@ export function checkRoleAssignment(input: RoleAssignmentInput): RoleAssignmentV
       reason: 'missing-permission',
       message: '需要「管理角色權限」才能指定角色或權限',
     };
+  }
+
+  if (input.grantedPermissions?.includes('manage_roles')) {
+    return { ok: false, reason: 'owner-only', message: '管理員的帳號只有擁有者能管，不能交給別人' };
   }
 
   const beyondOwn = (input.grantedPermissions ?? []).filter(

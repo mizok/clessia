@@ -15,7 +15,7 @@ updated: 2026-12-05
 **路由**：`/admin/sessions/week`
 **角色**：管理員（`admin`）
 **選單位置**：**選單不露出**（只能從別頁導過來或直接打網址）
-**額外權限**：無
+**額外權限**：`basic_operations`（`permissionGuard` + 選單隱藏）
 
 <!-- generated:route-facts end -->
 

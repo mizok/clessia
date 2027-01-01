@@ -399,6 +399,7 @@ PostgREST 的巢狀過濾預設走 **left join**：少了 `!inner`，`classes.ca
 建立一個員工需要 `manage_staff`；**決定他有哪些角色與權限**需要 `manage_roles`。
 兩者在同一支端點上，所以檢查在 handler 裡，不在 mount 層：
 
+- **`manage_roles` 不給任何人**（擁有者 2027-01-01，#3705）：新增或修改時要新給它就 403，擁有者送也擋；原本就有的不動、也拿得掉
 - body 帶了 `roles` 或 `permissions` → 額外要求 `manage_roles`
 - **被改的人是自己 → 一律拒絕改自己的 `roles` / `permissions`**，不論有什麼權限。
   提權的路一定要經過另一個人。
