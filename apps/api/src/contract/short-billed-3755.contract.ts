@@ -769,7 +769,7 @@ run('預定退班取消或往後改，之前少收的學費（#3755）', () => {
     });
 
     it.each([
-      ['開帳以後才停（收過了）：不再講', '2026-01-06', 1500],
+      ['同一天先開帳、後停課（收過了）：不再講', '2026-01-05', 1500],
       ['開帳以前就停（沒收過）：寫出 1/13，沒有更正那句', '2026-01-04', 750],
     ])('1/13 %s；改到 1/28 以後才排在 1/21 補，再取消', async (_, stopped, half) => {
       await klass('sessions', DAYS);
@@ -780,6 +780,12 @@ run('預定退班取消或往後改，之前少收的學費（#3755）', () => {
       await bill('2026-01-05');
       expect(await paidFor(id)).toEqual([half]);
       const lesson = before ?? (await stop13());
+      if (!before) {
+        await q('update schedule_changes set created_at = $2 where org_id = $1', [
+          ctx.orgId,
+          '2026-01-05T06:00:00Z',
+        ]);
+      }
       await plan('2026-01-07', id, '2026-01-28');
       await texts();
       await q(
