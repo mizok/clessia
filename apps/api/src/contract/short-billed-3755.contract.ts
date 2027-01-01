@@ -69,7 +69,10 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('permissions', ctx.permissions);
       set('activeRole', ctx.child ? 'parent' : 'admin');
       set('studentScope', ctx.child ? [ctx.child] : null);
-      set('childDb', createChildDb(supabase as never, null, ctx.orgId, pg as never));
+      set(
+        'childDb',
+        createChildDb(supabase as never, ctx.child ? [ctx.child] : null, ctx.orgId, pg as never),
+      );
       set('campusScope', null);
       set('auth', { pool: pg });
       set('selfRows', { staff: null, parent: null, assignedCampusIds: [] });
