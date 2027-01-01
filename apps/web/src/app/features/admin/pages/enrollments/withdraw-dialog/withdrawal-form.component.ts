@@ -9,12 +9,16 @@ import { shortDate } from '@shared/utils/schedule-effective.util';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { MealCancelListComponent } from './meal-cancel-list.component';
 import {
+  billedUsage,
   canWaive,
   invoiceTitle,
+  KEEP_OPTION,
   keepNoteLabel,
+  moneyLines,
   paidState,
+  periodLabel,
   settle,
-  usageText,
+  unbilledUsage,
   WAIVE_OPTION,
   WAIVE_VERB,
 } from './withdrawal-options';
@@ -70,8 +74,14 @@ export class WithdrawalFormComponent {
     { value: true, label: '會上完再走' },
   ];
 
+  /** 這個視窗在辦什麼：退班或轉班 */
+  protected readonly leave = computed(() => (this.mode() === 'withdraw' ? '退班' : '轉班'));
+  /** 送出鈕的字：預定那天過了、來算帳的是「算完了」 */
+  protected readonly submitName = computed(() =>
+    this.plan().scheduled?.due ? '算完了' : this.leave(),
+  );
   protected readonly startOptions = computed(() => [
-    { value: true, label: `一堂都不上，現在${this.mode() === 'withdraw' ? '退班' : '轉班'}` },
+    { value: true, label: `一堂都不上，現在${this.leave()}` },
     { value: false, label: '上到某一天' },
   ]);
 
@@ -95,8 +105,7 @@ export class WithdrawalFormComponent {
       return `錢算到這天（含當天）。今天 ${times} 的課不上了，會上完再走就選今天。`;
     }
     if (times) return `今天 ${times} 的課會上完，明天起才算退班。`;
-    if (this.lastDay() < today) return '錢算到這天（含當天），之後的缺席會清掉。';
-    return '錢算到這天，之後的缺席會清掉。';
+    return '他上到這一天（含當天）。這天以後如果有登記缺席，會自動拿掉。';
   });
   protected readonly reportText = computed(() => {
     const reports = this.plan().pendingReports;
@@ -106,7 +115,7 @@ export class WithdrawalFormComponent {
         .filter(Boolean)
         .join('，'),
     );
-    return `家長回報已轉帳：${each.join('；')}。先到帳單對帳再辦${this.mode() === 'withdraw' ? '退班' : '轉班'}，金額才會對。`;
+    return `家長回報已轉帳：${each.join('；')}。先到帳單對帳再辦${this.leave()}，金額才會對。`;
   });
 
   /** 已經預定過的提醒：轉班會取消預定，退班看那天到了沒 */
@@ -156,16 +165,25 @@ export class WithdrawalFormComponent {
         error,
         waive,
         title: invoiceTitle(invoice),
-        usage: usageText(invoice),
-        paidText: invoice.netPaid > 0 ? `已繳 ${this.money(invoice.netPaid)}` : '還沒繳',
+        lines: [
+          // 學費已經 0 元又看不出堂數的，不叫他去退費
+          ...(invoice.amount <= 0 && invoice.usage.total === 0 && invoice.usage.used === 0
+            ? []
+            : billedUsage(invoice, ask, this.leave())),
+          ...moneyLines(
+            invoice,
+            this.mealRows().some((meal) => meal.invoiceId === invoice.id),
+            (n) => this.money(n),
+          ),
+          // 功能名稱用粗體
+        ].map((line) => line.split(/(「退費」)/)),
         // 填完寫「少收 500 元、退 500 元」：拿整張（含別班、餐）比，還沒繳的先少收、超過的才退（#3578 第 1 點；
         // 同停課頁，算法在 packages/refund-rules，前後端共用）
         splitText: waive ? this.splitText(invoice, waive) : null,
         paid,
         verb,
         option: WAIVE_OPTION[paid],
-        // 第 1 點：繳清或繳一部分的才寫「不退」
-        fullOption: paid === 'none' ? '全部照收' : '不退，全部照收',
+        fullOption: `${KEEP_OPTION[paid]}，帳單不變`,
         // 第 3、5 點：上限分兩句，動詞跟選項；堂數制寫剩下的會一起收回；怎麼分到各堂不寫
         hint: [
           `這張的${invoice.type === 'session_pack' ? '堂數' : '學費'}最多可以${verb} ${this.money(invoice.maxWaive)}。`,
@@ -174,18 +192,9 @@ export class WithdrawalFormComponent {
               ? `剩下的 ${invoice.usage.total - invoice.usage.used} 堂會一起收回。`
               : ''
             : invoice.laterSessions > 0
-              ? `退班後還有 ${invoice.laterSessions} 堂沒上。`
+              ? `${this.leave()}後還有 ${invoice.laterSessions} 堂沒上。`
               : '',
         ].join(''),
-        // 第 4 點：不問的那幾種各寫各的
-        keptText:
-          invoice.amount <= 0
-            ? '這班的學費已經是 0 元。'
-            : invoice.usage.total === 0
-              ? '看不出上了幾堂，這裡先照收。要退，退班後到帳單按「退費」。'
-              : invoice.usage.handled > 0
-                ? '停權的課之前處理過了，這裡照收。'
-                : '課都上過了，照收。',
       };
     }),
   );
@@ -200,17 +209,19 @@ export class WithdrawalFormComponent {
         text,
         amount,
         error: text.trim() !== '' && amount === null ? '請填 0 或正整數' : null,
-        title: `${invoiceTitle(row)}（還沒開帳）`,
-        usage: usageText(row),
+        name: invoiceTitle(row),
+        usage: unbilledUsage(row),
       };
     }),
   );
   /** 整段都在停權的：寫一行，財務才不會以為漏了（#3580） */
   protected readonly pausedText = computed(() => {
-    const names = this.plan().pausedPeriods.map((p) =>
-      p.periodMonth ? `${Number(p.periodMonth.slice(5, 7))} 月` : (p.periodName ?? ''),
-    );
-    return names.length > 0 ? `${names.join('、')}都在停權，不用開帳單。` : null;
+    const { pausedPeriods, lastDay } = this.plan();
+    if (pausedPeriods.length === 0) return null;
+    // 只看到最後上課日為止，那個月還沒過完的要講；期別不知道哪天結束，一律講
+    const nextDay = new Date(Date.parse(lastDay) + 86_400_000).toISOString().slice(0, 7);
+    const partly = pausedPeriods.some((p) => (p.periodMonth ?? nextDay).slice(0, 7) === nextDay);
+    return `${partly ? '到最後上課日，' : ''}${pausedPeriods.map(periodLabel).join('、')}他的課都因為停權沒有來，所以不用開帳單。`;
   });
   /** 照收／少收原因那一格：null＝不用問 */
   protected readonly keepNoteTitle = computed(() =>
@@ -219,6 +230,8 @@ export class WithdrawalFormComponent {
       this.unbilledRows().map((u) => ({ row: u.row, amount: u.amount })),
     ),
   );
+  /** 有沒有要選的；都不用選就不叫他一張一張看 */
+  protected readonly asks = computed(() => this.rows().some((r) => r.ask));
   /** 每張都處理好、還沒開帳的都填了、要寫原因的寫了，才能送 */
   readonly ready = computed(
     () =>
@@ -254,21 +267,20 @@ export class WithdrawalFormComponent {
    * 試算中、預定沒改日期由外框寫（它才知道）
    */
   readonly blocker = computed<string | null>(() => {
-    const verb = this.mode() === 'withdraw' ? '退班' : '轉班';
-    if (this.reason().trim() === '') return `還沒填：為什麼${verb}`;
+    if (this.reason().trim() === '') return `請先寫為什麼要${this.leave()}`;
     if (this.dayError()) return this.dayError();
     if (this.planned()) return null;
     for (const r of this.rows()) {
       if (r.waive !== undefined) continue;
-      if (r.mode === null) return `還沒選：${r.title}要不要${r.verb}`;
-      return r.error ? `${r.title}：${r.error}` : `還沒填：${r.title}${r.verb}多少`;
+      if (r.mode === null) return `請先選 ${r.title}要不要${WAIVE_OPTION[r.paid]}`;
+      return r.error ? `${r.title}：${r.error}` : `請先填 ${r.title}要${r.verb}多少`;
     }
     for (const u of this.unbilledRows()) {
       if (u.amount !== null) continue;
-      return u.error ? `${u.title}：${u.error}` : `還沒填：${u.title}要收多少`;
+      return u.error ? `${u.name}：${u.error}` : `請先填 ${u.name}要收多少`;
     }
     const note = this.keepNoteTitle();
-    if (note !== null && this.keepNote().trim() === '') return `還沒填：${note}`;
+    if (note !== null && this.keepNote().trim() === '') return `請先寫${note}`;
     return null;
   });
   /** 還要收或可以退的總額，外框放在底部列；沒有帳單也沒有餐就不寫 */
