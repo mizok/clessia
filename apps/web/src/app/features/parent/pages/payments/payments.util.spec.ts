@@ -235,6 +235,15 @@ describe('bandText（③A）', () => {
       stats: true,
     });
   });
+  it('還有別張待繳、又有一張多繳：兩句都寫（#3754）', () => {
+    expect(bandText('張宇軒', meta({ overpaid: 6000 }), settled, TODAY).sub).toBe(
+      '3 天後到期 · 11/13（五）。另外多繳了 6,000 元，可以問補習班怎麼處理。',
+    );
+    // 待繳那張沒有期限
+    expect(bandText('張宇軒', meta({ overpaid: 6000, nextDue: null }), settled, TODAY).sub).toBe(
+      '另外多繳了 6,000 元，可以問補習班怎麼處理。',
+    );
+  });
   it('A7 都繳清了；A12 讀不到 —— 不寫「沒有要繳」', () => {
     expect(bandText('張宇軒', meta({ totalDue: 0, total: 3 }), settled, TODAY)).toEqual({
       title: ['張宇軒 的帳單', '都繳清了。'],
@@ -244,12 +253,12 @@ describe('bandText（③A）', () => {
     // #3219：多繳了要說，不能只寫都繳清了
     expect(
       bandText('張宇軒', meta({ totalDue: 0, total: 3, overpaid: 300 }), settled, TODAY).sub,
-    ).toBe('多繳了 300 元，請問櫃檯怎麼處理。');
+    ).toBe('多繳了 300 元，可以問補習班怎麼處理。');
     // #3512：退班結算中寫班名；別張另外多繳的照寫
     const settling = { totalDue: 0, total: 3, settlingClasses: ['國二數學'] };
     expect(bandText('張宇軒', meta(settling), settled, TODAY).sub).toBe('國二數學已退班，結算中。');
     expect(bandText('張宇軒', meta({ ...settling, overpaid: 300 }), settled, TODAY).sub).toBe(
-      '國二數學已退班，結算中。另外多繳了 300 元，請問櫃檯怎麼處理。',
+      '國二數學已退班，結算中。另外多繳了 300 元，可以問補習班怎麼處理。',
     );
     expect(bandText('張宇軒', null, settled, TODAY)).toEqual({
       title: ['張宇軒', '帳單沒讀到。'],
@@ -421,10 +430,17 @@ describe('paidLine（③A 色面摘要一行，R40，#3378）', () => {
     paid: 0,
     purchased: null,
     remaining: null,
+    released: null,
+    refunded: false,
+    ended: null,
+    kept: false,
+    reenrolled: false,
+    makeups: [],
+    contacts: [],
     ...over,
   });
   const text = (l: ParentPaidLine) => {
-    const { label, detail } = paidLine(l);
+    const { label, detail } = paidLine(l, '小明');
     return `${label}：${detail}`;
   };
 
@@ -483,5 +499,71 @@ describe('paidLine（③A 色面摘要一行，R40，#3378）', () => {
     expect(text(line({ mode: 'session_pack', purchased: 12, remaining: -2, paid: 6000 }))).toBe(
       '國二英文班（堂數）：已超上 2 堂，買了 12 堂，已繳 6,000 元',
     );
+  });
+
+  describe('結束後堂數還有剩（#3404 定案）', () => {
+    const ended = (over: Partial<ParentPaidLine>) =>
+      paidLine(
+        line({
+          mode: 'session_pack',
+          ended: 'class',
+          purchased: 8,
+          released: 0,
+          remaining: 1,
+          paid: 6000,
+          ...over,
+        }),
+        '小明',
+      );
+    const ASK = '想知道剩下的堂數怎麼處理，可以問補習班。';
+    const KEPT = '剩下的堂數會幫您留著，要用的時候請跟補習班說一聲。';
+
+    it('還沒決定：請他問補習班、給電話', () => {
+      expect(ended({})).toEqual({
+        label: '國二英文班（堂數）',
+        detail: `小明在這個班的課已經結束。買了 8 堂，目前還剩 1 堂。已繳 6,000 元。${ASK}`,
+        ask: true,
+      });
+    });
+
+    it('已保留、自己退班：會幫您留著，不給電話', () => {
+      expect(ended({ kept: true })).toMatchObject({
+        detail: `小明在這個班的課已經結束。買了 8 堂，目前還剩 1 堂。已繳 6,000 元。${KEPT}`,
+        ask: false,
+      });
+      expect(ended({ ended: 'withdrawn', kept: true })).toMatchObject({
+        detail: `小明已經退班。買了 8 堂，目前還剩 1 堂。已繳 6,000 元。${KEPT}`,
+        ask: false,
+      });
+    });
+
+    it('退過堂數與錢：寫退了幾堂、已繳是扣掉退款之後的', () => {
+      expect(ended({ kept: true, released: 3, refunded: true, paid: 3750 }).detail).toBe(
+        `小明在這個班的課已經結束。買了 8 堂，退了 3 堂，目前還剩 1 堂。扣掉退給您的錢，已繳 3,750 元。${KEPT}`,
+      );
+    });
+
+    it('還有補課：寫哪天、會用掉幾堂；用得完就不請他問，用不完照寫', () => {
+      expect(ended({ makeups: ['2027-02-03'] })).toMatchObject({
+        detail:
+          '小明在這個班的課已經結束，2/3 還有一堂補課。買了 8 堂，目前還剩 1 堂。2/3 來補課會用掉 1 堂。已繳 6,000 元。',
+        ask: false,
+      });
+      expect(ended({ makeups: ['2027-02-03'], remaining: 2 })).toMatchObject({
+        detail: `小明在這個班的課已經結束，2/3 還有一堂補課。買了 8 堂，目前還剩 2 堂。2/3 來補課會用掉 1 堂。已繳 6,000 元。${ASK}`,
+        ask: true,
+      });
+      expect(ended({ makeups: ['2027-02-03', '2027-02-10'], remaining: 2 }).detail).toBe(
+        '小明在這個班的課已經結束，2/3、2/10 還有 2 堂補課。買了 8 堂，目前還剩 2 堂。2/3、2/10 來補課會用掉 2 堂。已繳 6,000 元。',
+      );
+    });
+
+    it('同一班又重新報名：不說這個班的課結束，也不說已經退班', () => {
+      for (const over of [{}, { ended: 'withdrawn' as const, kept: true }]) {
+        expect(ended({ reenrolled: true, ...over }).detail).toMatch(
+          /^小明之前報名的這一期已經結束。買了 8 堂/,
+        );
+      }
+    });
   });
 });

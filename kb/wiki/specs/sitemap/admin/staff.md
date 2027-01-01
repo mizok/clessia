@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, admin]
 created: 2026-09-12
-updated: 2026-12-21
+updated: 2026-12-31
 ---
 
 # 人員管理
@@ -26,7 +26,7 @@ updated: 2026-12-21
 **外框**見 [[specs/sitemap/_shared/shell-layout]]。
 
 > ✅ **已修（#1059，2026-10-03）**：原本這條路由沒有 `permission`，任何 admin 都進得來（`manage_staff` 只是表單裡可以勾的東西）。
-> 使用者裁決改成進頁門檻；**API 讀取仍對所有管理員開放**（排課指派、代課、人員挑選器要讀人員清單）。
+> 使用者裁決改成進頁門檻；API 讀取對其他管理員只給老師的精簡欄位（#3705，見 [[specs/admin/system/staff]]）。
 
 ## 畫面區塊
 

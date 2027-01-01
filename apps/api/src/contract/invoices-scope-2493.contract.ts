@@ -22,6 +22,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
@@ -119,9 +120,11 @@ run('#2493 帳單舊端點看分校範圍', () => {
        values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01')`,
       [ctx.orgId, klass, fx.s2],
     );
+    // 開立日寫明台北的今天：不給就用資料庫的 current_date（UTC），每月 1 號 00:00–08:00
+    // 會落在上個月，本月彙總數不到（#3713）
     fx.inv = await one(
-      `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
-      [ctx.orgId, fx.s2],
+      `insert into invoices (org_id, campus_id, student_id, issued_at) values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3)`,
+      [ctx.orgId, fx.s2, getCurrentTaipeiDateString()],
     );
     fx.item = await one(
       `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month)
@@ -145,8 +148,8 @@ run('#2493 帳單舊端點看分校範圍', () => {
       [ctx.orgId, class1, own.s1],
     );
     own.inv = await one(
-      `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
-      [ctx.orgId, own.s1],
+      `insert into invoices (org_id, campus_id, student_id, issued_at) values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3)`,
+      [ctx.orgId, own.s1, getCurrentTaipeiDateString()],
     );
     await q(
       `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month)
@@ -396,8 +399,8 @@ run('#2493 帳單舊端點看分校範圍', () => {
     // 作廢打一張沒有明細的新單：有收款的單不能作廢（409）；作廢單的明細被 trigger
     // guard_voided_invoice_children 鎖住，afterAll 刪不掉（#2582 CI 23514）
     const bare = await one(
-      `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
-      [ctx.orgId, fx.s2],
+      `insert into invoices (org_id, campus_id, student_id, issued_at) values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3)`,
+      [ctx.orgId, fx.s2, getCurrentTaipeiDateString()],
     );
     expect((await call('all', 'POST', `/${bare}/void`, { reason: '契約作廢' })).status).toBe(200);
   });
@@ -461,8 +464,8 @@ run('#2493 帳單舊端點看分校範圍', () => {
     expect((await call('c1', 'DELETE', `/${own.inv}/items/${meal}`)).status).toBe(200);
     // 作廢打沒有明細的新單（理由同上一條）
     const bare = await one(
-      `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
-      [ctx.orgId, own.s1],
+      `insert into invoices (org_id, campus_id, student_id, issued_at) values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3)`,
+      [ctx.orgId, own.s1, getCurrentTaipeiDateString()],
     );
     expect((await call('c1', 'POST', `/${bare}/void`, { reason: '契約作廢' })).status).toBe(200);
   });

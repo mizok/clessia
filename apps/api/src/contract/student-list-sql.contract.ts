@@ -123,6 +123,8 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
   let campusOther = '';
   const otherIds: string[] = [];
   const parentUsers: string[] = [];
+  /** 乙：掛著別機構家長、本機構三位家長都沒標主要（#3720） */
+  let studentB = '';
 
   beforeAll(async () => {
     const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
@@ -304,11 +306,18 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
     await card(s.mis, new Date().toISOString(), true); // 今天發、作廢
     await card(s.unk, '2026-01-02T10:00:00+08:00', true); // 以前發、作廢
 
-    // 家長：甲有主要＋次要，乙只有一位非主要；電話經 better-auth 建（c2）
-    for (const [studentId, name, isPrimary, phone] of [
-      [s.a, '甲爸', true, `${PHONE}01`],
-      [s.a, '甲媽', false, `${PHONE}02`],
-      [s.b, '乙媽', false, `${PHONE}03`],
+    // 家長：甲有主要＋次要（次要的較早建立，主要的仍要在前）。乙四位（#3720）：別機構的一位（FK 不擋；標主要、建立最早、最先寫入），
+    // 本機構三位都沒標主要 —— 順序要是乙媽、乙姨（同時建立，照 id）、乙爸（較晚建立、id 最小），寫入順序刻意相反。
+    // 電話經 better-auth 建（c2）
+    const ids = [1, 2, 3].map(() => crypto.randomUUID()).sort();
+    studentB = s.b;
+    for (const [studentId, name, isPrimary, phone, createdAt, relationId] of [
+      [s.b, '跨org家長', true, `${PHONE}99`, '2026-01-01', crypto.randomUUID()],
+      [s.a, '甲爸', true, `${PHONE}01`, '2026-02-01', crypto.randomUUID()],
+      [s.a, '甲媽', false, `${PHONE}02`, '2026-01-15', crypto.randomUUID()],
+      [s.b, '乙爸', false, `${PHONE}05`, '2026-03-01', ids[0]],
+      [s.b, '乙姨', false, `${PHONE}04`, '2026-02-01', ids[2]],
+      [s.b, '乙媽', false, `${PHONE}03`, '2026-02-01', ids[1]],
     ] as const) {
       const { user } = (await auth.api.createUser({
         body: {
@@ -319,13 +328,14 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
       })) as { user: { id: string } };
       parentUsers.push(user.id);
       const parent = await one('insert into parents (org_id, name, user_id) values ($1, $2, $3)', [
-        ctx.orgId,
+        name === '跨org家長' ? otherOrg : ctx.orgId,
         name,
         user.id,
       ]);
       await q(
-        'insert into parent_student_relations (parent_id, student_id, relation, is_primary) values ($1, $2, $3, $4)',
-        [parent, studentId, isPrimary ? '父' : '母', isPrimary],
+        `insert into parent_student_relations (parent_id, student_id, relation, is_primary, created_at, id)
+         values ($1, $2, $3, $4, $5, $6)`,
+        [parent, studentId, isPrimary ? '父' : '母', isPrimary, createdAt, relationId],
       );
     }
 
@@ -367,21 +377,6 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
       [ctx.orgId, event, s.a],
     );
 
-    // 授權面缺口（#1595 P2 ② 裁定 (c)）：別 org 的家長掛在本 org 的乙身上（FK 不擋）。
-    // 用他的名字搜，本 org 不能因此命中乙
-    const { user: userB } = (await auth.api.createUser({
-      body: { email: `c1595-${crypto.randomUUID()}@phone.internal`, name: '跨org家長' } as never,
-    })) as { user: { id: string } };
-    parentUsers.push(userB.id);
-    const parentB = await one(
-      "insert into parents (org_id, name, user_id) values ($1, '跨org家長', $2)",
-      [otherOrg, userB.id],
-    );
-    await q(
-      "insert into parent_student_relations (parent_id, student_id, relation, is_primary) values ($1, $2, '其他', false)",
-      [parentB, s.b],
-    );
-
     // 別 org：同名同年級
     otherIds.push(
       await one("insert into students (org_id, name, grade) values ($1, '甲', 'J2')", [otherOrg]),
@@ -393,6 +388,8 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
     const authCtx = await auth.$context;
     for (const org of [ctx.orgId, otherOrg].filter(Boolean)) {
       for (const sql of [
+        'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
+        'delete from invoices where org_id = $1',
         'delete from parent_student_relations where student_id in (select id from students where org_id = $1)',
         'delete from parents where org_id = $1',
         'delete from checkin_cards where org_id = $1',
@@ -498,7 +495,7 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
       `search=${encodeURIComponent('冊中')}`,
       // 別 org 的學校（misB 掛著）：學校名搜尋要限本 org，同 builder
       `search=${encodeURIComponent('別 org 國小')}`,
-      `search=${PHONE}`, // 三位家長都中（前綴）
+      `search=${PHONE}`, // 本機構的家長都中（前綴）
       `search=${encodeURIComponent('媽')}&searchScope=student_name`,
       // 別 org 家長的名字（#1595 P2 ② 裁定 (c)）：兩條路都要是空 —— builder 少了 parents.org_id 會命中乙
       `search=${encodeURIComponent('跨org家長')}`,
@@ -591,6 +588,43 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
     const tRows = t['data'] as Array<Record<string, unknown>>;
     expect(tRows.length).toBeGreaterThan(0);
     expect(tRows.every((r) => r['primaryParentPhone'] === null)).toBe(true);
+  });
+
+  it('家長只認本機構、順序固定：名冊兩條路、學生詳情、帳單詳情都一樣（#3720）', async () => {
+    ctx.campusScope = null;
+    const invoice = await one(
+      'insert into invoices (org_id, campus_id, student_id) values ($1, $2, $3)',
+      [ctx.orgId, campus.c1, studentB],
+    );
+    await q("insert into invoice_items (invoice_id, type, amount) values ($1, 'misc', 100)", [
+      invoice,
+    ]);
+    const relations = await q<{ id: string }>(
+      'select id from parent_student_relations where student_id = $1',
+      [studentB],
+    );
+    expect(relations).toHaveLength(4); // 別機構那位真的掛著，下面才不是空過
+    const expected = ['乙媽', '乙姨', '乙爸'];
+    const names = (rows: unknown) => (rows as Array<{ name: string }>).map((p) => p.name);
+    // 每輪改寫其中一列，讓資料表裡的先後換掉：沒寫排序的查詢會跟著變
+    for (const { id } of [...relations, ...relations]) {
+      await q('update parent_student_relations set relation = relation where id = $1', [id]);
+      for (const usePool of [true, false]) {
+        const { body } = await hit('/api/students?withToday=false&pageSize=100', usePool);
+        const row = (body['data'] as Array<Record<string, unknown>>).find(
+          (r) => r['name'] === '乙',
+        );
+        expect(row!['parentNames']).toEqual(expected);
+        expect(row!['primaryParentPhone']).toBe(`${PHONE}03`);
+        expect(JSON.stringify(body)).not.toContain('跨org家長');
+      }
+      for (const url of [`/api/students/${studentB}`, `/api/invoices/${invoice}`]) {
+        const { status, body } = await hit(url, true);
+        expect(status).toBe(200);
+        expect(names((body['data'] as Record<string, unknown>)['parents'])).toEqual(expected);
+        expect(JSON.stringify(body)).not.toContain(`${PHONE}99`);
+      }
+    }
   });
 
   it('家長姓名搜尋只比本 org 的家長：別 org 家長的名字搜不到本 org 的學生（舊碼命中）', async () => {

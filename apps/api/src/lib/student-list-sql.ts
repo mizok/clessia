@@ -11,8 +11,9 @@ import type { Queryable } from './identity-sql';
  * `null`＝不篩、空陣列＝零筆（fail-closed）。條件照 builder 的 embed：
  * - 分校＝**任一筆報名（不分狀態）**的班在範圍內（enrollment-rules 第 8 節：看得到自家剛退班的）
  * - 老師＝學生在他的名單上（判準在 `lib/teacher-scope` 的 `onTeacherRoster`，#3527 起含班結束後 30 天）
- * 列表、在籍數、章節共用同一段 where（#815）。根表 `students.org_id = $1`（c1）；報名、卡片、家長、班
+ * 列表、在籍數、章節共用同一段 where（#815）。根表 `students.org_id = $1`（c1）；報名、卡片、班
  * 經學生的 FK 收，**刻意不另加 org 條件** —— 跟 builder 的 embed 一致，兩條路才逐欄相同。
+ * 每列的家長只認本機構、順序固定，跟 `student-parents` 的 `ownParents` 同一套（#3720）。
  * 學制不合的學校照 builder 限本 org（`schools.org_id = $1`）。
  *
  * **搜尋與今日到班**（刀 1b）：都是條件、不是 id 清單 —— 家長姓名／電話、學校名在 SQL 裡 `exists`，
@@ -167,15 +168,14 @@ select json_build_object(
       'parent_student_relations', coalesce((
         select jsonb_agg(jsonb_build_object(
           'is_primary', r.is_primary, 'relation', r.relation,
-          'parents', (
-            select jsonb_build_object('id', pa.id, 'name', pa.name, 'user_id', pa.user_id)
-              || case when $13::boolean then jsonb_build_object(
-                'phone', (select u.phone from public.ba_user u where u.id = pa.user_id)
-              ) else '{}'::jsonb end
-            from public.parents pa where pa.id = r.parent_id
-          )
-        ))
-        from public.parent_student_relations r where r.student_id = p.id
+          'parents', jsonb_build_object('id', pa.id, 'name', pa.name, 'user_id', pa.user_id)
+            || case when $13::boolean then jsonb_build_object(
+              'phone', (select u.phone from public.ba_user u where u.id = pa.user_id)
+            ) else '{}'::jsonb end
+        ) order by r.is_primary desc, r.created_at, r.id)
+        from public.parent_student_relations r
+        join public.parents pa on pa.id = r.parent_id and pa.org_id = $1::uuid
+        where r.student_id = p.id
       ), '[]'::jsonb),
       'enrollments', coalesce((
         select jsonb_agg(jsonb_build_object(

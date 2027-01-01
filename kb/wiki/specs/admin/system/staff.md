@@ -3,7 +3,7 @@ title: 人員管理
 summary: 管理管理員、老師帳號。
 category: spec
 status: active
-updated: 2026-12-30
+updated: 2027-01-01
 tags: [specs, admin, system, staff]
 ---
 
@@ -14,8 +14,8 @@ tags: [specs, admin, system, staff]
 **分組**: 系統設定
 
 > 2026-10-02 使用者裁決（#1059，推翻 #1027 的暫定「任何管理員可進可讀」）：只有能管人員的管理員進得了這頁。
-> **API 讀取對其他管理員仍開放** —— 排課指派、代課、人員挑選器等對話框要讀人員清單（`apps/api/src/index.ts` 的 `mount('/api/staff', …, { write: 'manage_staff' })` 只擋寫）。
-> 若要連讀取也鎖，得先把挑選器改用另一支精簡端點，另案。
+> **API 讀取**（#3705）：沒有 `manage_staff` 的管理員打 `GET /api/staff` 只拿得到老師的姓名、狀態、服務分校、科目
+> （課表的老師下拉要用），沒有 `summary`，搜尋只比姓名；`GET /api/staff/:id` 403。
 
 ## 核心目的
 
@@ -89,7 +89,11 @@ tags: [specs, admin, system, staff]
 
 ## 實作註記
 
-- 改人事資料需 `manage_staff`（API `mount` 層擋）；**指定角色與權限需 `manage_roles`**（`apps/api/src/lib/role-assignment.ts`）
+- 改人事資料需 `manage_staff`（API `mount` 層擋）；**指定角色與權限，只要跟管理員有關（原本是、或改完是）就需 `manage_roles`**
+  （`apps/api/src/lib/role-assignment.ts`）；開與改純老師、機台只要 `manage_staff`（#3705）
+- **服務分校可以空的條件**（#3705）：有「看全部分校」、而且不是老師的管理員。其他人至少一間，看改完之後的樣子
+  （拿掉「看全部分校」、加上老師角色時分校還空著 → 400 `CAMPUS_REQUIRED`）；角色、權限、分校都沒變就不檢查。
+  只管某幾校的管理員不能把別人的分校清空（403）
 - **任何人都不能改自己的權限**（連 `*` 也擋）—— 提權的路一定要經過另一個人。角色的例外（#1829，2026-10-22；12-05 收窄）：
   **只有機構擁有者**可以替自己加減老師角色（加 teacher 不會多任何權限），其他人改自己的角色一律擋。
   角色與權限都原樣送回時不算改（表單存檔永遠帶 roles，否則連改自己的姓名都 403）
@@ -98,4 +102,4 @@ tags: [specs, admin, system, staff]
   **API 不收 `*`**（送了＝400），只有開站腳本寫得出它。規則全文見 [[architecture/role-authorization]]「機構擁有者」。
   #1829 之前 GET 會把 `*` 濾掉，別人替這種帳號存檔就把它蓋成 `[]`
 - ~~不可指派權限給已有 manage_staff 權限的人~~：舊版防「權限無限擴張」的寫法，**已被上面兩條取代**（2026-10-02 核對，程式無此規則）
-- UI 沒有預先提示缺 `manage_roles`：送出後才顯示後端訊息「需要「管理角色權限」才能指定角色或權限」
+- UI 沒有預先提示缺 `manage_roles`：開或改管理員時，送出後才顯示後端訊息「需要「管理角色權限」才能指定角色或權限」
