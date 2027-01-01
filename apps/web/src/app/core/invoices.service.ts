@@ -311,6 +311,8 @@ export interface InvoicePaymentInfo {
 export interface InvoiceDetail extends Invoice {
   parents: InvoiceParentContact[];
   paymentInfo: InvoicePaymentInfo[];
+  /** 開帳時預定退班、只算到那天的學費明細（#3755）；只給行政看 */
+  shortBilled: { itemId: string; billedTo: string }[];
 }
 
 export type DueState = 'overdue' | 'dueSoon' | 'notDue';

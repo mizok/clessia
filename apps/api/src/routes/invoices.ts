@@ -65,6 +65,7 @@ import {
 } from '../lib/record-payments-batch';
 import { keepOverpaidInTx, type KeepOverpaidResult, overpaidQueue } from '../lib/overpaid-queue';
 import { withTx } from '../lib/pg-tx';
+import { billedOnlyTo } from '../lib/short-billed';
 import { refundProof } from '../lib/refund-proof';
 import {
   commitRefundInTx,
@@ -258,6 +259,10 @@ const InvoiceDetailSchema = InvoiceSchema.extend({
   ),
   /** 帳單所屬分校的匯款資料（分校覆寫優先）；分校沒填就是機構預設 */
   paymentInfo: z.array(z.object({ campusName: z.string().nullable(), text: z.string() })),
+  /**
+   * 開帳時預定退班、只算到那天的學費明細（#3755）。只給行政看，家長端（`/api/me/billing`）沒有
+   */
+  shortBilled: z.array(z.object({ itemId: DbUuidSchema, billedTo: z.string() })),
 }).openapi('InvoiceDetail');
 
 const ErrorSchema = z
@@ -1077,6 +1082,8 @@ app.openapi(
     if (!data) {
       return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
     }
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '讀取失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
 
     // ⚠️ 以下兩段都在範圍判斷之後 —— 帳單看不到，就什麼家長都不讀（#1625 保留類）
     const [relations, campuses, org, reports] = await Promise.all([
@@ -1134,6 +1141,7 @@ app.openapi(
           parentReport: isOpenInvoice(invoice.status) ? (reports.map.get(id) ?? null) : null,
           parents,
           paymentInfo,
+          shortBilled: await billedOnlyTo(pool, orgId, invoice.items),
         },
       },
       200,

@@ -76,7 +76,13 @@ interface StopLog {
   log: ReadonlyArray<{ at: string; stop: boolean; run: string | null }>;
 }
 
-interface Candidate extends StopLog {
+/** 停課與恢復的紀錄，加上補這堂的補課 */
+export interface LessonLog extends StopLog {
+  /** 補這堂的補課，取消了的也算 */
+  readonly makeups: readonly MakeupLog[];
+}
+
+interface Candidate extends LessonLog {
   id: string;
   class_id: string;
   original: string;
@@ -84,8 +90,6 @@ interface Candidate extends StopLog {
   start_time: string;
   run_id: string | null;
   reopened: boolean;
-  /** 補這堂的補課，取消了的也算 */
-  makeups: readonly MakeupLog[];
 }
 
 /** 補某堂的一堂補課；`linkedAt`＝什麼時候開始補這堂，`log` 同 `StopLog` */
@@ -452,6 +456,36 @@ const STOP_LOG_SQL = `(select b.id from public.class_end_runs b
             s.class_end_run_id is not null as built_still,
             ${changeLogSql('s')} as log`;
 
+/** 補這堂的補課，取消了的也算（`MakeupLog`）；別名 `s` */
+const MAKEUPS_SQL = `coalesce((select json_agg(json_build_object(
+                        'id', m.id, 'date', m.session_date::text, 'start', to_char(m.start_time, 'HH24:MI'), 'students', m.attendee_ids,
+                        'linkedAt', coalesce((select max(sc.created_at) from public.schedule_changes sc
+                                               where sc.session_id = m.id and sc.change_type = 'makeup'), m.created_at)::text,
+                        'log', ${changeLogSql('m')}))
+                        from public.sessions m where m.org_id = s.org_id and m.makeup_for_session_id = s.id), '[]')`;
+
+/** 這幾堂的停課與補課紀錄；不在的是沒有這堂。時間是資料庫的字串，要跟 `::text` 的時間比 */
+export async function lessonLogs(
+  db: Queryable,
+  orgId: string,
+  sessionIds: readonly string[],
+): Promise<Map<string, LessonLog>> {
+  const { rows } = await db.query(
+    `select s.id, ${MAKEUPS_SQL} as makeups, ${STOP_LOG_SQL}
+       from public.sessions s where s.org_id = $1::uuid and s.id = any($2::uuid[])`,
+    [orgId, sessionIds],
+  );
+  return new Map((rows as Array<LessonLog & { id: string }>).map((l) => [l.id, l]));
+}
+
+/** `at` 那一刻，這堂停著 */
+export const wasStoppedAt = (l: StopLog, at: string): boolean =>
+  !!l.log.filter((x) => x.at < at).at(-1)?.stop;
+
+/** `at` 那一刻，這堂停著、也沒有他的補課 */
+export const stoppedUnmadeAt = (l: LessonLog, studentId: string, at: string): boolean =>
+  wasStoppedAt(l, at) && !l.makeups.some((m) => heldMakeup(m, studentId, at));
+
 async function scanSessions(
   db: Queryable,
   input: ScanInput,
@@ -466,12 +500,7 @@ async function scanSessions(
                          and sc.original_session_date is not null
                        order by sc.created_at, sc.id limit 1), s.session_date::text) as original,
             r.id as run_id, r.reopened_at is not null as reopened,
-            coalesce((select json_agg(json_build_object(
-                        'id', m.id, 'date', m.session_date::text, 'start', to_char(m.start_time, 'HH24:MI'), 'students', m.attendee_ids,
-                        'linkedAt', coalesce((select max(sc.created_at) from public.schedule_changes sc
-                                               where sc.session_id = m.id and sc.change_type = 'makeup'), m.created_at)::text,
-                        'log', ${changeLogSql('m')}))
-                        from public.sessions m where m.org_id = s.org_id and m.makeup_for_session_id = s.id), '[]') as makeups,
+            ${MAKEUPS_SQL} as makeups,
             ${STOP_LOG_SQL}
        from public.sessions s
        join public.classes c on c.id = s.class_id and c.org_id = s.org_id
