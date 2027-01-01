@@ -100,8 +100,7 @@
             <app-student-autocomplete
               [value]="studentQuery()"
               (valueChange)="onStudentChange($event)"
-              [suggestions]="studentSuggestions()"
-              (queryChange)="onStudentQuery($event)"
+              [search]="studentSearch"
               placeholder="找學生姓名"
               ariaLabel="學生"
             />
@@ -238,8 +237,7 @@
           <app-student-autocomplete
             [value]="studentQuery()"
             (valueChange)="onStudentChange($event)"
-            [suggestions]="studentSuggestions()"
-            (queryChange)="onStudentQuery($event)"
+            [search]="studentSearch"
             placeholder="找學生姓名"
             ariaLabel="找學生姓名"
           />

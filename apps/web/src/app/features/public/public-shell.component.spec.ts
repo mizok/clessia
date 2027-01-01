@@ -427,7 +427,8 @@ describe('PublicShellComponent', () => {
     it('tagline 是 A6 原句；版權行是「© 今年 補習班名」，名稱沒到就印 Clessia', async () => {
       const h = await setup(false);
       await h.go('/login');
-      const year = new Date().getFullYear();
+      // 跟元件同一個來源（台北日期）：測試跑 UTC，跨年那 8 小時 `new Date()` 還是去年（#3711）
+      const year = TestBed.inject(SystemClockService).todayTaipei().slice(0, 4);
       expect(aside(h).textContent).toContain('讓學習旅程更輕鬆');
       expect(aside(h).textContent).not.toContain('出缺席、聯絡簿、成績，都在這裡看');
       expect(aside(h).textContent).toContain(`© ${year} Clessia`);

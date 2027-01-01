@@ -9,6 +9,7 @@ import {
   clearKeepsInTx,
   DecisionRejected,
   invoiceMoney,
+  laterRecharges,
   saveDecisionsInTx,
   undecidedSessions,
   type DecisionError,
@@ -64,6 +65,8 @@ const RowSchema = z.object({
   makeupLeaveAt: z.string().nullable(),
   invoiceId: z.string().nullable(),
   source: z.enum(['cancel', 'class_end']),
+  /** 開帳時沒收這堂、之後另外補收過，要財務一位一位看、不放進批次（#3723）；補收的金額與說明只在 `money` */
+  maybePaid: z.boolean(),
 });
 
 const MoneySchema = z.object({
@@ -75,6 +78,20 @@ const MoneySchema = z.object({
   left: z.number(),
   total: z.number(),
   netPaid: z.number(),
+  /** 這張學費開帳之後另外收他的，一筆一列、由舊到新；給 `maybePaid` 的列看（#3723） */
+  recharges: z.array(
+    z.object({
+      /** 補收那張帳單（不是學費那張），跟它的開立日、應收、已繳 */
+      invoiceId: z.string(),
+      issuedAt: z.string(),
+      total: z.number(),
+      netPaid: z.number(),
+      amount: z.number(),
+      note: z.string().nullable(),
+      /** 這筆補收之後，因停課沒補課退過他的，一堂一列（跨班也列、撤回的不列） */
+      refunds: z.array(z.object({ date: z.string(), amount: z.number() })),
+    }),
+  ),
 });
 
 app.openapi(
@@ -156,6 +173,11 @@ app.openapi(
         where invoice_id = any($1::uuid[]) and type = 'tuition' group by invoice_id, enrollment_id`,
       [pairs.map((r) => r.invoiceId!)],
     );
+    const recharges = await laterRecharges(
+      pool,
+      orgId,
+      rows.filter((r) => r.maybePaid).map((r) => r.enrollmentId),
+    );
     const money = [];
     for (const r of pairs) {
       const h = heads.get(r.invoiceId!)!;
@@ -172,6 +194,9 @@ app.openapi(
         }),
         total: h.total,
         netPaid: h.netPaid,
+        recharges: recharges
+          .filter((x) => x.enrollmentId === r.enrollmentId && x.tuitionInvoiceId === r.invoiceId)
+          .map(({ enrollmentId: _e, tuitionInvoiceId: _t, ...x }) => x),
       });
     }
     return c.json({ data, money, owed: await owedRefunds(pool, orgId, campusIds) }, 200);

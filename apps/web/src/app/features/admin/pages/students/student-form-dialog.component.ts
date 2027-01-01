@@ -7,11 +7,12 @@ import { InputTextModule } from 'primeng/inputtext';
 import { SelectModule, type SelectPassThrough } from 'primeng/select';
 import { TextareaModule } from 'primeng/textarea';
 import { DatePickerModule } from 'primeng/datepicker';
-import { AutoCompleteModule, type AutoCompleteCompleteEvent } from 'primeng/autocomplete';
+import { AutoCompleteModule } from 'primeng/autocomplete';
 import { MessageService } from 'primeng/api';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { DynamicDialogRef, DynamicDialogConfig } from 'primeng/dynamicdialog';
 import { TooltipModule } from 'primeng/tooltip';
+import { injectPersonSearch } from '@shared/utils/person-search.util';
 import { focusFirstError } from '@shared/utils/focus-first-error.util';
 import { SchoolsService, type School } from '@core/schools.service';
 import { ParentsService, type Parent } from '@core/parents.service';
@@ -69,7 +70,9 @@ export class StudentFormDialogComponent {
   private readonly presetParentId: string | null = this.config.data?.parentId ?? null;
   protected readonly showParentPicker = computed(() => this.isCreateMode() && !this.presetParentId);
   protected readonly selectedParent = signal<Parent | string | null>(null);
-  protected readonly parentSuggestions = signal<Parent[]>([]);
+  protected readonly parentSearch = injectPersonSearch('家長', (search) =>
+    this.parentsService.list({ search, pageSize: 10 }),
+  );
 
   protected readonly formData = signal({
     name: this.student()?.name ?? '',
@@ -247,16 +250,7 @@ export class StudentFormDialogComponent {
 
   protected onParentChange(value: Parent | string | null): void {
     this.selectedParent.set(value);
-  }
-
-  protected searchParents(event: AutoCompleteCompleteEvent): void {
-    this.parentsService
-      .list({ search: event.query, pageSize: 10 })
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (res) => this.parentSuggestions.set(res.data),
-        error: () => this.parentSuggestions.set([]),
-      });
+    this.parentSearch.clearError();
   }
 
   protected formatParentMeta(parent: Parent): string {

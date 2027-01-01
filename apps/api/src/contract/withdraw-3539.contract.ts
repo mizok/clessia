@@ -185,6 +185,9 @@ run('繳過錢、還沒開始上的人（#3539）', () => {
   };
 
   beforeAll(async () => {
+    // 時鐘停在今天中午：23:58 的課才永遠「還沒開始」，深夜跑也一樣（#3711）。
+    // 只換 Date，計時器照走（連線要用）
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${today}T12:00:00+08:00`) });
     const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = await one("insert into organizations (name) values ('#3539 契約：開始前退班')", []);
@@ -223,6 +226,7 @@ run('繳過錢、還沒開始上的人（#3539）', () => {
   });
 
   afterAll(async () => {
+    vi.useRealTimers();
     if (!ctx.orgId) return;
     await clear();
     for (const table of [

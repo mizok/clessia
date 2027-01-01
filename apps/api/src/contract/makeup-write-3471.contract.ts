@@ -16,6 +16,7 @@ import { packsLeft } from '../lib/session-pack-sql';
 import { cardPeriodsOf } from '../test-utils/card-periods';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { planSettlement } from '../lib/withdraw-settlement';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#3471 ② 排一堂補課的共用寫入**（`lib/makeup-session.ts`）：單堂加補課與整批安排（#3472）都走它。
@@ -71,7 +72,7 @@ run('#3471 ② 排補課的共用寫入', () => {
     };
     try {
       await db.query('BEGIN');
-      const user = (await q<{ id: string }>('select id from ba_user order by id limit 1'))[0]!.id;
+      const user = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
       const org = await insert('organizations', { name: `c-3471w-${Date.now()}` });
       const campus = await insert('campuses', { org_id: org, name: 'A 校' });
       const subject = await insert('subjects', { org_id: org, name: '數學' });

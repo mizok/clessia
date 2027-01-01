@@ -58,6 +58,7 @@ import {
 } from './fee-template-options.util';
 import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 import { afterClassEnd } from '@shared/utils/schedule-effective.util';
+import { injectPersonSearch } from '@shared/utils/person-search.util';
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -115,8 +116,7 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
                 [inline]="true"
                 [forceSelection]="true"
                 [value]="student()"
-                [suggestions]="studentSuggestions()"
-                (queryChange)="searchStudents($event)"
+                [search]="studentSearch"
                 (valueChange)="onStudent($event)"
               />
             </div>
@@ -386,7 +386,14 @@ export class DirectEnrollDialogComponent {
   protected readonly loading = signal(false);
   protected readonly error = signal<string | null>(null);
   protected readonly student = signal<Student | string | null>(null);
-  protected readonly studentSuggestions = signal<Student[]>([]);
+  protected readonly studentSearch = injectPersonSearch('學生', (search) =>
+    this.studentsService.list({
+      search,
+      searchScope: 'student_name',
+      isActive: true,
+      pageSize: 30,
+    }),
+  );
   protected readonly classId = signal<string | null>(null);
   protected readonly mode = signal<BillingMode | null>(null);
   protected readonly feeTemplateId = signal<string | null>(null);
@@ -527,7 +534,7 @@ export class DirectEnrollDialogComponent {
   }): void {
     this.employeeChild.set(prefill?.employeeChild ?? false);
     this.student.set((prefill?.student as Student | undefined) ?? null);
-    this.studentSuggestions.set([]);
+    this.studentSearch.reset();
     this.classId.set(prefill?.classId ?? null);
     // 稿的 radio 預設選第一個（月繳）
     this.mode.set('monthly');
@@ -566,12 +573,6 @@ export class DirectEnrollDialogComponent {
 
   protected weekday(n: number): string {
     return WEEKDAYS[n - 1] ?? `${n}`;
-  }
-
-  protected searchStudents(query: string): void {
-    this.studentsService
-      .list({ search: query, searchScope: 'student_name', isActive: true, pageSize: 30 })
-      .subscribe({ next: (res) => this.studentSuggestions.set(res.data) });
   }
 
   protected onStudent(value: Student | string | null): void {

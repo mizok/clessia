@@ -726,6 +726,13 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
       paid: 0,
       purchased: null,
       remaining: null,
+      released: null,
+      refunded: false,
+      ended: null,
+      kept: false,
+      reenrolled: false,
+      makeups: [],
+      contacts: [],
     });
     expect(result[2]).toMatchObject({
       mode: 'period',
@@ -804,6 +811,13 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
       paid: 6000,
       purchased: 12,
       remaining: 9,
+      released: 0,
+      refunded: false,
+      ended: null,
+      kept: false,
+      reenrolled: false,
+      makeups: [],
+      contacts: [],
     });
     expect(result[1]).toMatchObject({ className: '國二英文班', paid: 4000 });
 
@@ -821,6 +835,81 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
     );
     expect(deducts[0]).toMatchObject({ purchased: 12, remaining: 8 });
   });
+
+  it('先少收 750、又改成照收：帳單上多一筆減 750、一筆加回 750，已繳仍是 6,000（#3404）', async () => {
+    const adjust = (amount: number, waiver_role: string) =>
+      item('e-pack', amount, { type: 'adjustment', waiver_role });
+    const result = await lines(
+      {
+        enrollments: [enrollment('e-pack', '國二數學班', 'session_pack')],
+        invoices: [
+          invoice(
+            [
+              item('e-pack', 6000, { type: 'session_pack' }),
+              adjust(-750, 'waive'),
+              adjust(750, 'recharge'),
+            ],
+            6000,
+          ),
+        ],
+      },
+      fakePool({ 'e-pack': 8 }, {}),
+    );
+    expect(result[0]).toMatchObject({ paid: 6000 });
+  });
+
+  it.each([
+    // 退餐費是直接改小那筆餐費（refunds.ts），堂數的錢沒動
+    ['同一張退的是餐費', [['meal', 0]], 7000, 1000, { paid: 6000, refunded: false }],
+    ['重複繳、退掉多的', [], 12000, 6000, { paid: 6000, refunded: false }],
+    ['有折扣、退掉重複繳的', [['adjustment', -500]], 11000, 5500, { paid: 5500, refunded: false }],
+    [
+      '有折扣、只繳一部分、又退餐費',
+      [
+        ['adjustment', -500],
+        ['meal', 0],
+      ],
+      5000,
+      1000,
+      { paid: 4000, refunded: false },
+    ],
+    ['退的是堂數', [['adjustment', -2250, 'waive']], 6000, 2250, { paid: 3750, refunded: true }],
+    [
+      '退過堂數又撤回，另外退重複繳的',
+      [
+        ['adjustment', -2250, 'waive'],
+        ['adjustment', 2250, 'recharge'],
+      ],
+      12000,
+      6000,
+      { paid: 6000, refunded: false },
+    ],
+  ] as Array<[string, Array<[string, number, string?]>, number, number, Record<string, unknown>]>)(
+    '「扣掉退給您的錢」只在堂數的錢變少時才成立：%s（#3404）',
+    async (_, others, paid, refund, expected) => {
+      const items = [
+        item('e-pack', 6000, { type: 'session_pack' }),
+        ...others.map(([type, amount, waiver_role]) =>
+          item('e-pack', amount, { type, waiver_role }),
+        ),
+      ];
+      const result = await lines(
+        {
+          enrollments: [enrollment('e-pack', '國二數學班', 'session_pack')],
+          invoices: [
+            invoice(items, 0, {
+              payment_records: [
+                { kind: 'payment', amount: paid, paid_at: '2026-09-15' },
+                { kind: 'refund', amount: refund, paid_at: '2026-09-20' },
+              ],
+            }),
+          ],
+        },
+        fakePool({ 'e-pack': 8 }, {}),
+      );
+      expect(result[0]).toMatchObject(expected);
+    },
+  );
 
   // #3382 二讀 Q2–Q4：同一孩子兩筆**同一種繳費方式**的報名合開一張單，每一行只拿自己那份。
   // 不同方式合開的單（上一則）靠月份／期別／類型就分得開，抓不到拿掉 `mine(item)` 的突變
@@ -856,6 +945,54 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
     expect(result.map((l) => [l['className'], l['paid']])).toEqual([
       ['國二英文班', 3000],
       ['國二自然班', 7000],
+    ]);
+  });
+
+  // 真的 SQL 由契約 `parent-billing-lines-3378` 守；這裡守挑哪幾筆與分得出保留
+  it('班結束後（#3404）：還有剩堂的排後面、分得出保留；自己退班還沒算錢、剩 0、月繳、還沒繳錢的不列', async () => {
+    const ended = (
+      id: string,
+      snapshot: { status: string; settled_at: string | null } | null,
+      over: Record<string, unknown> = {},
+    ) =>
+      enrollment(id, `班 ${id}`, 'session_pack', {
+        status: 'withdrawal',
+        effective_to: '2026-09-30',
+        enrollment_end_snapshots: snapshot,
+        session_packs: [{ purchased_count: 8, released_count: 0 }],
+        ...over,
+      });
+    const open = { status: 'active', settled_at: null };
+    const result = await lines(
+      {
+        enrollments: [
+          ended('open', open),
+          ended('kept', { status: 'active', settled_at: '2026-10-01T00:00:00Z' }),
+          // 排定改月繳、包還沒收掉：看包不看計費方式
+          ended('switched', open, { billing_mode: 'monthly' }),
+          ended('self', null),
+          ended('settling', null, { enrollment_withdrawal_plans: [{ ended_at: null }] }),
+          enrollment('now', '在上的班', 'monthly', { effective_from: '2026-09-20' }),
+          ended('used', open),
+          ended('month', open, { billing_mode: 'monthly', session_packs: [] }),
+          ended('unpaid', open, {
+            status: 'pending_payment',
+          }),
+        ],
+      },
+      fakePool(
+        { open: 8, kept: 8, switched: 8, self: 8, settling: 8, unpaid: 8, used: 1 },
+        { present: 1 },
+      ),
+    );
+    expect(
+      result.map((l) => [l['enrollmentId'], l['mode'], l['ended'], l['kept'], l['remaining']]),
+    ).toEqual([
+      ['now', 'monthly', null, false, null],
+      ['kept', 'session_pack', 'class', true, 7],
+      ['open', 'session_pack', 'class', false, 7],
+      ['self', 'session_pack', 'withdrawn', true, 7],
+      ['switched', 'session_pack', 'class', false, 7],
     ]);
   });
 
