@@ -106,7 +106,9 @@ describe('分校的點名方式（#3492、#3493）', () => {
       scheduled: { mode: 'per_session', from: '2027-01-01' },
     });
     expect(b.modeNow()).toBe('daily_checkin');
-    expect(b.part('mode-scheduled')).toBe('1/1 起會改成隨堂點名。');
+    expect(b.part('mode-scheduled')!.replace(/\s+/g, '')).toBe(
+      '1/1起會改成隨堂點名。這個月已經有點名紀錄，所以要等1/1才會改。',
+    );
     // 本月有紀錄：沒有「現在就改」可按
     expect(b.buttons()).toEqual(['取消預約']);
     expect(b.mode('per_session').disabled).toBe(true);
@@ -191,6 +193,7 @@ describe('分校的點名方式（#3492、#3493）', () => {
       withoutCard: 5,
       scheduled: { mode: 'daily_checkin', from: '2027-01-01' },
     });
+    expect(t.part('mode-scheduled')).toBe('1/1 起會改成日到班。'); // 能現在改就不寫原因
     t.press('現在就改');
     expect(t.radios().map((r) => r.checked)).toEqual([true]);
     t.press('現在改成日到班');

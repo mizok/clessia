@@ -84,6 +84,9 @@ export const MODE_OPTION_CLASS =
             role="status"
           >
             {{ day(next.from) }} 起會改成{{ labels[next.mode] }}。
+            @if (s.locked) {
+              這個月已經有點名紀錄，所以要等 {{ day(next.from) }} 才會改。
+            }
           </p>
           <button
             type="button"
