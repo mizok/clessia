@@ -182,7 +182,7 @@ const MAX_LISTED = 12;
           [disabled]="saving()"
           (click)="closed.emit(null)"
         >
-          取消
+          {{ rescheduling ? '先不改' : '取消' }}
         </button>
         <button
           type="submit"

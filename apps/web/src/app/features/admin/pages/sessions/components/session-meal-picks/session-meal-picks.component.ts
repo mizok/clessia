@@ -47,13 +47,27 @@ function groupBy<T>(list: readonly T[], key: (m: T) => string): [T, readonly T[]
 
 const line = (text: string, feature = '', end = ''): Line => ({ text, feature, end });
 
+const TODAY_ORDERED = '今天的便當可能已經訂出去了';
+const TODAY_CHECK = '今天的便當請先確認還訂得到';
+const CALL_PARENT = '他是來試聽的，系統不會通知他的家長，請您打個電話說一聲。';
+
+/** 1/4（一） */
+const mdw = (date: string) =>
+  `${md(date)}（${'日一二三四五六'[new Date(`${date}T00:00:00Z`).getUTCDay()]}）`;
+
 const toRow = (m: SessionMeal, ...notes: Line[]): Row => ({
   id: m.mealId,
   name: m.studentName,
-  notes: [
-    ...notes,
-    line(m.trialOnly ? '他是來試聽的，系統不會通知他的家長，請您打個電話說一聲。' : ''),
-  ].filter((n) => n.text),
+  notes: [...notes, line(m.trialOnly ? CALL_PARENT : '')].filter((n) => n.text),
+});
+
+const dates = (list: readonly SessionMeal[]) => list.map((m) => md(m.date)).join('、');
+
+/** 只有一位學生的試聽：名字在標題，每列寫日期 */
+const toDay = (m: SessionMeal, ...notes: Line[]): Row => ({
+  id: m.mealId,
+  name: mdw(m.date),
+  notes: notes.filter((n) => n.text),
 });
 
 /** 要有人去做事的（去哪重訂、通知家長）收起來等於沒寫，所以只收沒有提醒的 */
@@ -138,6 +152,9 @@ const fold = (rows: readonly Row[]): Pick<Group, 'rows' | 'shown' | 'folded'> =>
             <p class="m-0 text-sm text-zinc-600">{{ g.result }}</p>
           </fieldset>
         }
+        @if (trial() && groups().length > 0) {
+          <p class="m-0 text-sm text-zinc-700" data-testid="session-meals-call">{{ callParent }}</p>
+        }
         @for (line of billed(); track line.text) {
           <p class="m-0 text-sm text-zinc-700" data-testid="session-meals-billed">
             {{ line.text }}<strong>{{ line.feature }}</strong
@@ -203,41 +220,57 @@ export class SessionMealPicksComponent {
   /** 沒讀到，按了「再試一次」 */
   readonly retry = output<void>();
 
-  /** 餐費頁（`/api/meals`）收 manage_finance；能調課、停課的人不一定有 */
-  private readonly canOrderMeals = computed(() => this.auth.hasPermission('manage_finance'));
+  /** 訂便當（`/api/meals`）、帳單退費都收 manage_finance；能調課、停課、排試聽的人不一定有 */
+  private readonly manageFinance = computed(() => this.auth.hasPermission('manage_finance'));
   protected readonly reorderLine = computed(() =>
-    this.canOrderMeals()
+    this.manageFinance()
       ? line(`${this.reorder()}要吃便當的話，請到「`, '餐費管理', '」另外訂。')
       : line(`${this.reorder()}要吃便當的話，請有財務管理權限的人另外訂。`),
   );
 
+  protected readonly callParent = CALL_PARENT;
+
   protected readonly picked = computed(() => this.meals().picked());
   protected readonly lost = computed(() => this.meals().plan().cancellable.length > 0);
 
+  /** 一天一段；試聽只有一位學生，幾天併成一段 */
+  private readonly groupKey = (m: SessionMeal) => (this.trial() ? '' : m.date);
+
   protected readonly groups = computed<readonly Group[]>(() => [
-    ...groupBy(this.meals().plan().cancellable, (m) => m.date).map(([first, list]) => ({
+    ...groupBy(this.meals().plan().cancellable, this.groupKey).map(([first, list]) => ({
       key: `cancel-${first.date}`,
       title: this.trial()
-        ? `${first.studentName} ${md(first.date)} 訂了便當。試聽${this.trial()}以後，便當也要取消嗎？`
+        ? `${first.studentName} ${dates(list)} 訂了便當。試聽${this.trial()}以後，便當也要取消嗎？`
         : `${md(first.date)} 有 ${list.length} 位學生訂了便當。${this.action()}以後，要取消嗎？`,
-      hint: first.today ? '今天的便當可能已經訂出去了' : '',
+      hint: first.today && !this.trial() ? TODAY_ORDERED : '',
       result: '打勾的會取消，不收錢。沒有打勾的照樣訂、照樣收錢。',
       all: '全部取消',
       on: '會取消',
       off: '照訂、照收費',
-      ...fold(list.map((m) => toRow(m, this.elsewhereNote(m)))),
+      ...fold(
+        list.map((m) =>
+          this.trial()
+            ? toDay(m, line(m.today ? TODAY_ORDERED : ''), this.elsewhereNote(m))
+            : toRow(m, this.elsewhereNote(m)),
+        ),
+      ),
     })),
-    ...groupBy(this.meals().plan().restorable, (m) => m.date).map(([first, list]) => ({
+    ...groupBy(this.meals().plan().restorable, this.groupKey).map(([first, list]) => ({
       key: `restore-${first.date}`,
       title: this.trial()
-        ? `${first.studentName} ${md(first.date)} 的便當之前取消了，要訂回來嗎？`
+        ? `${first.studentName} ${dates(list)} 的便當之前取消了，要訂回來嗎？`
         : `${md(first.date)} 有 ${list.length} 位學生的便當之前取消了，要訂回來嗎？`,
-      hint: first.today ? '今天的便當請先確認還訂得到' : '',
+      hint: first.today && !this.trial() ? TODAY_CHECK : '',
       result: '打勾的會訂回來，照原本的價錢收。',
       all: '全部訂回',
       on: '會訂回',
       off: '不訂',
-      ...fold(list.map((m) => toRow(m, line(m.onLeave ? '那天請假' : '')))),
+      ...fold(
+        list.map((m) => {
+          const leave = line(m.onLeave ? '那天請假' : '');
+          return this.trial() ? toDay(m, line(m.today ? TODAY_CHECK : ''), leave) : toRow(m, leave);
+        }),
+      ),
     })),
   ]);
 
@@ -246,11 +279,15 @@ export class SessionMealPicksComponent {
       const names = list.map((m) => m.studentName).join('、');
       return first.today
         ? line(`${names}今天的便當已經算在帳單裡，照樣收錢。`)
-        : line(
-            `${names} ${md(first.date)} 的便當已經算在帳單裡，這裡不會取消。要退錢的話，請到帳單按「`,
-            '退費',
-            '」。',
-          );
+        : this.manageFinance()
+          ? line(
+              `${names} ${md(first.date)} 的便當已經算在帳單裡，這裡不會取消。要退錢的話，請到帳單按「`,
+              '退費',
+              '」。',
+            )
+          : line(
+              `${names} ${md(first.date)} 的便當已經算在帳單裡，這裡不會取消。要退錢的話，請找有高級權限的人幫忙。`,
+            );
     }),
   );
 
@@ -266,7 +303,7 @@ export class SessionMealPicksComponent {
     // 寫日期：調課視窗上面剛寫完新日期，「那天」會看成那一天
     const text = `他 ${md(date)} 在${elsewhere.join('、')}還有課。還要吃的話，請取消這份，再`;
     // 清單由課表頁載入；還沒到時先寫請那校訂，到了會換
-    const mine = this.canOrderMeals() ? this.refData.campuses().map((c) => c.name) : [];
+    const mine = this.manageFinance() ? this.refData.campuses().map((c) => c.name) : [];
     const canOrder = elsewhere.filter((name) => mine.includes(name));
     return canOrder.length > 0
       ? line(`${text}到「`, '餐費管理', `」幫他在${canOrder.join('或')}訂一份。`)

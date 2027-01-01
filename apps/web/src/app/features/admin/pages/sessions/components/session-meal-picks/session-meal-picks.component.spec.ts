@@ -278,22 +278,46 @@ describe('SessionMealPicksComponent（#3479）', () => {
     expect(lines[0]!.previousElementSibling!.tagName).toBe('LEGEND');
   });
 
-  it('試聽（#3765）：標題寫他的名字、試聽怎麼了；名單變了說試聽還沒有動', () => {
-    const trialOnly = { trialOnly: true };
+  it('試聽（#3765）：標題寫一次名字和哪幾天，每列寫日期，打電話那句整個視窗只寫一次', () => {
+    const trial = (date: string, today = false) => ({ trialOnly: true, date, today });
     const ui = render(
       {
-        cancellable: [lost('a', '小美', trialOnly)],
-        restorable: [back('b', '小美', { ...trialOnly, date: '2027-01-29' })],
+        cancellable: [
+          lost('a', '小美', trial('2027-01-04', true)),
+          lost('b', '小美', trial('2027-01-08'), ['B 校']),
+        ],
+        restorable: [back('c', '小美', trial('2027-01-11'), true)],
       },
       { trial: '改安排' },
     );
     expect([...ui.host.querySelectorAll('legend')].map((l) => l.textContent)).toEqual([
-      '小美 1/27 訂了便當。試聽改安排以後，便當也要取消嗎？',
-      '小美 1/29 的便當之前取消了，要訂回來嗎？',
+      '小美 1/4、1/8 訂了便當。試聽改安排以後，便當也要取消嗎？',
+      '小美 1/11 的便當之前取消了，要訂回來嗎？',
     ]);
+    expect(ui.rowText('1/4（一）')).toContain('今天的便當可能已經訂出去了');
+    expect(ui.rowText('1/8（五）')).toContain('他 1/8 在B 校還有課');
+    expect(ui.rowText('1/8（五）')).not.toContain('今天');
+    expect(ui.rowText('1/11（一）')).toContain('那天請假');
+    expect(
+      [...ui.host.querySelectorAll('label')].some((l) => l.textContent!.includes('小美')),
+    ).toBe(false);
+    expect(ui.text().split('他是來試聽的，系統不會通知他的家長').length - 1).toBe(1);
+    const call = ui.host.querySelector('[data-testid="session-meals-call"]')!;
+    expect(call.previousElementSibling!.tagName).toBe('FIELDSET');
+    expect(call.nextElementSibling?.tagName).not.toBe('FIELDSET');
+    expect(ui.meals.choice()).toEqual({ cancel: ['b'], keep: ['a'], restore: [], drop: ['c'] });
     ui.meals.changed.set(true);
     ui.fixture.detectChanges();
     expect(ui.text()).toContain('請您再看一次。試聽還沒有改安排。');
+  });
+
+  it('已經開進帳單的：能退費的人去帳單按，不能退的找人幫忙', () => {
+    const said = (finance: boolean) =>
+      render({ billed: [meal('a', '小安')] }, {}, { finance })
+        .host.querySelector('[data-testid="session-meals-billed"]')!
+        .textContent!.trim();
+    expect(said(true)).toMatch(/要退錢的話，請到帳單按「退費」。$/);
+    expect(said(false)).toMatch(/要退錢的話，請找有高級權限的人幫忙。$/);
   });
 
   it('沒有餐：整塊不出現，也不帶選擇', () => {

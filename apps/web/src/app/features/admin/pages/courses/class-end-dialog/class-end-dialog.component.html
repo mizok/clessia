@@ -86,7 +86,6 @@
           <app-class-end-meal-picks
             [elsewhereMeals]="data.elsewhereMeals"
             [todayMeals]="data.todayMeals"
-            [trialMeals]="data.trialMeals"
             [(picked)]="picked"
           />
 
@@ -112,6 +111,8 @@
               </p>
             </section>
           }
+
+          <app-class-end-trial-meals [trialMeals]="data.trialMeals" [(picked)]="picked" />
 
           @if (data.requestCount > 0) {
             <section class="flex flex-col gap-2" data-testid="end-requests">

@@ -289,6 +289,9 @@ describe('TrialScheduleDialogComponent', () => {
       classId: 'cls-a',
       sessionIds: ['s1'],
     });
+    expect([...el.querySelectorAll('button')].map((b) => b.textContent!.trim())).toContain(
+      '先不改',
+    );
     const asked = el.querySelector('[data-testid="session-meals"]')!.textContent!;
     expect(asked).toContain('林小華 12/8 訂了便當。試聽改安排以後，便當也要取消嗎？');
     expect(asked).toContain('12/9 要吃便當的話，請到「餐費管理」另外訂。');

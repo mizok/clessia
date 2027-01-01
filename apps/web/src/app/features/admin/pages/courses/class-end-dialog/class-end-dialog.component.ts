@@ -21,7 +21,11 @@ import {
   defaultPicked,
   willTellParents,
 } from './class-end-format';
-import { ClassEndManyComponent, ClassEndMealPicksComponent } from './class-end-parts.component';
+import {
+  ClassEndTrialMealsComponent,
+  ClassEndManyComponent,
+  ClassEndMealPicksComponent,
+} from './class-end-parts.component';
 
 /**
  * 班級提前結束／改回／重開（R29，#3365，擁有者 12-25）。四種情況一個視窗：
@@ -123,7 +127,12 @@ export type ClassEndDialogResult =
 @Component({
   selector: 'app-class-end-dialog',
   standalone: true,
-  imports: [DialogFrameComponent, ClassEndManyComponent, ClassEndMealPicksComponent],
+  imports: [
+    DialogFrameComponent,
+    ClassEndManyComponent,
+    ClassEndMealPicksComponent,
+    ClassEndTrialMealsComponent,
+  ],
   templateUrl: './class-end-dialog.component.html',
 })
 export class ClassEndDialogComponent {

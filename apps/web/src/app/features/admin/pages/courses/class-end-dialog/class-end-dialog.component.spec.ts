@@ -333,7 +333,14 @@ describe('ClassEndDialogComponent（提前結束）', () => {
   ];
 
   it('來試聽的人的便當（#3765）：列出來給人勾、請他打電話；開進帳單的只說一聲', () => {
-    const { el, submit, end, text } = setup({ ...base, meals: [], trialMeals });
+    const { el, submit, end, text } = setup(
+      { ...base, meals: [], trialMeals, trials: [{ requestId: 'r1', name: '小美', dates: [] }] },
+      false,
+      ['manage_students', 'manage_finance'],
+    );
+    // 先說誰的試聽受影響，再問他的便當
+    const parts = [...el.querySelectorAll('section')].map((x) => x.dataset['testid']);
+    expect(parts.indexOf('end-trial-meals')).toBe(parts.indexOf('end-trials') + 1);
     const said = text('end-trial-meals')!;
     expect(said).toContain('來試聽的同學訂了 2 份便當，要取消哪幾份？');
     expect(said).toContain('來試聽的同學不會收到通知，請打電話告訴家長。');
@@ -356,6 +363,7 @@ describe('ClassEndDialogComponent（提前結束）', () => {
   it('只有開進帳單的：不問要取消哪幾份', () => {
     const { text, submit, end } = setup({ ...base, trialMeals: [trialMeals[2]!] });
     expect(text('end-trial-meals')).not.toContain('要取消哪幾份');
+    expect(text('end-trial-billed')).toMatch(/請找有高級權限的人幫忙。$/);
     submit();
     expect(end.mock.calls[0]!.at(1)).not.toHaveProperty('cancelMealIds');
   });

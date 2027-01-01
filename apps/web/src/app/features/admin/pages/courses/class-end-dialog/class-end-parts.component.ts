@@ -69,6 +69,26 @@ import {
         </div>
       </section>
     }
+  `,
+})
+export class ClassEndMealPicksComponent {
+  readonly elsewhereMeals = input.required<ClassEndPreview['elsewhereMeals']>();
+  readonly todayMeals = input.required<ClassEndPreview['todayMeals']>();
+  readonly picked = model.required<ReadonlySet<string>>();
+  protected readonly day = day;
+
+  protected toggle(id: string): void {
+    const next = new Set(this.picked());
+    if (!next.delete(id)) next.add(id);
+    this.picked.set(next);
+  }
+}
+
+/** 來試聽的人的便當（#3765）：之後的預設勾、今天的不勾，已經開進帳單的只說一聲 */
+@Component({
+  selector: 'app-class-end-trial-meals',
+  host: { class: 'contents' },
+  template: `
     @if (trialMeals().length > 0) {
       <section class="flex flex-col gap-1" data-testid="end-trial-meals">
         @if (trialPicks().length > 0) {
@@ -109,11 +129,16 @@ import {
           <p class="m-0 text-sm text-zinc-700" data-testid="end-trial-billed">
             @if (m.today) {
               來試聽的{{ m.name }}今天的便當已經算在帳單裡，照樣收錢。
-            } @else {
+            } @else if (canRefund) {
               來試聽的{{ m.name }}
               {{
                 day(m.date)
               }}的便當已經算在帳單裡，這裡不會取消。要退錢的話，請到帳單按「<strong>退費</strong>」。
+            } @else {
+              來試聽的{{ m.name }}
+              {{
+                day(m.date)
+              }}的便當已經算在帳單裡，這裡不會取消。要退錢的話，請找有高級權限的人幫忙。
             }
           </p>
         }
@@ -121,14 +146,13 @@ import {
     }
   `,
 })
-export class ClassEndMealPicksComponent {
-  readonly elsewhereMeals = input.required<ClassEndPreview['elsewhereMeals']>();
-  readonly todayMeals = input.required<ClassEndPreview['todayMeals']>();
-  /** 來試聽的人的便當（#3765） */
+export class ClassEndTrialMealsComponent {
   readonly trialMeals = input.required<ClassEndPreview['trialMeals']>();
+  readonly picked = model.required<ReadonlySet<string>>();
   protected readonly trialPicks = computed(() => this.trialMeals().filter((m) => !m.billed));
   protected readonly trialBilled = computed(() => this.trialMeals().filter((m) => m.billed));
-  readonly picked = model.required<ReadonlySet<string>>();
+  /** 帳單退費收這個權限 */
+  protected readonly canRefund = inject(AuthService).hasPermission('manage_finance');
   protected readonly day = day;
 
   protected toggle(id: string): void {
@@ -199,7 +223,7 @@ export class ClassEndLinesComponent {
 /** 名單下面的整批合計：怎麼處理、錢、餐 */
 @Component({
   selector: 'app-class-end-totals',
-  imports: [ClassEndMealPicksComponent],
+  imports: [ClassEndMealPicksComponent, ClassEndTrialMealsComponent],
   host: { class: 'contents' },
   template: `
     <div class="flex flex-col gap-2">
@@ -256,9 +280,9 @@ export class ClassEndLinesComponent {
     <app-class-end-meal-picks
       [elsewhereMeals]="data().elsewhereMeals"
       [todayMeals]="data().todayMeals"
-      [trialMeals]="data().trialMeals"
       [(picked)]="picked"
     />
+    <app-class-end-trial-meals [trialMeals]="data().trialMeals" [(picked)]="picked" />
   `,
 })
 export class ClassEndTotalsComponent {
