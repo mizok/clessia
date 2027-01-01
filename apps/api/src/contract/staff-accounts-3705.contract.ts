@@ -204,6 +204,38 @@ run('#3705 高級管理員開帳號、看全部分校可以不選分校', () => 
     }
   }, 120_000);
 
+  // 普通看單筆 403、名單只有老師的精簡欄位：`permission-levels-3705`；進不了人員頁：web `admin-levels.spec.ts`
+  it('普通：新增、修改、停用、封存、刪除都 403，什麼都沒動（#3772）', async () => {
+    const { id } = await person('林老師', { teacher: [] });
+    const now = () =>
+      q('select display_name, status::text from staff where org_id = $1 order by id', [ctx.orgId]);
+    const before = await now();
+    const to = email();
+    const tries = [
+      () =>
+        send('POST', '', {
+          displayName: '新老師',
+          email: to,
+          roles: ['teacher'],
+          campusIds: [fx.campus],
+          subjectIds: [fx.subject],
+        }),
+      () => send('PUT', `/${id}`, { displayName: '不該存' }),
+      () => send('PATCH', `/${id}/deactivate`),
+      () => send('PATCH', `/${id}/archive`),
+      () => send('DELETE', `/${id}`),
+    ];
+    ctx.permissions = [...BASIC_PERMISSIONS];
+    ctx.campusScope = null;
+    for (const attempt of tries) expect(await attempt()).toMatchObject({ status: 403 });
+    expect(await now()).toEqual(before);
+    expect(await q('select 1 from ba_user where email = $1', [to])).toHaveLength(0);
+    // 同樣的內容換成高級就做得到：擋的是級別，不是內容不合
+    asAdvanced();
+    expect(await tries[0]!()).toMatchObject({ status: 201 });
+    expect(await tries[1]!()).toMatchObject({ status: 200 });
+  });
+
   describe('高級（沒有 manage_roles）', () => {
     it('開老師、開機台都可以', async () => {
       asAdvanced();
@@ -429,6 +461,26 @@ run('#3705 高級管理員開帳號、看全部分校可以不選分校', () => 
         (await send('PUT', `/${id}`, { permissions: ['basic_operations'], campusIds: [fx.campus] }))
           .status,
       ).toBe(200);
+    });
+
+    it('兼老師又看全部的管理員改成只當老師：權限清空，分校還是原本存的那間（#3772）', async () => {
+      asOwner();
+      const other = await one("insert into campuses (org_id, name) values ($1, '別校')", [
+        ctx.orgId,
+      ]);
+      const { id, userId } = await person('許主任', { admin: ALL, teacher: [] });
+      expect((await send('GET', `/${id}`)).body.data.permissions).toEqual(ALL);
+      // 表單只送角色：沒有 permissions，分校沒動過也不送
+      expect((await send('PUT', `/${id}`, { roles: ['teacher'] })).status).toBe(200);
+      expect((await send('GET', `/${id}`)).body.data).toMatchObject({
+        roles: ['teacher'],
+        permissions: [],
+        campusIds: [fx.campus],
+      });
+      expect(
+        await q('select role::text, permissions from user_roles where user_id = $1', [userId]),
+      ).toEqual([{ role: 'teacher', permissions: [] }]);
+      await q('delete from campuses where id = $1', [other]);
     });
 
     it('本來就沒有分校的擁有者兼老師：只改姓名電話，帶著原本的角色存得了', async () => {

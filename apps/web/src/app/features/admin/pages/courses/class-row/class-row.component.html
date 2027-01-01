@@ -98,11 +98,13 @@
       @if ((cls().upcomingUnassignedCount ?? 0) > 0) {
         <button
           type="button"
-          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-sm font-semibold text-warning-800 underline decoration-warning-600 underline-offset-4"
+          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-sm font-semibold text-warning-800"
           (click)="navigateUnassigned.emit(); $event.stopPropagation()"
         >
-          <i class="pi pi-exclamation-triangle text-xs" aria-hidden="true"></i>
-          {{ cls().upcomingUnassignedCount }} 堂沒排老師
+          <i class="pi pi-exclamation-triangle text-xs" aria-hidden="true"></i
+          ><span class="underline decoration-warning-600 underline-offset-4"
+            >{{ cls().upcomingUnassignedCount }} 堂沒排老師</span
+          >
         </button>
       }
       @if (
@@ -113,11 +115,11 @@
         <button
           type="button"
           data-part="conflict"
-          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-sm font-semibold text-warning-800 underline decoration-warning-600 underline-offset-4"
+          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-sm font-semibold text-warning-800"
           (click)="navigateSessions.emit(); $event.stopPropagation()"
         >
-          <i class="pi pi-exclamation-triangle text-xs" aria-hidden="true"></i>
-          {{ n }} 堂撞課
+          <i class="pi pi-exclamation-triangle text-xs" aria-hidden="true"></i
+          ><span class="underline decoration-warning-600 underline-offset-4">{{ n }} 堂撞課</span>
         </button>
       }
       @if (cls().scheduleCount === 0) {
@@ -125,11 +127,13 @@
         <button
           type="button"
           data-part="add-schedule"
-          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-sm font-semibold text-warning-800 underline decoration-warning-600 underline-offset-4"
+          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-sm font-semibold text-warning-800"
           (click)="addSchedule.emit(); $event.stopPropagation()"
         >
-          <i class="pi pi-exclamation-triangle text-xs" aria-hidden="true"></i>
-          沒有時段 · 加時段
+          <i class="pi pi-exclamation-triangle text-xs" aria-hidden="true"></i
+          ><span class="underline decoration-warning-600 underline-offset-4"
+            >沒有時段 · 加時段</span
+          >
         </button>
       } @else if (
         cls().isActive && !cls().hasUpcomingSessions && (cls().upcomingCancelledCount ?? 0) > 0
@@ -142,11 +146,14 @@
         <button
           type="button"
           data-part="generate"
-          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-sm font-semibold text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current"
+          class="group/link inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-sm font-semibold text-zinc-900"
           (click)="generateSessions.emit(); $event.stopPropagation()"
         >
-          <i class="pi pi-calendar-plus text-xs" aria-hidden="true"></i>
-          沒有未來的課堂 · 產生課堂
+          <i class="pi pi-calendar-plus text-xs" aria-hidden="true"></i
+          ><span
+            class="underline decoration-zinc-400 underline-offset-4 group-hover/link:decoration-current"
+            >沒有未來的課堂 · 產生課堂</span
+          >
         </button>
       }
     }

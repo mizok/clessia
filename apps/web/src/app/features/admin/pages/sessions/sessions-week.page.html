@@ -18,11 +18,15 @@
   </ng-container>
   <a
     openSub
-    class="inline-flex min-h-11 items-center font-semibold text-band-ink underline decoration-current/50 underline-offset-4 hover:decoration-current"
+    class="group/link inline-flex gap-1 min-h-11 items-center font-semibold text-band-ink"
     data-testid="back-to-schedule"
     [routerLink]="schedulePath"
     [queryParams]="backQuery()"
-    >← 回課表</a
+    >←
+    <span
+      class="underline decoration-current/50 underline-offset-4 group-hover/link:decoration-current"
+      >回課表</span
+    ></a
   >
   <app-live-refresh-controls [live]="live" />
   <!-- 這頁在看哪個分校（#3114，同人的頁面與課程頁；一個出口 app-campus-scope-line） -->
@@ -153,11 +157,14 @@
                   {{ d.changed ? '異動 ' + d.changed : '沒有異動' }}
                 </div>
                 <a
-                  class="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current"
+                  class="group/link inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-zinc-900"
                   data-testid="day-link"
                   [routerLink]="schedulePath"
                   [queryParams]="dayQuery(d.day)"
-                  >看這天 <i class="pi pi-arrow-right text-xs" aria-hidden="true"></i
+                  ><span
+                    class="underline decoration-zinc-400 underline-offset-4 group-hover/link:decoration-current"
+                    >看這天</span
+                  ><i class="pi pi-arrow-right text-xs" aria-hidden="true"></i
                 ></a>
               }
             </header>

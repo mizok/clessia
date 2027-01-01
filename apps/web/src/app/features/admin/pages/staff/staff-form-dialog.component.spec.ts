@@ -48,7 +48,7 @@ describe('StaffFormDialogComponent', () => {
           useValue: {
             data: {
               staff: null,
-              campuses: [{ id: 'campus-1', name: '示範分校' }],
+              campuses: [{ id: 'campus-1', name: '示範分校', isActive: true }],
               subjects: [{ id: 'subject-1', name: '國文', sortOrder: 0 }],
             },
           },
@@ -277,9 +277,8 @@ describe('StaffFormDialogComponent —— 編輯', () => {
       owner?: boolean;
       parentId?: string | null;
       parentInScope?: boolean;
-      /** #3651：沒有分校列；campusUnassigned 照 API 給 */
-      noCampus?: boolean;
-      campusUnassigned?: boolean;
+      campusIds?: string[];
+      subjectIds?: string[];
       roles?: string[];
       permissions?: string[];
     } = {},
@@ -312,16 +311,21 @@ describe('StaffFormDialogComponent —— 編輯', () => {
                 userId: 'user-boss',
                 displayName: '老闆',
                 email: 'boss@example.com',
-                campusIds: target.noCampus ? [] : ['campus-1'],
-                campusUnassigned: target.campusUnassigned ?? false,
-                subjectIds: [],
+                campusIds: target.campusIds ?? ['wenshan'],
+                campusUnassigned: false,
+                subjectIds: target.subjectIds ?? [],
                 roles: target.roles ?? ['admin'],
                 permissions: target.owner ? ['*'] : (target.permissions ?? ['basic_operations']),
                 isOwner: !!target.owner,
                 parentId: target.parentId ?? null,
                 parentInScope: target.parentInScope ?? false,
               },
-              campuses: [{ id: 'campus-1', name: '示範分校' }],
+              campuses: [
+                { id: 'wenshan', name: '文山', isActive: true },
+                { id: 'jingmei', name: '景美', isActive: true },
+                { id: 'xindian', name: '新店', isActive: true },
+                { id: 'closed', name: '舊校', isActive: false },
+              ],
               subjects: [],
             },
           },
@@ -385,49 +389,253 @@ describe('StaffFormDialogComponent —— 編輯', () => {
     expect(fixture.nativeElement.textContent).toContain('還沒有電話，建議補上');
   });
 
-  // #3651（反方席 12-30）：列上灰字「全部分校」的人改電話不能被「請選擇服務分校」擋住，隨便選一間又清不掉
-  describe('服務分校：看得到全部分校、本來沒分校的人可以不選', () => {
-    const errorText = (el: HTMLElement) => el.textContent ?? '';
+  // #3772：分校合成一塊勾選清單。「全部分校」是看得到哪些資料，下面對老師是在哪裡上課
+  describe('分校勾選清單', () => {
+    const ALL = ['basic_operations', 'all_campuses'];
+    const TEACHING = ['admin', 'teacher'];
+    const el = (f: ComponentFixture<unknown>) => f.nativeElement as HTMLElement;
+    const allBox = (f: ComponentFixture<unknown>) =>
+      el(f).querySelector<HTMLInputElement>('[data-testid="campus-all"]');
+    const box = (f: ComponentFixture<unknown>, id: string) =>
+      el(f).querySelector<HTMLInputElement>(`[data-campus="${id}"]`);
+    const picked = (f: ComponentFixture<unknown>) =>
+      [...el(f).querySelectorAll<HTMLInputElement>('[data-campus]')]
+        .filter((b) => b.checked)
+        .map((b) => b.dataset['campus']);
+    const pickAll = (f: ComponentFixture<unknown>) =>
+      el(f).querySelector<HTMLButtonElement>('[data-testid="campus-pick-all"]');
+    const click = (f: ComponentFixture<unknown>, target: HTMLElement | null) => {
+      target!.click();
+      f.detectChanges();
+    };
+    const block = (f: ComponentFixture<unknown>) =>
+      el(f).querySelector('[data-part="campuses"]')!.textContent!.replace(/\s+/g, ' ').trim();
+    const sent = () => update.mock.calls.at(-1)?.[1] as Record<string, unknown> | undefined;
+    const save = (r: ReturnType<typeof setup>) => {
+      r.c.save();
+      r.fixture.detectChanges();
+    };
+    const setField = (r: ReturnType<typeof setup>, field: string, value: unknown) =>
+      (r.c as unknown as { updateForm: (f: string, v: unknown) => void }).updateForm(field, value);
 
-    it('擁有者沒分校：欄位不標必填、寫「看得到全部分校，不用選」；空著存得了，不送 campusIds', () => {
-      const { fixture, c } = setup({ id: 'user-boss' }, { owner: true, noCampus: true });
-      const el = fixture.nativeElement as HTMLElement;
-      expect(el.querySelector('[data-testid="staff-campus-optional"]')?.textContent?.trim()).toBe(
-        '看得到全部分校，不用選',
+    it('兼老師、看全部、只在一間上課：只改電話，分校與權限都不送；取消那一間以外的不影響看全部', () => {
+      const r = setup(
+        {},
+        { roles: TEACHING, permissions: ALL, campusIds: ['wenshan', 'jingmei'], subjectIds: ['s'] },
       );
-      // 動作列：左下不寫「還沒填：服務分校」、存檔鈕不是灰的（看起來能存）
-      expect(el.querySelector('.form-dialog__why')?.textContent ?? '').not.toContain('服務分校');
-      expect(el.querySelector('button[form="staff-form"]')?.getAttribute('aria-disabled')).not.toBe(
-        'true',
+      expect(allBox(r.fixture)!.checked).toBe(true);
+      expect(picked(r.fixture)).toEqual(['wenshan', 'jingmei']);
+      setField(r, 'phone', '0912000111');
+      save(r);
+      expect(sent()).toMatchObject({ phone: '0912000111' });
+      expect(sent()).not.toHaveProperty('campusIds');
+      expect(sent()).not.toHaveProperty('permissions');
+
+      const again =
+        (TestBed.resetTestingModule(),
+        setup(
+          {},
+          {
+            roles: TEACHING,
+            permissions: ALL,
+            campusIds: ['wenshan', 'jingmei'],
+            subjectIds: ['s'],
+          },
+        ));
+      click(again.fixture, box(again.fixture, 'jingmei'));
+      expect(allBox(again.fixture)!.checked).toBe(true);
+      save(again);
+      expect(sent()!['campusIds']).toEqual(['wenshan']);
+      expect(sent()).not.toHaveProperty('permissions');
+    });
+
+    it('純管理員勾「全部分校」：下面每間都打勾，送出去的分校是空的', () => {
+      const r = setup({}, { campusIds: ['wenshan'] });
+      expect(picked(r.fixture)).toEqual(['wenshan']);
+      click(r.fixture, allBox(r.fixture));
+      expect(picked(r.fixture)).toEqual(['wenshan', 'jingmei', 'xindian']);
+      save(r);
+      expect(sent()).toMatchObject({ campusIds: [], permissions: ALL });
+    });
+
+    it('純管理員看全部：取消一間，「全部分校」跟著取消，送剩下那幾間', () => {
+      const r = setup({}, { permissions: ALL, campusIds: [] });
+      click(r.fixture, box(r.fixture, 'jingmei'));
+      expect(allBox(r.fixture)!.checked).toBe(false);
+      expect(picked(r.fixture)).toEqual(['wenshan', 'xindian']);
+      save(r);
+      expect(sent()).toMatchObject({
+        campusIds: ['wenshan', 'xindian'],
+        permissions: ['basic_operations'],
+      });
+    });
+
+    it('一間一間勾滿：不會變成「全部分校」，不送 all_campuses，寫以後新開的不會自動加', () => {
+      const r = setup({}, { campusIds: ['wenshan'] });
+      const note = '現在的 3 間都看得到。以後新開的分校不會自動加進來。';
+      click(r.fixture, box(r.fixture, 'jingmei'));
+      expect(block(r.fixture)).not.toContain(note);
+      click(r.fixture, box(r.fixture, 'xindian'));
+      expect(allBox(r.fixture)!.checked).toBe(false);
+      expect(block(r.fixture)).toContain(note);
+      save(r);
+      expect(sent()!['campusIds']).toEqual(['wenshan', 'jingmei', 'xindian']);
+      expect(sent()).not.toHaveProperty('permissions');
+    });
+
+    it('純管理員看全部，加上老師：下面回到原本存的；一間都沒有就要選才能存', () => {
+      const r = setup({}, { permissions: ALL, campusIds: [], subjectIds: ['s'] });
+      r.c.toggleRole('teacher', true);
+      r.fixture.detectChanges();
+      expect(allBox(r.fixture)!.checked).toBe(true);
+      expect(picked(r.fixture)).toEqual([]);
+      expect(el(r.fixture).querySelector('.form-dialog__why')?.textContent).toContain('分校');
+      save(r);
+      expect(update).not.toHaveBeenCalled();
+      expect(block(r.fixture)).toContain('請至少選一間分校');
+
+      click(r.fixture, box(r.fixture, 'wenshan'));
+      expect(block(r.fixture)).not.toContain('請至少選一間分校');
+      save(r);
+      expect(sent()).toMatchObject({ campusIds: ['wenshan'], roles: TEACHING });
+      expect(sent()).not.toHaveProperty('permissions');
+    });
+
+    it('看全部的管理員改成只當老師：回到原本存的那幾間，不送分校', () => {
+      const r = setup({}, { permissions: ALL, campusIds: ['jingmei'], subjectIds: ['s'] });
+      r.c.toggleRole('admin', false);
+      r.c.toggleRole('teacher', true);
+      r.fixture.detectChanges();
+      expect(allBox(r.fixture)).toBeNull();
+      expect(picked(r.fixture)).toEqual(['jingmei']);
+      save(r);
+      expect(sent()).toMatchObject({ roles: ['teacher'] });
+      expect(sent()).not.toHaveProperty('campusIds');
+      expect(sent()).not.toHaveProperty('permissions');
+    });
+
+    it.each([
+      ['本來就兼老師、看全部', { roles: TEACHING, permissions: ALL }, [] as const],
+      ['先勾全部、加老師又拿掉', { roles: ['admin'] }, ['all', 'teacher'] as const],
+    ])('拿掉老師、看全部的管理員（%s）：每間都打勾，送出去的分校是空的', (_, target, first) => {
+      const r = setup({}, { ...target, campusIds: ['wenshan'], subjectIds: ['s'] });
+      if (first.length) {
+        click(r.fixture, allBox(r.fixture));
+        r.c.toggleRole('teacher', true);
+        r.fixture.detectChanges();
+        expect(picked(r.fixture)).toEqual(['wenshan']);
+      }
+      r.c.toggleRole('teacher', false);
+      r.fixture.detectChanges();
+      expect(picked(r.fixture)).toEqual(['wenshan', 'jingmei', 'xindian']);
+      save(r);
+      expect(sent()!['campusIds']).toEqual([]);
+    });
+
+    it('勾過別間、再勾全部、再加老師：回到原本存的那間，不送分校', () => {
+      const r = setup({}, { roles: ['admin'], campusIds: ['wenshan'], subjectIds: ['s'] });
+      click(r.fixture, box(r.fixture, 'jingmei'));
+      click(r.fixture, allBox(r.fixture));
+      r.c.toggleRole('teacher', true);
+      r.fixture.detectChanges();
+      expect(picked(r.fixture)).toEqual(['wenshan']);
+      save(r);
+      expect(sent()).not.toHaveProperty('campusIds');
+    });
+
+    it('擁有者拿掉老師：照舊不送分校', () => {
+      const r = setup(
+        { id: 'user-boss' },
+        { owner: true, roles: TEACHING, campusIds: ['wenshan'], subjectIds: ['s'] },
       );
-      c.save();
-      fixture.detectChanges();
+      r.c.toggleRole('teacher', false);
+      save(r);
       expect(update).toHaveBeenCalledTimes(1);
-      expect(update.mock.calls[0]?.[1] as Record<string, unknown>).not.toHaveProperty('campusIds');
-      expect(errorText(el)).not.toContain('請選擇服務分校');
+      expect(sent()).not.toHaveProperty('campusIds');
     });
 
-    it('在視窗裡勾了老師：恢復必填，沒選分校存不了', () => {
-      const { fixture, c } = setup({ id: 'user-boss' }, { owner: true, noCampus: true });
-      c.toggleRole('teacher', true);
-      fixture.detectChanges();
-      const el = fixture.nativeElement as HTMLElement;
-      expect(el.querySelector('[data-testid="staff-campus-optional"]')).toBeNull();
-      expect(el.querySelector('.form-dialog__why')?.textContent).toContain('服務分校');
-      c.save();
-      fixture.detectChanges();
-      expect(update).not.toHaveBeenCalled();
-      expect(errorText(el)).toContain('請選擇服務分校');
+    it('管理員兼老師沒看全部：寫看得到的也是這幾間；「全部勾選」只勾下面', () => {
+      const r = setup({}, { roles: TEACHING, campusIds: ['wenshan'], subjectIds: ['s'] });
+      expect(block(r.fixture)).toContain('看得到的資料，也是這幾間。');
+      click(r.fixture, pickAll(r.fixture));
+      expect(picked(r.fixture)).toEqual(['wenshan', 'jingmei', 'xindian']);
+      expect(allBox(r.fixture)!.checked).toBe(false);
+      save(r);
+      expect(sent()!['campusIds']).toEqual(['wenshan', 'jingmei', 'xindian']);
+      expect(sent()).not.toHaveProperty('permissions');
     });
 
-    it('該指派分校的人（campusUnassigned）沒分校：照舊必填', () => {
-      const { fixture, c } = setup({}, { noCampus: true, campusUnassigned: true });
-      const el = fixture.nativeElement as HTMLElement;
-      expect(el.querySelector('[data-testid="staff-campus-optional"]')).toBeNull();
-      c.save();
-      fixture.detectChanges();
+    it('只有老師：沒有「全部分校」；全部勾選、全部不勾都不動停用的那間', () => {
+      const r = setup(
+        { perms: ['manage_staff'] },
+        {
+          roles: ['teacher'],
+          permissions: [],
+          campusIds: ['wenshan', 'closed'],
+          subjectIds: ['s'],
+        },
+      );
+      expect(allBox(r.fixture)).toBeNull();
+      expect(block(r.fixture)).toContain('在哪幾間分校上課');
+      // 原本就掛著的停用分校照列並標出來
+      expect(box(r.fixture, 'closed')!.closest('label')!.textContent).toContain('已停用');
+      expect(pickAll(r.fixture)!.textContent!.trim()).toBe('全部勾選');
+      click(r.fixture, pickAll(r.fixture));
+      expect(picked(r.fixture)).toEqual(['wenshan', 'jingmei', 'xindian', 'closed']);
+      expect(pickAll(r.fixture)!.textContent!.trim()).toBe('全部不勾');
+      click(r.fixture, pickAll(r.fixture));
+      expect(picked(r.fixture)).toEqual(['closed']);
+      save(r);
+      expect(sent()!['campusIds']).toEqual(['closed']);
+      expect(sent()).not.toHaveProperty('permissions');
+    });
+
+    it('停用的分校：原本沒掛的不列，「全部勾選」也不會送出去', () => {
+      const r = setup({}, { roles: ['teacher'], campusIds: ['wenshan'], subjectIds: ['s'] });
+      expect(box(r.fixture, 'closed')).toBeNull();
+      click(r.fixture, pickAll(r.fixture));
+      save(r);
+      expect(sent()!['campusIds']).toEqual(['wenshan', 'jingmei', 'xindian']);
+    });
+
+    it('擁有者：「全部分校」固定打勾、不能取消；改電話不送分校與權限', () => {
+      const r = setup({ id: 'user-boss' }, { owner: true, campusIds: [] });
+      expect(allBox(r.fixture)!.checked).toBe(true);
+      expect(allBox(r.fixture)!.disabled).toBe(true);
+      expect(el(r.fixture).querySelector('[data-campus]')).toBeNull();
+      // 看起來也要能存
+      expect(el(r.fixture).querySelector('.form-dialog__why')?.textContent ?? '').not.toContain(
+        '分校',
+      );
+      setField(r, 'phone', '0912000111');
+      save(r);
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(sent()).not.toHaveProperty('campusIds');
+      expect(sent()).not.toHaveProperty('permissions');
+    });
+
+    it('擁有者本來就兼老師、沒分校：存得了；這次才加老師的要選', () => {
+      const r = setup(
+        { id: 'user-boss' },
+        { owner: true, roles: TEACHING, campusIds: [], subjectIds: ['s'] },
+      );
+      expect(box(r.fixture, 'wenshan')).not.toBeNull();
+      save(r);
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(sent()).not.toHaveProperty('campusIds');
+
+      TestBed.resetTestingModule();
+      const added = setup({ id: 'user-boss' }, { owner: true, campusIds: [], subjectIds: ['s'] });
+      added.c.toggleRole('teacher', true);
+      save(added);
       expect(update).not.toHaveBeenCalled();
-      expect(errorText(el)).toContain('請選擇服務分校');
+    });
+
+    it('該指派分校的人沒分校：照舊要選', () => {
+      const r = setup({}, { campusIds: [] });
+      save(r);
+      expect(update).not.toHaveBeenCalled();
+      expect(block(r.fixture)).toContain('請至少選一間分校');
     });
   });
 
@@ -490,7 +698,7 @@ describe('StaffFormDialogComponent —— 編輯', () => {
     expect(update.mock.calls[0]?.[1]).not.toHaveProperty('permissions');
   });
 
-  it('不是擁有者改老師：角色、權限、分校範圍三格都不出現，存檔不帶', () => {
+  it('不是擁有者改老師：角色、權限、全部分校都不出現，存檔不帶', () => {
     const { fixture, c } = setup(
       { perms: ['manage_staff'] },
       { roles: ['teacher'], permissions: [] },
@@ -498,7 +706,7 @@ describe('StaffFormDialogComponent —— 編輯', () => {
     const el = fixture.nativeElement as HTMLElement;
     expect(roleBox(el, 'admin')).toBeNull();
     expect(el.querySelector('[data-part="level"]')).toBeNull();
-    expect(el.querySelector('[data-part="scope"]')).toBeNull();
+    expect(el.querySelector('[data-testid="campus-all"]')).toBeNull();
     (c as unknown as { updateForm: (f: string, v: unknown) => void }).updateForm('subjectIds', [
       'subject-1',
     ]);
@@ -518,17 +726,6 @@ describe('StaffFormDialogComponent —— 編輯', () => {
     const sent = update.mock.calls[0]?.[1] as { permissions: string[] };
     expect(sent.permissions).toEqual([...LEVEL_PERMISSIONS.advanced, 'all_campuses']);
     expect(sent).not.toHaveProperty('roles');
-  });
-
-  it('從指定分校改成看全部、把分校清掉：空的照送', () => {
-    const { c } = setup();
-    const form = c as unknown as { updateForm: (f: string, v: unknown) => void };
-    form.updateForm('allCampuses', true);
-    form.updateForm('campusIds', []);
-    c.save();
-    expect(update.mock.calls[0]?.[1]).toEqual(
-      expect.objectContaining({ campusIds: [], permissions: ['basic_operations', 'all_campuses'] }),
-    );
   });
 
   it('對不上普通或高級的（舊的混搭）：兩格都沒勾，要選了才能存', () => {

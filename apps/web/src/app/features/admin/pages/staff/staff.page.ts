@@ -196,6 +196,13 @@ export class StaffPage implements OnInit {
     return level ? LEVEL_LABEL[level] : '還沒選權限';
   }
 
+  /** 級別標籤的顏色（#3772）。只是輔助，字照寫 */
+  protected levelTone(staff: Staff): string {
+    const level = levelOf(staff.permissions);
+    if (level === 'advanced') return 'bg-accent-50 text-accent-700';
+    return level === 'basic' ? 'bg-zinc-100 text-zinc-800' : 'bg-warning-100 text-warning-800';
+  }
+
   private readonly setupProgress = inject(SetupProgressService);
   /** 「看建置順序」只在建置還沒完成時給：這步可略過、略過後機構可能已完成，完成後「開始使用」就不存在（擁有者 12-11） */
   protected readonly setupOpen = computed(() => this.setupProgress.complete() !== true);

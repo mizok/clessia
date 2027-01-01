@@ -201,53 +201,113 @@
           <p class="m-0 mt-1 text-sm text-error-700">{{ msg }}</p>
         }
       </fieldset>
-      <fieldset class="col-span-full m-0 min-w-0 border-0 p-0" data-part="scope">
-        <legend class="mb-1 p-0 text-md font-semibold text-zinc-700">看哪幾間分校</legend>
-        <div class="flex flex-wrap gap-x-6 gap-y-1">
-          @for (o of scopeOptions; track o.label) {
-            <label class="flex min-h-11 cursor-pointer items-center gap-2 text-base text-zinc-900">
-              <input
-                type="radio"
-                name="staff-scope"
-                class="shrink-0 accent-zinc-900"
-                [checked]="formData().allCampuses === o.value"
-                [disabled]="loading()"
-                (change)="updateForm('allCampuses', o.value)"
-              />
-              {{ o.label }}
-            </label>
-          }
-        </div>
-      </fieldset>
     }
 
-    <!-- Campuses -->
-    <div class="form-dialog__field min-w-0">
-      <label for="staff-form-dialog-1" class="mb-1 block text-md font-semibold text-zinc-700">
-        服務分校
-        @if (!campusOptional()) {
-          <span class="text-error-700" aria-hidden="true">*</span>
+    <!--
+      分校合成一塊（#3772）。「全部分校」是看得到哪些資料；下面那幾間，對老師是在哪裡上課、
+      對不是老師的管理員才是看得到哪幾間。
+    -->
+    <div
+      class="col-span-full min-w-0"
+      data-part="campuses"
+      role="group"
+      aria-labelledby="staff-campuses-label"
+      [attr.aria-describedby]="errors()['campusIds'] ? 'staff-campuses-error' : null"
+    >
+      <div class="mb-1 flex min-h-6 items-center justify-between gap-3">
+        <span id="staff-campuses-label" class="text-md font-semibold text-zinc-700"
+          >{{ campusTitle() }}
+          @if (!showsAllRow()) {
+            <span class="text-error-700" aria-hidden="true">*</span>
+          }
+        </span>
+        @if (!showsAllRow()) {
+          <ng-container [ngTemplateOutlet]="pickAll" />
         }
-      </label>
-      <p-multiselect
-        inputId="staff-form-dialog-1"
-        [options]="campusOptions()"
-        [ngModel]="formData().campusIds"
-        (ngModelChange)="updateForm('campusIds', $event)"
-        placeholder="選擇服務分校"
-        [disabled]="loading()"
-        [class.p-invalid]="!!errors()['campusIds']"
-        class="w-full"
-        display="chip"
-      />
+      </div>
+      <ul
+        class="m-0 list-none overflow-hidden rounded-md border border-solid border-zinc-300 p-0"
+        [class.border-error-700!]="!!errors()['campusIds']"
+      >
+        @if (showsAllRow()) {
+          <li>
+            <label
+              class="flex min-h-11 cursor-pointer items-start gap-3 px-3 py-2.5 hover:bg-zinc-50 has-disabled:cursor-default"
+            >
+              <input
+                type="checkbox"
+                class="mt-1 size-4 shrink-0 accent-zinc-900"
+                data-testid="campus-all"
+                aria-describedby="staff-campus-all-hint"
+                [checked]="seesAll()"
+                [disabled]="loading() || isOwner"
+                (change)="toggleAllCampuses($any($event.target).checked)"
+              />
+              <span class="min-w-0">
+                <span class="block text-base font-semibold text-zinc-900">全部分校</span>
+                <span id="staff-campus-all-hint" class="block text-sm text-zinc-600"
+                  >以後新開的分校也看得到</span
+                >
+              </span>
+            </label>
+          </li>
+          @if (isTeacherRole()) {
+            <li
+              class="flex min-h-11 items-center justify-between gap-3 border-0 border-t border-solid border-zinc-200 bg-zinc-50 px-3"
+            >
+              <span class="text-md font-semibold text-zinc-700"
+                >在哪幾間分校上課 <span class="text-error-700" aria-hidden="true">*</span></span
+              >
+              <ng-container [ngTemplateOutlet]="pickAll" />
+            </li>
+          }
+        }
+        @if (!isOwner || isTeacherRole()) {
+          @for (campus of campusRows(); track campus.id) {
+            <li
+              class="border-0 border-solid border-zinc-200"
+              [class.border-t]="showsAllRow() || !$first"
+            >
+              <label
+                class="flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2 text-base text-zinc-900 hover:bg-zinc-50"
+              >
+                <input
+                  type="checkbox"
+                  class="size-4 shrink-0 accent-zinc-900"
+                  [attr.data-campus]="campus.id"
+                  [checked]="followsAll() || formData().campusIds.includes(campus.id)"
+                  [disabled]="loading()"
+                  (change)="toggleCampus(campus.id, $any($event.target).checked)"
+                />
+                <span class="min-w-0 wrap-anywhere">{{ campus.name }}</span>
+                @if (!campus.isActive) {
+                  <span class="text-sm whitespace-nowrap text-zinc-600">已停用</span>
+                }
+              </label>
+            </li>
+          }
+        }
+      </ul>
       @if (errors()['campusIds']; as msg) {
-        <span class="mt-1 block text-xs text-error-600">{{ msg }}</span>
-      } @else if (campusOptional()) {
-        <span class="mt-1 block text-sm text-zinc-600" data-testid="staff-campus-optional"
-          >看得到全部分校，不用選</span
-        >
+        <p id="staff-campuses-error" class="m-0 mt-1 text-sm text-error-700">{{ msg }}</p>
       }
+      <p class="m-0 mt-1 text-sm text-zinc-600 empty:hidden" aria-live="polite">
+        {{ campusNote() }}
+      </p>
     </div>
+    <ng-template #pickAll>
+      @if (activeCampusIds().length > 1) {
+        <button
+          type="button"
+          class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-md font-semibold whitespace-nowrap text-zinc-900 underline underline-offset-4 max-wide:-my-[11px]"
+          data-testid="campus-pick-all"
+          [disabled]="loading()"
+          (click)="togglePickAll()"
+        >
+          {{ allPicked() ? '全部不勾' : '全部勾選' }}
+        </button>
+      }
+    </ng-template>
 
     <!-- Subjects (if teacher) -->
     @if (isTeacherRole()) {

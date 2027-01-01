@@ -3,7 +3,15 @@
     severity()
   }} flex items-center justify-between gap-3 rounded-lg border border-solid border-zinc-200 bg-zinc-50 p-3 [&.inline-notice--error]:border-error-200 [&.inline-notice--error]:text-[#991b1b] [&.inline-notice--error]:[background:linear-gradient(135deg,#fef2f2_0%,var(--error-100)_100%)] [&.inline-notice--info]:border-zinc-500 [&.inline-notice--info]:text-zinc-700 [&.inline-notice--info]:[background:linear-gradient(135deg,var(--zinc-50)_0%,var(--zinc-100)_100%)] [&.inline-notice--success]:border-[#bbf7d0] [&.inline-notice--success]:text-[#166534] [&.inline-notice--success]:[background:linear-gradient(135deg,#f0fdf4_0%,var(--success-100)_100%)] [&.inline-notice--warning]:border-warning-200 [&.inline-notice--warning]:text-warning-800 [&.inline-notice--warning]:[background:linear-gradient(135deg,var(--warning-50)_0%,var(--warning-100)_100%)]"
 >
-  <div class="inline-notice__copy flex min-w-0 flex-col gap-1">
+  @if (severity() === 'info') {
+    <!-- 高度＝第一行的行高：字換成好幾行時圖示仍對齊第一行（#3772） -->
+    <span
+      class="flex h-[1lh] shrink-0 items-center self-start leading-normal"
+      [class]="summary() ? 'text-md' : 'text-sm'"
+      ><i class="pi pi-info-circle" aria-hidden="true"></i
+    ></span>
+  }
+  <div class="inline-notice__copy flex min-w-0 flex-1 flex-col gap-1">
     @if (summary()) {
       <p class="inline-notice__summary m-0 text-md leading-normal font-semibold">{{ summary() }}</p>
     }

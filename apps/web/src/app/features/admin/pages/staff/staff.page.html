@@ -241,15 +241,20 @@
                       @if (canManage(staff)) {
                         <button
                           type="button"
-                          class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-sm leading-normal text-zinc-700 underline decoration-zinc-300 underline-offset-3 hover:decoration-current max-wide:-my-[11px] wide:inline-block wide:min-h-0"
+                          class="group/level inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 max-wide:-my-[11px] wide:min-h-0"
                           [attr.data-testid]="'staff-level-' + staff.id"
                           (click)="openEdit(staff)"
                         >
-                          {{ levelText(staff) }}
+                          <span
+                            class="inline-flex h-5.5 items-center rounded-full px-2 text-sm font-semibold whitespace-nowrap group-hover/level:underline"
+                            [class]="levelTone(staff)"
+                            >{{ levelText(staff) }}</span
+                          >
                         </button>
                       } @else {
                         <span
-                          class="text-sm text-zinc-700"
+                          class="inline-flex h-5.5 items-center rounded-full px-2 text-sm font-semibold whitespace-nowrap"
+                          [class]="levelTone(staff)"
                           [attr.data-testid]="'staff-level-' + staff.id"
                           >{{ levelText(staff) }}</span
                         >

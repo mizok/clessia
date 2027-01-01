@@ -23,8 +23,9 @@ import { RouterLink } from '@angular/router';
           [attr.aria-label]="label() + '：打開' + target() + '詳情'"
           (click)="navigated.emit()"
           ><span
-            class="inline-flex h-5.5 items-center gap-1 rounded-full bg-zinc-100 px-2 text-sm font-semibold whitespace-nowrap text-zinc-800 group-hover/chip:bg-zinc-200 group-hover/chip:underline"
-            >{{ label() }}<i class="pi pi-arrow-right text-[10px]" aria-hidden="true"></i></span
+            class="inline-flex h-5.5 items-center gap-1 rounded-full bg-zinc-100 px-2 text-sm font-semibold whitespace-nowrap text-zinc-800 group-hover/chip:bg-zinc-200"
+            ><span class="group-hover/chip:underline">{{ label() }}</span
+            ><i class="pi pi-arrow-right text-[10px]" aria-hidden="true"></i></span
         ></a>
       } @else {
         <span

@@ -71,10 +71,6 @@ export class StaffFormDialogComponent {
 
   protected readonly roleOptions = ROLE_OPTIONS;
   protected readonly levelOptions = LEVEL_OPTIONS;
-  protected readonly scopeOptions = [
-    { value: true, label: '全部分校' },
-    { value: false, label: '只看下面選的分校' },
-  ];
   /** 指定管理員、選級別、選看哪幾間分校，只有機構擁有者能做（#3705） */
   protected readonly iAmOwner = this.auth.hasPermission(WILDCARD_PERMISSION);
 
@@ -100,7 +96,7 @@ export class StaffFormDialogComponent {
     roles: this.staff()?.roles ?? ((this.iAmOwner ? [] : ['teacher']) as StaffRole[]),
     /** 管理員的級別；null＝還沒選，存檔會擋 */
     level: levelOf(this.staff()?.permissions ?? []),
-    /** 管理員看全部分校，還是只看下面挑的那幾間 */
+    /** 管理員看全部分校。老師在哪幾間上課另外看 `campusIds`，兩件事不綁在一起（#3772） */
     allCampuses: this.staff()?.permissions.includes('all_campuses') ?? false,
   });
 
@@ -111,14 +107,55 @@ export class StaffFormDialogComponent {
   protected readonly picksLevel = computed(
     () => this.iAmOwner && this.isAdminRole() && !this.staff()?.isOwner,
   );
-  /**
-   * 服務分校可以不選（#3651）：看得到全部分校的管理員（擁有者，或選了「全部分校」）。
-   * 兼老師就恢復必填（排課要老師有分校）。
-   */
-  protected readonly campusOptional = computed(
+  protected readonly isOwner = this.staff()?.isOwner ?? false;
+  private readonly savedCampusIds = this.staff()?.campusIds ?? [];
+  /** 分校那一塊有動過才送 `campusIds`（#3772） */
+  private campusesTouched = false;
+
+  protected readonly showsAllRow = computed(() => this.isOwner || this.picksLevel());
+  protected readonly seesAll = computed(
+    () => this.isOwner || (this.picksLevel() && this.formData().allCampuses),
+  );
+  /** 看全部、又不是老師：下面每間跟著打勾，存的是空的（#3651，名單才會寫「全部分校」） */
+  protected readonly followsAll = computed(() => this.seesAll() && !this.isTeacherRole());
+
+  /** 停用的分校不列；原本就掛在那裡的照列 */
+  protected readonly campusRows = computed(() =>
+    this.campuses().filter((c) => c.isActive || this.savedCampusIds.includes(c.id)),
+  );
+  protected readonly activeCampusIds = computed(() =>
+    this.campuses()
+      .filter((c) => c.isActive)
+      .map((c) => c.id),
+  );
+  protected readonly allPicked = computed(() => {
+    const picked = this.formData().campusIds;
+    return this.activeCampusIds().every((id) => picked.includes(id));
+  });
+
+  protected readonly campusTitle = computed(() =>
+    this.isAdminRole() ? '看哪幾間分校' : this.isTeacherRole() ? '在哪幾間分校上課' : '服務分校',
+  );
+
+  protected readonly campusNote = computed(() => {
+    if (!this.showsAllRow() || this.seesAll()) return '';
+    if (this.isTeacherRole()) return '看得到的資料，也是這幾間。';
+    const count = this.activeCampusIds().length;
+    return count > 0 && this.allPicked()
+      ? `現在的 ${count} 間都看得到。以後新開的分校不會自動加進來。`
+      : '';
+  });
+
+  /** 至少一間。本來就沒有分校的擁有者兼老師，改別的欄位照樣存得了（API 同） */
+  private readonly campusMissing = computed(
     () =>
-      !this.isTeacherRole() &&
-      (!!this.staff()?.isOwner || (this.picksLevel() && this.formData().allCampuses)),
+      this.formData().campusIds.length === 0 &&
+      !this.followsAll() &&
+      !(
+        this.isOwner &&
+        this.savedCampusIds.length === 0 &&
+        this.staff()!.roles.includes('teacher')
+      ),
   );
   /** 機構擁有者的管理員角色誰都不能拿掉，包括他自己；老師角色他可以自己加減（計畫席 12-05） */
   protected roleBlock(role: StaffRole): string | null {
@@ -126,10 +163,6 @@ export class StaffFormDialogComponent {
   }
 
   protected readonly roleNote = computed(() => this.roleBlock('admin'));
-
-  protected readonly campusOptions = computed(() =>
-    this.campuses().map((c) => ({ label: c.name, value: c.id })),
-  );
 
   protected readonly subjectOptions = computed(() =>
     this.subjects().map((s) => ({ label: s.name, value: s.id })),
@@ -159,7 +192,7 @@ export class StaffFormDialogComponent {
       !this.isEditing() && !f.phone.trim() && '電話',
       f.roles.length === 0 && '角色',
       this.picksLevel() && !f.level && '權限',
-      f.campusIds.length === 0 && !this.campusOptional() && '服務分校',
+      this.campusMissing() && '分校',
       f.roles.includes('teacher') && f.subjectIds.length === 0 && '教學科目',
     ].filter(Boolean);
     return missing.length ? `還沒填：${missing.join('、')}` : null;
@@ -191,9 +224,7 @@ export class StaffFormDialogComponent {
     // A6 staff.html：電話必填（`req: true`）—— 只在新增時。既有人員多半沒填（建立流程原本選填，
     // seed 99／99 位都沒有），編輯時也擋的話，改個名字就存不了；編輯時改成欄位下的提示
     if (!this.isEditing() && !form.phone.trim()) found['phone'] = '請填寫電話';
-    if (form.campusIds.length === 0 && !this.campusOptional()) {
-      found['campusIds'] = '請選擇服務分校';
-    }
+    if (this.campusMissing()) found['campusIds'] = '請至少選一間分校';
     if (form.roles.length === 0) found['roles'] = '請選擇角色';
     if (this.picksLevel() && !form.level) found['level'] = '請選普通或高級';
     // **這個條件本來就跟角色綁**（#663 的 ② 查證後不是「沒有綁」）——
@@ -246,7 +277,7 @@ export class StaffFormDialogComponent {
       birthday: form.birthday || null,
       notes: form.notes.trim() || null,
       subjectIds: form.subjectIds,
-      campusIds: form.campusIds,
+      campusIds: this.followsAll() ? [] : form.campusIds,
     };
 
     if (this.isEditing()) {
@@ -254,11 +285,11 @@ export class StaffFormDialogComponent {
       const before = this.staff()!.roles;
       const rolesChanged =
         before.length !== form.roles.length || form.roles.some((r) => !before.includes(r));
-      // 擁有者沒選分校：不送 campusIds（API 不動，#3651）。選了「全部分校」的管理員照送，空的＝不綁分校
+      // 分校沒動過不送；擁有者沒選也不送（API 不動，#3651）
       const { campusIds, ...rest } = commonInput;
       const input: UpdateStaffInput = {
         ...rest,
-        ...(campusIds.length > 0 || !this.staff()!.isOwner ? { campusIds } : {}),
+        ...(this.campusesTouched && (campusIds.length > 0 || !this.isOwner) ? { campusIds } : {}),
         ...(rolesChanged && { roles: form.roles }),
         ...(permissions && !samePermissions(permissions, this.staff()!.permissions)
           ? { permissions }
@@ -332,8 +363,35 @@ export class StaffFormDialogComponent {
     this.clearError(field as string);
   }
 
+  protected toggleAllCampuses(checked: boolean): void {
+    this.campusesTouched = true;
+    this.updateForm('allCampuses', checked);
+    this.clearError('campusIds');
+  }
+
+  /** 看全部時取消其中一間：「全部分校」跟著取消，留下其他幾間 */
+  protected toggleCampus(id: string, checked: boolean): void {
+    this.campusesTouched = true;
+    const followsAll = this.followsAll();
+    const others = (
+      followsAll ? this.campusRows().map((c) => c.id) : this.formData().campusIds
+    ).filter((other) => other !== id);
+    if (followsAll) this.updateForm('allCampuses', false);
+    this.updateForm('campusIds', checked ? [...others, id] : others);
+  }
+
+  /** 只勾現有的分校，不動「全部分校」；停用的那幾間也不動 */
+  protected togglePickAll(): void {
+    this.campusesTouched = true;
+    const active = this.activeCampusIds();
+    const rest = this.formData().campusIds.filter((id) => !active.includes(id));
+    this.updateForm('campusIds', this.allPicked() ? rest : [...rest, ...active]);
+  }
+
   protected toggleRole(role: StaffRole, checked: boolean): void {
+    const followedAll = this.followsAll();
     this.clearError('roles');
+    this.clearError('campusIds');
     // 取消老師角色時，「請選擇教學科目」就不再適用 —— 留著會變成一個
     // **指向一個已經不存在的欄位**的錯誤訊息
     this.clearError('subjectIds');
@@ -346,6 +404,14 @@ export class StaffFormDialogComponent {
       }
       return { ...f, roles: newRoles };
     });
+    // 看全部的管理員加上老師，或不當管理員了：「全部」不等於在每一間上課，回到原本存的那幾間（#3772）
+    if (followedAll && !this.followsAll()) {
+      this.campusesTouched = false;
+      this.formData.update((f) => ({ ...f, campusIds: this.savedCampusIds }));
+    } else if (!followedAll && this.followsAll()) {
+      // 看全部、不當老師了：畫面每間都打勾，存的要跟著清空，名單才會寫「全部分校」
+      this.campusesTouched = true;
+    }
   }
 
   protected openSubjectManager(): void {

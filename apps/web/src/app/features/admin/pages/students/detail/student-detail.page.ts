@@ -619,13 +619,22 @@ export class StudentDetailPage implements OnInit {
   ]);
   protected readonly scheduledText = scheduledText;
   protected readonly suspensionText = suspensionText;
-  protected withdrawLabel(enrollment: Enrollment): string {
-    return enrollment.status === 'withdrawal' ? '算退班的帳' : '退班';
-  }
+  private readonly enrollmentMenu = viewChild.required<PopupMenuComponent>('enrollmentMenu');
+  protected readonly enrollmentMenuItems = signal<MenuItem[]>([]);
 
   /** 退班（R23，#3300）：這裡只列進行中的報名，班在自己管的分校、有財務管理權限才有 */
-  protected withdraw(event: Event, enrollment: Enrollment): void {
-    event.stopPropagation();
+  protected openEnrollmentMenu(event: Event, enrollment: Enrollment): void {
+    this.enrollmentMenuItems.set([
+      {
+        label: enrollment.status === 'withdrawal' ? '算退班的帳' : '退班',
+        icon: 'pi pi-sign-out',
+        command: () => this.withdraw(enrollment),
+      },
+    ]);
+    this.enrollmentMenu().toggle(event);
+  }
+
+  private withdraw(enrollment: Enrollment): void {
     openWithdrawal(
       {
         dialogs: this.dialogService,
