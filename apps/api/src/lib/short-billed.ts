@@ -49,7 +49,7 @@ export interface ShortBill {
   readonly recharged: boolean;
   /** 現在停權中：先不催，等他回來 */
   readonly suspended: boolean;
-  /** 機構有好幾間分校才有：「開帳」只開頂欄那間，要先切換 */
+  /** 機構有好幾間分校才有：「開帳」一次只開一間，要寫出是哪間 */
   readonly campusName: string | null;
   /** 按天、數不出堂數的是 null */
   readonly lessons: Lessons | null;
@@ -618,7 +618,7 @@ const monthDay = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.sl
 /** 數字前面空一格：「選 2 月」「選春季班」 */
 const spaced = (period: string) => (/^\d/.test(period) ? ` ${period}` : period);
 const again = (b: ShortBill) =>
-  `${b.campusName ? `先切換到${b.campusName}，再` : ''}到「開帳」選${spaced(b.periodLabel)}再開一次，已經開過的人不會重複。`;
+  `到「開帳」選${spaced(b.periodLabel)}${b.campusName ? `，幫${b.campusName}` : ''}再開一次，已經開過的人不會重複。`;
 const billedOnly = (b: ShortBill) => `${b.periodLabel}學費只算到 ${monthDay(b.billedTo!)}`;
 const whenBack = (b: ShortBill) => `等${b.studentName}回來上課，請您再看看要不要補收。`;
 

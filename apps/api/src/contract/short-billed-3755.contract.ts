@@ -341,7 +341,7 @@ run('預定退班取消或往後改，之前少收的學費（#3755）', () => {
   const LOOK = '請您看看要不要補收。';
   const JAN_SHORT = `甲不退班了，會繼續上課。之前開的 1 月學費只算到 1/15，後面的課還沒有收錢。${LOOK}`;
   const FEB_MISSED =
-    '甲不退班了，會繼續上課。2 月的帳單沒有開到甲，因為開帳單的時候，甲預定 1/31 退班。請您先切換到本校，再到「開帳」選 2 月再開一次，已經開過的人不會重複。';
+    '甲不退班了，會繼續上課。2 月的帳單沒有開到甲，因為開帳單的時候，甲預定 1/31 退班。請您到「開帳」選 2 月，幫本校再開一次，已經開過的人不會重複。';
 
   beforeEach(async () => {
     ctx.brokenNotify = false;
@@ -961,20 +961,20 @@ run('預定退班取消或往後改，之前少收的學費（#3755）', () => {
         ['財務', FEB_MISSED, '/admin/payments?billingRun=month&month=2026-02'],
       ]);
       expect(hints).toEqual([
-        '2 月的帳單沒有開到甲。請先切換到本校，再到「開帳」選 2 月再開一次，已經開過的人不會重複。',
+        '2 月的帳單沒有開到甲。請到「開帳」選 2 月，幫本校再開一次，已經開過的人不會重複。',
       ]);
       await bill('2026-01-29', { periodMonth: '2026-02' });
       expect(await paidFor(id)).toEqual([3100, 3100]);
       expect(await paidFor(other)).toEqual([3100, 3100]);
     });
 
-    it('只有一間分校：不寫切換', async () => {
+    it('只有一間分校：不寫分校名', async () => {
       await q('update campuses set is_active = false where id = $1', [fx.other]);
       try {
         const { id } = await skipped();
         await cancel('2026-01-28', id);
-        expect(await texts()).toEqual([FEB_MISSED.replace('先切換到本校，再', '')]);
-        expect(hints[0]).not.toContain('切換');
+        expect(await texts()).toEqual([FEB_MISSED.replace('，幫本校', '')]);
+        expect(hints[0]).not.toContain('本校');
       } finally {
         await q('update campuses set is_active = true where id = $1', [fx.other]);
       }
@@ -1090,7 +1090,7 @@ run('預定退班取消或往後改，之前少收的學費（#3755）', () => {
     const got = await notes();
     expect(got.map((n) => n[1])).toEqual([
       `甲不退班了，會繼續上課。之前開的冬季班學費只算到 1/31，後面的課還沒有收錢。${LOOK}`,
-      '甲不退班了，會繼續上課。春季的帳單沒有開到甲，因為開帳單的時候，甲預定 1/31 退班。請您先切換到本校，再到「開帳」選春季再開一次，已經開過的人不會重複。',
+      '甲不退班了，會繼續上課。春季的帳單沒有開到甲，因為開帳單的時候，甲預定 1/31 退班。請您到「開帳」選春季，幫本校再開一次，已經開過的人不會重複。',
     ]);
     expect(got.at(-1)![2]).toBe(`/admin/payments?billingRun=period&periodId=${second}`);
   });
