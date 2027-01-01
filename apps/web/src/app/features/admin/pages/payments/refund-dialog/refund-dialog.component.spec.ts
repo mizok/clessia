@@ -745,7 +745,9 @@ describe('RefundDialogComponent（#3434）', () => {
   });
 
   it('他不來了、退班視窗辦完：這個視窗關掉，叫帳單重讀', async () => {
-    const m = await mount(options(), plan(), { withdrawn: { due: 0, refund: 1500 } });
+    const m = await mount(options(), plan(), {
+      withdrawn: { kind: 'withdrawn', due: 0, refund: 1500 },
+    });
     await m.pick('為什麼退', '他不來了');
     m.button('開退班視窗')!.click();
     expect(m.close).toHaveBeenCalledWith('reload');

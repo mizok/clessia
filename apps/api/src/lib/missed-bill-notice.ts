@@ -244,13 +244,16 @@ export async function noticeMissedMakeups(
   }
 }
 
-/** 寫入成功之後呼叫。**不丟例外**：課與班已經存好，通知失敗只記 log。`operation`＝這次操作，同一次不重發 */
-export async function noticeMissedBills(
+/** 寫入成功之後呼叫。**不丟例外**：要通知的事已經存好，通知失敗只記 log。`operation`＝這次操作，同一次不重發 */
+export async function noticeMissedBills<
+  B extends Pick<MissedBill, 'campusId' | 'classId' | 'periodKey' | 'invoiceIds'>,
+>(
   supabase: SupabaseClient,
   orgId: string,
-  bills: readonly MissedBill[],
+  bills: readonly B[],
   operation: string,
-  text: (bill: MissedBill) => { title: string; body: string },
+  /** 沒給 `url`＝去那張帳單（好幾張的去帳單頁） */
+  text: (bill: B) => { title: string; body: string; url?: string },
 ): Promise<void> {
   try {
     for (const b of bills) {
@@ -265,17 +268,17 @@ export async function noticeMissedBills(
           role: 'admin' as const,
           kind: 'waived_session_attended' as const,
           dedupeKey: `missed_bill:${operation}:${b.classId}:${b.periodKey}:${b.campusId}`,
-          ...text(b),
           url:
             b.invoiceIds.length === 1
               ? `/admin/payments?invoice=${b.invoiceIds[0]}`
               : '/admin/payments',
+          ...text(b),
         })),
       );
     }
   } catch (err) {
     console.error(
-      '[missed-bill] 通知失敗（課已經存好）:',
+      '[missed-bill] 通知失敗（要通知的事已經存好）:',
       err instanceof Error ? err.message : err,
     );
   }
