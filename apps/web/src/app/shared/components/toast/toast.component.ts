@@ -35,6 +35,11 @@ const ICON_PATH: Record<Kind, string> = {
 /** 退場動畫跑完才移除，多留一格的餘裕 */
 const LEAVE_SLACK_MS = 20;
 const MAX = 3;
+/**
+ * 提示要避開的底部列。整頁表單的取消／儲存列出自 `app-dialog-frame`，那個樣板對話框也在用：
+ * 在樣板上加標記，電腦寬的對話框會把提示頂到畫面中間，所以只認整頁的（#3750）
+ */
+const DOCKS = '[data-toast-dock], .form-page .form-dialog__footer';
 
 interface Item {
   readonly id: number;
@@ -67,7 +72,7 @@ interface Clock {
  * **蓋得過對話框**：看得見的那層是 `popover="manual"`，每則新訊息都重新 `showPopover()`，
  * 才會排在最後打開的那層之上（A6 同一招）。
  *
- * **不蓋住底部那一列**：標了 `data-toast-dock` 的（手機底部選單、頁面的動作列）提示一律浮在它上面。
+ * **不蓋住底部那一列**：手機底部選單、頁面的動作列、整頁表單的取消／儲存列（`DOCKS`），提示一律浮在它上面。
  * 留著的提示會跟著人換頁，所以還有提示時就盯著那些列，出現、消失、變高都重量（#3750）。
  *
  * **報讀器念的是另一塊**（#2187）：popover 關著是 `display: none`、不在無障礙樹裡，而且每則訊息
@@ -224,7 +229,7 @@ export class ToastComponent {
   }
 
   private watchDocks(): void {
-    const now = new Set(document.querySelectorAll('[data-toast-dock]'));
+    const now = new Set(document.querySelectorAll(DOCKS));
     for (const d of this.docks) if (!now.has(d)) this.dockSize?.unobserve(d);
     // 已經在看的不能再 observe：會再通知一次
     for (const d of now) if (!this.docks.has(d)) this.dockSize?.observe(d);

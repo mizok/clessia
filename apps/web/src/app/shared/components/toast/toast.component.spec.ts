@@ -297,6 +297,25 @@ describe('ToastComponent（#1615）', () => {
       expect(bottom()).toBe('69px');
     });
 
+    it('整頁表單的取消／儲存列也避開；對話框裡同一種列不算', () => {
+      const nested = (host: string) => {
+        const at = dock(114);
+        at.el.removeAttribute('data-toast-dock');
+        at.el.className = 'form-dialog__footer';
+        const box = document.createElement('div');
+        box.className = host;
+        box.append(at.el);
+        document.body.append(box);
+        made.push(box);
+      };
+      nested('p-dialog');
+      add({ severity: 'success', summary: 'a' });
+      expect(bottom()).toBe('16px');
+      nested('form-page');
+      add({ severity: 'success', summary: 'b' });
+      expect(bottom()).toBe('126px');
+    });
+
     it('提示都關了就不再看', () => {
       add({ severity: 'success', summary: 'a' });
       add({ severity: 'info', summary: 'b', sticky: true });
