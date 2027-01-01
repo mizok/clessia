@@ -224,24 +224,23 @@ export interface Band {
 /** ③A 色面（A1–A9c、A12）。讀取中、換孩子（A10、A11）與沒孩子（A13）由元件處理 */
 export function bandText(name: string, meta: Meta | null, family: FamilyView, today: string): Band {
   if (meta === null) return { title: [name, '帳單沒讀到。'], sub: '', stats: false };
-  if (meta.totalDue > 0)
+  const over = meta.overpaid > 0 ? `多繳了 ${money(meta.overpaid)} 元，可以問補習班怎麼處理。` : '';
+  if (meta.totalDue > 0) {
+    const due = dueLine(meta, meta.counts.pending, today);
     return {
       title: [`${name} 還要繳`, `${money(meta.totalDue)} 元。`],
-      sub: dueLine(meta, meta.counts.pending, today),
+      sub: over ? `${due && `${due}。`}另外${over}` : due,
       stats: true,
     };
+  }
   // 全部都是 0 元單（作廢的不算，#3469）：跟沒有帳單一樣說「沒有要繳的帳單」
   const allFree =
     meta.counts.pending === 0 && meta.counts.free > 0 && meta.counts.free === meta.counts.paid;
   if (meta.total > 0 && !allFree) {
     const settling = meta.settlingClasses.length ? `${settlingText(meta.settlingClasses)}。` : '';
-    const over =
-      meta.overpaid > 0
-        ? `${settling && '另外'}多繳了 ${money(meta.overpaid)} 元，請問櫃檯怎麼處理。`
-        : '';
     return {
       title: [`${name} 的帳單`, '都繳清了。'],
-      sub: settling + over,
+      sub: settling + (settling && over ? '另外' : '') + over,
       stats: true,
     };
   }

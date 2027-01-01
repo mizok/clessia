@@ -15,6 +15,7 @@ import {
 } from './leave-write';
 import type { LeaveWindow } from './leave-covers-session';
 import { notifyLeaveStreaks } from './leave-streak';
+import { paidByItem, readInvoiceShareInput } from './invoice-paid-share';
 import { withdrawSettling, type WithdrawSettling } from './overpaid-queue';
 import { withTx } from './pg-tx';
 import { classDays } from './class-days';
@@ -310,6 +311,26 @@ export function createChildDb(
           rows.set(e.id, { ...count, statuses });
         }
         return { rows, error: null };
+      } catch (error) {
+        return { rows: new Map(), error };
+      }
+    },
+
+    /** 這幾張帳單每一項已繳多少（明細 id → 元，#3754）；擋法同 `sessionPackBalances`：先驗孩子在範圍內，SQL 再綁學生 */
+    async paidByItem(
+      studentId: string,
+      invoiceIds: readonly string[],
+    ): Promise<{ rows: Map<string, number>; error: unknown }> {
+      if (invoiceIds.length === 0) return { rows: new Map(), error: null };
+      if (!writableIds.includes(studentId)) {
+        return { rows: new Map(), error: new Error('孩子不在這個家長的範圍內') };
+      }
+      if (!pool) {
+        return { rows: new Map(), error: new Error('childDb 沒有 pg pool（建 childDb 時沒傳）') };
+      }
+      try {
+        const invoices = await readInvoiceShareInput(pool, { orgId, studentId, invoiceIds });
+        return { rows: new Map(invoices.flatMap((i) => [...paidByItem(i)])), error: null };
       } catch (error) {
         return { rows: new Map(), error };
       }

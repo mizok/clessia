@@ -235,6 +235,15 @@ describe('bandText（③A）', () => {
       stats: true,
     });
   });
+  it('還有別張待繳、又有一張多繳：兩句都寫（#3754）', () => {
+    expect(bandText('張宇軒', meta({ overpaid: 6000 }), settled, TODAY).sub).toBe(
+      '3 天後到期 · 11/13（五）。另外多繳了 6,000 元，可以問補習班怎麼處理。',
+    );
+    // 待繳那張沒有期限
+    expect(bandText('張宇軒', meta({ overpaid: 6000, nextDue: null }), settled, TODAY).sub).toBe(
+      '另外多繳了 6,000 元，可以問補習班怎麼處理。',
+    );
+  });
   it('A7 都繳清了；A12 讀不到 —— 不寫「沒有要繳」', () => {
     expect(bandText('張宇軒', meta({ totalDue: 0, total: 3 }), settled, TODAY)).toEqual({
       title: ['張宇軒 的帳單', '都繳清了。'],
@@ -244,12 +253,12 @@ describe('bandText（③A）', () => {
     // #3219：多繳了要說，不能只寫都繳清了
     expect(
       bandText('張宇軒', meta({ totalDue: 0, total: 3, overpaid: 300 }), settled, TODAY).sub,
-    ).toBe('多繳了 300 元，請問櫃檯怎麼處理。');
+    ).toBe('多繳了 300 元，可以問補習班怎麼處理。');
     // #3512：退班結算中寫班名；別張另外多繳的照寫
     const settling = { totalDue: 0, total: 3, settlingClasses: ['國二數學'] };
     expect(bandText('張宇軒', meta(settling), settled, TODAY).sub).toBe('國二數學已退班，結算中。');
     expect(bandText('張宇軒', meta({ ...settling, overpaid: 300 }), settled, TODAY).sub).toBe(
-      '國二數學已退班，結算中。另外多繳了 300 元，請問櫃檯怎麼處理。',
+      '國二數學已退班，結算中。另外多繳了 300 元，可以問補習班怎麼處理。',
     );
     expect(bandText('張宇軒', null, settled, TODAY)).toEqual({
       title: ['張宇軒', '帳單沒讀到。'],
