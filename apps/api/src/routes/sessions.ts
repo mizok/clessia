@@ -1071,12 +1071,17 @@ async function poolOutcome<T>(
   }
 }
 
-/** 行政選的餐：沒帶就不動餐（畫面還沒接的入口） */
+/** 行政選的餐。沒帶＝什麼都沒選：那天有餐要問就跟名單對不上，整筆 409（`MEALS_CHANGED`）；沒有餐的不用帶 */
 const mealWrite = (
   batchId: string,
   choice: SessionMealChoice | undefined,
   days: readonly SessionDayChange[],
-) => (choice ? { batchId, today: getCurrentTaipeiDateString(), days, choice } : undefined);
+) => ({
+  batchId,
+  today: getCurrentTaipeiDateString(),
+  days,
+  choice: choice ?? { cancel: [], keep: [], restore: [], drop: [] },
+});
 
 const mealAudit = (
   batchId: string,

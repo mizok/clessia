@@ -11,8 +11,11 @@ describe('SessionsActionsService', () => {
     of({ updated: 0, skipped: 0, processableIds: [], conflicts: [], dryRun: true });
   const batchReschedule = vi.fn(empty);
   const batchSubstitute = vi.fn(empty);
+  const batchCancel = vi.fn(empty);
+  const batchUncancel = vi.fn(empty);
 
   beforeEach(() => {
+    vi.clearAllMocks();
     TestBed.configureTestingModule({
       providers: [
         {
@@ -28,10 +31,8 @@ describe('SessionsActionsService', () => {
               }),
             batchUpdateTime: () =>
               of({ updated: 0, skipped: 0, processableIds: [], conflicts: [], dryRun: true }),
-            batchCancel: () =>
-              of({ updated: 0, skipped: 0, processableIds: [], conflicts: [], dryRun: true }),
-            batchUncancel: () =>
-              of({ updated: 0, skipped: 0, processableIds: [], conflicts: [], dryRun: true }),
+            batchCancel,
+            batchUncancel,
             batchReschedule,
             batchSubstitute,
           },
@@ -65,6 +66,31 @@ describe('SessionsActionsService', () => {
       reason: '老師請假',
       dryRun: true,
     });
+  });
+
+  // 預覽寫成 false，一打開課就真的停掉；送出少了 meals，有人訂餐那天永遠 409（#3479）
+  const meals = { cancel: ['m1'], keep: ['m2'], restore: [], drop: [] };
+  it.each([
+    ['cancel', batchCancel],
+    ['uncancel', batchUncancel],
+    ['move', batchReschedule],
+  ] as const)('批次 %s：預覽 dryRun 是 true；送出是 false、帶餐的選擇', (mode, send) => {
+    service.previewBatch({ ...request, mode })!.subscribe();
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sessionIds: ['s1', 's2'], dryRun: true }),
+    );
+    service.applyBatch({ ...request, mode, meals })!.subscribe();
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sessionIds: ['s1', 's2'], dryRun: false, meals }),
+    );
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('單堂恢復上課：預覽 dryRun 是 true；送出是 false、帶餐的選擇', () => {
+    service.previewUncancelSingle('s1').subscribe();
+    expect(batchUncancel).toHaveBeenLastCalledWith({ sessionIds: ['s1'], dryRun: true });
+    service.uncancelSingle('s1', meals).subscribe();
+    expect(batchUncancel).toHaveBeenLastCalledWith({ sessionIds: ['s1'], dryRun: false, meals });
   });
 
   it('批次代課：老師帶成 substituteTeacherId；沒選老師就不送', () => {

@@ -16,6 +16,7 @@ import { Session, SessionsService } from '@core/sessions.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { format, parse, parseISO } from 'date-fns';
+import { switchMap, timer } from 'rxjs';
 
 import {
   ConfirmDialogComponent,
@@ -23,6 +24,11 @@ import {
 } from '@shared/components/confirm-dialog/confirm-dialog.component';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { operationErrorMessage } from '@shared/utils/api-error.util';
+import { SessionMealPicksComponent } from '../../components/session-meal-picks/session-meal-picks.component';
+import {
+  SessionMealsState,
+  isMealsChanged,
+} from '../../components/session-meal-picks/session-meals-state';
 @Component({
   selector: 'app-session-reschedule-dialog',
   imports: [
@@ -31,6 +37,7 @@ import { operationErrorMessage } from '@shared/utils/api-error.util';
     TextareaModule,
     DatePickerModule,
     InlineNoticeComponent,
+    SessionMealPicksComponent,
   ],
   templateUrl: './session-reschedule-dialog.component.html',
   // 確認框從這個對話框裡開（#3238），元件層提供（同 uninvoiced-dialog）
@@ -48,6 +55,10 @@ export class SessionRescheduleDialogComponent implements OnInit {
   readonly session = signal<Session | null>(null);
   readonly isSubmitting = signal(false);
   readonly submitError = signal<string | null>(null);
+  /** 原本那天的餐（#3479）：改到別天才查，查完才能按調課 */
+  protected readonly meals = new SessionMealsState();
+  /** 新日期的餐不會自動訂，例：「2/3 的餐要另外訂」 */
+  protected readonly reorder = signal('');
   /** 台灣的今天（R34，#3371） */
   readonly minDate = parseISO(inject(SystemClockService).todayTaipei());
 
@@ -106,6 +117,39 @@ export class SessionRescheduleDialogComponent implements OnInit {
         }
         this.loadTargetDateSessions(date);
       });
+    this.form.valueChanges
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => this.loadMeals());
+  }
+
+  /** 日期或時間改了就重查；還在選的時候不送 */
+  private loadMeals(): void {
+    const s = this.session();
+    const { newSessionDate, newStartTime, newEndTime } = this.form.value;
+    const date = newSessionDate ? format(newSessionDate, 'yyyy-MM-dd') : '';
+    const start = newStartTime ? format(newStartTime, 'HH:mm') : '';
+    const end = newEndTime ? format(newEndTime, 'HH:mm') : '';
+    const key = `${date} ${start} ${end}`;
+    // 只改原因不用重查，查不到時也一樣
+    if (key === this.mealsKey) return;
+    this.mealsKey = key;
+    if (!s || !date || date === s.sessionDate || !start || start >= end) {
+      this.meals.clear();
+      return;
+    }
+    this.reorder.set(`${format(newSessionDate!, 'M/d')} `);
+    this.meals.load(
+      timer(300).pipe(
+        switchMap(() => this.sessionsService.previewReschedule(s.id, date, start, end)),
+      ),
+    );
+  }
+  private mealsKey = '';
+
+  /** 日期時間沒改也重查：按「再試一次」、送出時名單變了 */
+  protected reloadMeals(): void {
+    this.mealsKey = '';
+    this.loadMeals();
   }
 
   private loadTargetDateSessions(date: Date): void {
@@ -147,7 +191,7 @@ export class SessionRescheduleDialogComponent implements OnInit {
     }
 
     const s = this.session();
-    if (!s) return;
+    if (!s || !this.meals.ready()) return;
 
     const formValue = this.form.value;
 
@@ -192,16 +236,22 @@ export class SessionRescheduleDialogComponent implements OnInit {
     reason?: string | null,
   ): void {
     this.isSubmitting.set(true);
+    this.meals.changed.set(false);
 
     this.sessionsService
-      .reschedule(sessionId, date, startTime, endTime, reason || undefined)
+      .reschedule(sessionId, date, startTime, endTime, reason || undefined, this.meals.choice())
       .subscribe({
         next: () => {
           this.ref.close('refresh');
         },
         error: (err: unknown) => {
-          this.submitError.set(operationErrorMessage(err, '調課'));
           this.isSubmitting.set(false);
+          if (isMealsChanged(err)) {
+            this.meals.changed.set(true);
+            this.reloadMeals();
+          } else {
+            this.submitError.set(operationErrorMessage(err, '調課'));
+          }
         },
       });
   }

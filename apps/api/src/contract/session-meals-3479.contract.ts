@@ -690,12 +690,13 @@ run('停課、調課、恢復上課那天的餐（#3479）', () => {
       expect(await snapshot()).toBe(before);
     });
 
-    it.each(ENTRIES)('%s沒帶餐的選擇：課照改，餐不動', async (entry) => {
-      const { s, id } = await arrange(entry);
-      const before = await mealOf(id);
-      expect((await send(entry, s)).status).toBe(200);
-      expect(await changesOf(s)).toHaveLength(1);
-      expect(await mealOf(id)).toEqual(before);
+    // 第 1 張先放行（畫面還沒接）；畫面接上後改成擋，不然會默默照收一份沒人吃的餐
+    it.each(ENTRIES)('%s有餐要問卻沒帶選擇：回 409，課與餐都沒動', async (entry) => {
+      const { s } = await arrange(entry);
+      const before = await snapshot();
+      const { status, body } = await send(entry, s);
+      expect([status, body.code]).toEqual([409, 'MEALS_CHANGED']);
+      expect(await snapshot()).toBe(before);
     });
 
     it('16 只管 B 校的不能停 A 校的課，預覽也不行', async () => {
