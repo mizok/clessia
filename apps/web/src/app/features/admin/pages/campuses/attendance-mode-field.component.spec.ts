@@ -54,7 +54,15 @@ function setup(state: CampusAttendanceMode) {
     fixture.detectChanges();
   };
   const part = (name: string) => el.querySelector(`[data-part="${name}"]`)?.textContent?.trim();
-  const radios = () => [...el.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+  const radios = () => [...el.querySelectorAll<HTMLInputElement>('input[name="mode-from"]')];
+  /** 表單上的兩個選項；選著的是哪個 */
+  const mode = (value: string) => el.querySelector<HTMLInputElement>(`input[value="${value}"]`)!;
+  const modeNow = () =>
+    el.querySelector<HTMLInputElement>('input[name="campus-mode"]:checked')?.value;
+  const choose = (value: string) => {
+    mode(value).click();
+    fixture.detectChanges();
+  };
   const pick = (i: number) => {
     radios()[i]!.dispatchEvent(new Event('change'));
     fixture.detectChanges();
@@ -72,14 +80,24 @@ function setup(state: CampusAttendanceMode) {
     part,
     radios,
     pick,
+    mode,
+    modeNow,
+    choose,
   };
 }
 
 describe('分校的點名方式（#3492、#3493）', () => {
-  it('現況一行＋一顆「改成另一種」；已預約就寫哪天改成什麼，可以取消', () => {
+  it('兩個附說明的選項、選著的是現況；已預約就寫哪天改成什麼，可以取消', () => {
     const a = setup(PER);
-    expect(a.part('mode-now')).toBe('隨堂點名');
-    expect(a.buttons()).toEqual(['改成日到班']);
+    expect(a.modeNow()).toBe('per_session');
+    expect(a.mode('daily_checkin').closest('label')!.textContent).toContain(
+      '學生到門口刷一次卡，當天的課就都算有來，老師不用一堂一堂點名。',
+    );
+    expect(a.mode('per_session').closest('label')!.textContent).toContain(
+      '每堂課都要點名，由老師或行政來點。',
+    );
+    expect(a.part('mode-scheduled')).toBeUndefined();
+    expect(a.buttons()).toEqual([]);
 
     TestBed.resetTestingModule();
     const b = setup({
@@ -87,18 +105,44 @@ describe('分校的點名方式（#3492、#3493）', () => {
       locked: true,
       scheduled: { mode: 'per_session', from: '2027-01-01' },
     });
-    expect(b.part('mode-now')).toBe('日到班，1/1 起改成隨堂點名');
+    expect(b.modeNow()).toBe('daily_checkin');
+    expect(b.part('mode-scheduled')).toBe('1/1 起會改成隨堂點名。');
     // 本月有紀錄：沒有「現在就改」可按
     expect(b.buttons()).toEqual(['取消預約']);
+    expect(b.mode('per_session').disabled).toBe(true);
+    b.mode('per_session').closest('label')!.click();
+    expect(b.el.querySelector('dialog')!.hasAttribute('open')).toBe(false);
     b.press('取消預約');
     expect(b.cancelAttendanceModeChange).toHaveBeenCalledWith('cp-1', 'per_session');
     expect(b.changed).toHaveBeenCalledTimes(1);
     expect(b.attendanceMode).toHaveBeenCalledTimes(2);
   });
 
+  it('點另一個只開視窗：還沒確認、按取消，選著的都是原本那個；成功重讀後才換', () => {
+    const t = setup(DAILY);
+    const dialog = t.el.querySelector('dialog')!;
+    t.choose('daily_checkin');
+    expect(dialog.hasAttribute('open')).toBe(false);
+
+    t.choose('per_session');
+    expect(dialog.hasAttribute('open')).toBe(true);
+    expect(t.modeNow()).toBe('daily_checkin');
+    t.press('取消');
+    expect(dialog.hasAttribute('open')).toBe(false);
+    expect(t.modeNow()).toBe('daily_checkin');
+    expect(t.changeAttendanceMode).not.toHaveBeenCalled();
+
+    t.mode('per_session').closest('label')!.click(); // 點框裡的字也一樣
+    t.fixture.detectChanges();
+    expect(t.modeNow()).toBe('daily_checkin');
+    t.attendanceMode.mockReturnValueOnce(of({ data: PER }));
+    t.press('現在改成隨堂點名');
+    expect(t.modeNow()).toBe('per_session');
+  });
+
   it('改日到班：有人沒卡就預設下個月，寫幾位；選現在改寫今天幾堂與正在上的課', () => {
     const t = setup({ ...PER, withoutCard: 12, remainingToday: 3 });
-    t.press('改成日到班');
+    t.choose('daily_checkin');
     expect(t.radios().map((r) => r.checked)).toEqual([false, true]);
     expect(t.part('mode-effects')).toContain('還有 12 位學生沒有到班卡');
     expect(t.part('mode-effects')).toContain('1/1 起刷卡');
@@ -117,7 +161,7 @@ describe('分校的點名方式（#3492、#3493）', () => {
 
   it('改隨堂：預設現在；兩個時間都寫「以前缺席扣掉的堂數不變」', () => {
     const t = setup(DAILY);
-    t.press('改成隨堂點名');
+    t.choose('per_session');
     expect(t.radios().map((r) => r.checked)).toEqual([true, false]);
     expect(t.part('mode-effects')).toContain('以前缺席扣掉的堂數不變');
     t.pick(1);
@@ -133,7 +177,7 @@ describe('分校的點名方式（#3492、#3493）', () => {
 
   it('本月有紀錄：不能選現在、寫原因，預設下個月', () => {
     const t = setup({ ...DAILY, locked: true });
-    t.press('改成隨堂點名');
+    t.choose('per_session');
     expect(t.radios().map((r) => [r.disabled, r.checked])).toEqual([
       [true, false],
       [false, true],
@@ -162,7 +206,7 @@ describe('分校的點名方式（#3492、#3493）', () => {
       t.changeAttendanceMode.mockReturnValueOnce(
         throwError(() => ({ status, error: error ? { error } : null })),
       );
-    t.press('改成隨堂點名');
+    t.choose('per_session');
     failed(0);
     t.press('現在改成隨堂點名');
     expect(t.el.querySelector('dialog')!.hasAttribute('open')).toBe(true);
@@ -177,7 +221,7 @@ describe('分校的點名方式（#3492、#3493）', () => {
   it('切換當下的刷卡沒補成：提醒看今天的名單', () => {
     const t = setup(PER);
     t.changeAttendanceMode.mockReturnValueOnce(of({ checkToday: true }));
-    t.press('改成日到班');
+    t.choose('daily_checkin');
     t.press('現在改成日到班');
     expect(t.add).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -192,9 +236,9 @@ describe('分校的點名方式（#3492、#3493）', () => {
     t.attendanceMode.mockReturnValueOnce(throwError(() => new Error('x')));
     t.fixture.componentRef.setInput('campus', { ...CAMPUS, id: 'cp-2' });
     t.fixture.detectChanges();
-    expect(t.part('mode-now')).toBeUndefined();
+    expect(t.modeNow()).toBeUndefined();
     expect(t.part('mode-failed')).toContain('沒有讀到點名方式');
     t.press('重試');
-    expect(t.part('mode-now')).toBe('日到班');
+    expect(t.modeNow()).toBe('daily_checkin');
   });
 });

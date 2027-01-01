@@ -24,10 +24,10 @@ import { AuthService } from '@core/auth.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { ImageUploadFieldComponent } from '@shared/components/image-upload-field/image-upload-field.component';
 import {
-  SelectFieldComponent,
-  type SelectFieldOption,
-} from '@shared/components/select-field/select-field.component';
-import { AttendanceModeFieldComponent } from './attendance-mode-field.component';
+  AttendanceModeFieldComponent,
+  MODE_OPTIONS,
+  MODE_OPTION_CLASS,
+} from './attendance-mode-field.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
@@ -52,7 +52,6 @@ import { leaveOverlay } from '@shared/utils/overlay-enter.util';
     DialogFrameComponent,
     FormsModule,
     ImageUploadFieldComponent,
-    SelectFieldComponent,
   ],
   template: `
     <dialog
@@ -180,20 +179,36 @@ import { leaveOverlay } from '@shared/utils/overlay-enter.util';
                 @if (campus(); as c) {
                   <app-attendance-mode-field [campus]="c" (changed)="outsideChanged = true" />
                 } @else {
-                  <app-select-field
-                    label="點名方式"
-                    labelSize="md"
-                    [required]="true"
-                    [options]="modeOptions"
-                    [value]="attendanceMode()"
-                    (valueChange)="setMode($event)"
-                    [appendTo]="dialog"
-                  />
-                  <!-- 選這個會怎樣（易用性第 5 線，#2991）：兩個都寫，選哪個都看得到另一個的後果 -->
-                  <p class="m-0 mt-1 text-sm text-zinc-600" data-part="mode-help">
-                    日到班：學生在門口刷一次卡，當天所有的課都算到，不逐堂點名。<br />
-                    隨堂點名：每堂課逐一點名，由老師或行政點（看「一般」分頁的「誰負責點名」）。
-                  </p>
+                  <span
+                    class="mb-1 block text-md font-semibold text-zinc-700"
+                    id="campus-new-mode-label"
+                    >點名方式 <span class="text-error-700" aria-hidden="true">*</span></span
+                  >
+                  <div
+                    class="flex flex-col gap-2"
+                    role="radiogroup"
+                    aria-labelledby="campus-new-mode-label"
+                    aria-required="true"
+                  >
+                    @for (opt of modeOptions; track opt.value) {
+                      <label [class]="modeOptionClass">
+                        <input
+                          type="radio"
+                          name="campus-new-mode"
+                          class="m-0 mt-1 flex-none accent-zinc-900"
+                          [value]="opt.value"
+                          [checked]="attendanceMode() === opt.value"
+                          (change)="attendanceMode.set(opt.value)"
+                        />
+                        <span class="min-w-0">
+                          {{ opt.label }}
+                          <small class="block text-sm font-normal text-zinc-700">{{
+                            opt.help
+                          }}</small>
+                        </span>
+                      </label>
+                    }
+                  </div>
                 }
               </div>
             }
@@ -266,10 +281,8 @@ export class CampusFormDialogComponent {
     { label: '啟用', value: true },
     { label: '停用', value: false },
   ] as const;
-  protected readonly modeOptions: SelectFieldOption<AttendanceMode>[] = [
-    { label: '日到班', value: 'daily_checkin' },
-    { label: '隨堂點名', value: 'per_session' },
-  ];
+  protected readonly modeOptions = MODE_OPTIONS;
+  protected readonly modeOptionClass = MODE_OPTION_CLASS;
 
   protected readonly isOpen = signal(false);
   /** null = 新增 */
@@ -330,11 +343,6 @@ export class CampusFormDialogComponent {
   protected onClosed(): void {
     this.isOpen.set(false);
     this.closed.emit(this.saved ?? (this.outsideChanged ? this.campus() : null));
-  }
-
-  /** 必選：清空（null）不收，維持原值 */
-  protected setMode(mode: AttendanceMode | null): void {
-    if (mode) this.attendanceMode.set(mode);
   }
 
   protected photoEndpoint(id: string): string {
