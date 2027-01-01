@@ -381,10 +381,7 @@ const SessionMealPlanSchema = z
     /** 已經開進帳單，這裡不動 */
     billed: z.array(SessionMealSchema),
     /** 之前因為沒課取消、現在又有課的 */
-    restorable: z.array(
-      // `restoreCampusName`＝選訂回的話會訂在哪一校
-      SessionMealSchema.extend({ onLeave: z.boolean(), restoreCampusName: z.string() }),
-    ),
+    restorable: z.array(SessionMealSchema.extend({ onLeave: z.boolean() })),
   })
   .openapi('SessionMealPlan');
 
