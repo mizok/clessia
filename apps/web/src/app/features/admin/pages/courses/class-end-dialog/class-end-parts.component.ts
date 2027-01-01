@@ -156,11 +156,9 @@ export class ClassEndLinesComponent {
       }
       @if (totals().toHandle) {
         <p class="m-0 text-sm text-zinc-700" data-testid="end-many-to-handle">
-          @if (canHandleApplications) {
-            試聽不會自動改期、申請不會自動取消，請到「公開申請」處理。
-          } @else {
-            試聽不會自動改期、申請不會自動取消，請有「學生管理」權限的人到「公開申請」處理。
-          }
+          {{ totals().toHandle }}，請{{
+            canHandleApplications ? '' : '有「學生管理」權限的人'
+          }}到「學務管理」選單的「公開申請」處理。
         </p>
       }
       <p class="m-0 text-sm text-zinc-700" data-testid="end-many-paid">
@@ -222,7 +220,13 @@ export class ClassEndTotalsComponent {
     return {
       paid: list.reduce((n, x) => n + x.paidAfterCount, 0),
       missed: list.some((x) => x.missedDates.length > 0),
-      toHandle: list.some((x) => x.trials.length + x.requestCount > 0),
+      // 有什麼寫什麼（#3619）：沒有人試聽就不提試聽
+      toHandle: [
+        list.some((x) => x.trials.length > 0) && '試聽不會自動改期',
+        list.some((x) => x.requestCount > 0) && '申請不會自動取消',
+      ]
+        .filter(Boolean)
+        .join('、'),
     };
   });
 }
@@ -235,7 +239,8 @@ export class ClassEndTotalsComponent {
   template: `
     <section class="flex flex-col gap-2" data-testid="end-many-classes">
       <h3 class="m-0 text-md font-semibold text-zinc-700">
-        一共取消 {{ sessions() }} 堂課、結束 {{ ending() }} 筆報名
+        {{ sessions() > 0 ? '一共取消 ' + sessions() + ' 堂課、結束' : '沒有課要取消，一共結束' }}
+        {{ ending() }} 筆報名
       </h3>
       <p class="m-0 text-sm text-zinc-600">今天還沒開始的課也會取消；已經開始或上過的不動。</p>
       <ul class="m-0 flex list-none flex-col gap-2 p-0">
@@ -244,7 +249,10 @@ export class ClassEndTotalsComponent {
             <div class="flex flex-wrap items-baseline justify-between gap-x-3">
               <span class="text-base font-semibold text-zinc-900">{{ c.className }}</span>
               <span class="text-sm text-zinc-600 tabular-nums"
-                >取消 {{ c.sessionCount }} 堂・{{ c.endingCount }} 位學生</span
+                >{{ c.sessionCount > 0 ? '取消 ' + c.sessionCount + ' 堂' : '沒有課要取消' }}・{{
+                  c.endingCount
+                }}
+                位學生</span
               >
             </div>
             @if (c.endDate < data().endDate) {

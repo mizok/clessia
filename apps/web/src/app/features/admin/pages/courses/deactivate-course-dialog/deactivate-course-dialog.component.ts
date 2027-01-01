@@ -156,9 +156,9 @@ export class DeactivateCourseDialogComponent {
   protected readonly undo = computed(() => {
     const back = '取消的課、餐和結束的報名';
     if (this.mode() === 'end_classes' && this.openClasses().length > 0)
-      return `之後可以再啟用課程，但班不會跟著恢復，${back}也不會自動回來。`;
+      return `之後可以再啟用課程，但班不會跟著恢復，${back}也不會自動回來，要自己恢復開班、改結束日、把取消的課恢復上課、加人。`;
     return this.openClasses().some((c) => !c.endDate)
-      ? `之後可以再啟用課程，但${back}不會自動回來。`
+      ? `之後可以再啟用課程，但${back}不會自動回來，要自己改結束日、把取消的課恢復上課、加人。`
       : '之後可以再啟用課程。';
   });
 
