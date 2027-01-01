@@ -282,6 +282,7 @@ run('#3471 補課名單：各呼叫端', () => {
     await q('update sessions set makeup_for_session_id = null where org_id = $1', [ctx.orgId]);
     for (const t of [
       'class_logs',
+      'session_waivers',
       'sessions',
       'events',
       'enrollments',
