@@ -162,7 +162,7 @@ export function whyNot(
     })),
     ...one(named('refunded'), '不用補，這堂已經退錢了。'),
     ...one(named('not_enrolled_then'), '不用補，停課以後才報名。'),
-    ...one([...named('suspended_then'), ...suspended], '那天停權中。'),
+    ...one([...named('suspended_then'), ...suspended], '那天停權中，這次沒有排進來。'),
   ];
 }
 

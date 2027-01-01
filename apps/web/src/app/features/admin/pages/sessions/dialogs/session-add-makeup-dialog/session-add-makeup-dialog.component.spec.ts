@@ -214,7 +214,7 @@ describe('SessionAddMakeupDialogComponent（#1314 S7）', () => {
         '小明的堂數用完了，這次沒有排進來。要來補課的話，請他先續買，再按「加進來」。',
         '小華、小婷不用補，這堂已經退錢了。',
         '小新不用補，停課以後才報名。',
-        '小美、小強那天停權中。',
+        '小美、小強那天停權中，這次沒有排進來。',
       ]);
       expect(why.map((x) => !!x.querySelector('button'))).toEqual([true, false, false, false]);
       expect(text('roster-effects')).toEqual([

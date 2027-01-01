@@ -37,7 +37,10 @@
         data-testid="makeup-unlink"
       >
         <p id="makeup-unlink-note" class="m-0 min-w-0 flex-1 text-sm text-zinc-700">
-          按下去以後，這堂就不算補 {{ madeUp() }} 的課了。來上課的名單不會變，也不會通知家長。
+          按「不算補課」以後，這堂就不算補 {{ madeUp() }} 的課了，{{
+            madeUp()
+          }}
+          會回到<strong>「停課沒補課」</strong>。來上課的名單不會變，也不會通知家長。
         </p>
         <button
           type="button"

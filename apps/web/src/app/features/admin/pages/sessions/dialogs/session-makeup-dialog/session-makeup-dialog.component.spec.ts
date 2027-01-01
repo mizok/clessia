@@ -223,6 +223,7 @@ describe('SessionMakeupDialogComponent', () => {
     it('名單只有出席的；沒來的寫到哪裡處理，漏點的可以加進來', () => {
       const f = open([kid('hua', '小華', came), kid('ming', '小明', absent)]);
       expect(listed(f)).toEqual(['小華']);
+      expect(f.nativeElement.textContent).toContain('這堂算補課的學生（1 位）');
       expect(lines(f)).toEqual(['名單上有 1 位的家長會收到通知，知道這堂算補課，不用再來一次。']);
       expect(why(f)).toEqual(['小明沒有來，所以還沒有補到課。之後請到「停課沒補課」處理。']);
       move(f, '小明');
@@ -469,7 +470,9 @@ describe('SessionMakeupDialogComponent', () => {
         (f.nativeElement as HTMLElement)
           .querySelector('[data-testid="makeup-unlink"] p')!
           .textContent!.trim(),
-      ).toBe('按下去以後，這堂就不算補 8/28 的課了。來上課的名單不會變，也不會通知家長。');
+      ).toBe(
+        '按「不算補課」以後，這堂就不算補 8/28 的課了，8/28 會回到「停課沒補課」。來上課的名單不會變，也不會通知家長。',
+      );
     });
 
     // 上完了還沒點名的，選單一樣給得到這個視窗

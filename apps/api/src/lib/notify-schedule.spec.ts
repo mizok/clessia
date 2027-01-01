@@ -807,15 +807,16 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
             .map((n) => (n['payload'] as { body: string }).body.includes('不能來的話，'));
         expect(new Set([...bodies('parent'), ...bodies('student')])).toEqual(new Set([has]));
         expect(bodies('student')).toHaveLength(1);
-        const done = db
-          .rows('notifications')
-          .filter((n) =>
-            (n['payload'] as { body: string }).body.endsWith('。這堂算補課，不用再來一次。'),
-          )
-          .map((n) => n['role']);
-        expect(new Set(done)).toEqual(
-          new Set(change_type === 'makeup' && !has ? ['parent', 'student'] : []),
-        );
+        const told = (role: string) =>
+          db
+            .rows('notifications')
+            .filter((n) => n['role'] === role)
+            .map((n) => n['payload'] as { title: string; body: string });
+        if (change_type === 'makeup' && !has) {
+          const body = '10/27 上的數學 A 班算補課，不用再來一次。';
+          expect(told('student')).toMatchObject([{ title: '數學 A 班 10/27 算補課', body }]);
+          expect(told('parent').every((n) => n.body.endsWith(` ${body}`))).toBe(true);
+        }
         expect(new Set(bodies('teacher'))).toEqual(new Set([false]));
       },
     );

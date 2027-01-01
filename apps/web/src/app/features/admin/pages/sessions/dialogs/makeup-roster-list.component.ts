@@ -43,7 +43,7 @@ const NOTE: Record<MakeupNote, string> = {
           tabindex="-1"
           class="m-0 mb-2 text-base font-semibold text-zinc-900 outline-none"
         >
-          要來補課的學生（{{ on().length }} 位）
+          {{ afterClass() ? '這堂算補課的學生' : '要來補課的學生' }}（{{ on().length }} 位）
         </p>
         @if (on().length > 0) {
           <ul
