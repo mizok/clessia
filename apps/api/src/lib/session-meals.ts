@@ -145,8 +145,53 @@ export async function planSessionMeals(
   const moved = input.changes.filter((c) => c.from?.date !== c.to?.date);
   if (moved.length === 0) return { cancellable: [], billed: [], restorable: [] };
 
+  return planMeals(
+    db,
+    { orgId, today },
+    { people: ROSTER, lost: slotsJson(moved, 'from'), gained: slotsJson(moved, 'to') },
+  );
+}
+
+/** 某個人哪幾天在哪一校少了課：試聽拿掉時用（#3765），那時名單上已經沒有他 */
+export interface LostDay {
+  readonly studentId: string;
+  readonly date: string;
+  readonly campusId: string;
+  readonly classId: string;
+}
+
+const TRIAL_PEOPLE = `
+  people as (
+    select j.student_id, j.day, j.campus_id, true as trial_only, (array_agg(j.class_id))[1] as class_id
+      from jsonb_to_recordset($2::jsonb) as j(student_id uuid, day date, campus_id uuid, class_id uuid)
+     group by j.student_id, j.day, j.campus_id
+  )`;
+
+/** 試聽拿掉之後、同一筆交易裡叫：那幾天在那校沒有課了的便當 */
+export function planLostTrialMeals(
+  db: Queryable,
+  input: {
+    readonly orgId: string;
+    readonly today: string;
+    readonly lost: readonly LostDay[];
+  },
+): Promise<SessionMealPlan> {
+  const lost = input.lost.map((d) => ({
+    student_id: d.studentId,
+    day: d.date,
+    campus_id: d.campusId,
+    class_id: d.classId,
+  }));
+  return planMeals(db, input, { people: TRIAL_PEOPLE, lost: JSON.stringify(lost), gained: '[]' });
+}
+
+async function planMeals(
+  db: Queryable,
+  { orgId, today }: { readonly orgId: string; readonly today: string },
+  from: { readonly people: string; readonly lost: string; readonly gained: string },
+): Promise<SessionMealPlan> {
   const { rows: lost } = await db.query(
-    `with ${ROSTER}
+    `with ${from.people}
      select ${COLUMNS}, m.invoice_item_id is not null as billed, ${elsewhereNamesSql(AFTER)} as elsewhere
        from people p
        join public.meal_records m on m.org_id = $1::uuid and m.student_id = p.student_id
@@ -158,10 +203,10 @@ export async function planSessionMeals(
           leavingCampuses: 'select p.campus_id',
         })}
       order by m.meal_date, st.name, m.id`,
-    [orgId, slotsJson(moved, 'from'), today],
+    [orgId, from.lost, today],
   );
   const { rows: gained } = await db.query(
-    `with ${ROSTER}
+    `with ${from.people}
      select ${COLUMNS}
        from people p
        join public.meal_records m on m.org_id = $1::uuid and m.student_id = p.student_id
@@ -170,7 +215,7 @@ export async function planSessionMeals(
       -- 沒有批號的是行政自己取消的，不問
       where not m.ordered and m.cancelled_batch_id is not null and m.meal_date >= $3::date
       order by m.meal_date, st.name, m.id`,
-    [orgId, slotsJson(moved, 'to'), today],
+    [orgId, from.gained, today],
   );
 
   const meals = lost as Array<MealRow & { billed: boolean; elsewhere: string[] }>;

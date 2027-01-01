@@ -2,8 +2,12 @@
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { withTx } from '../lib/pg-tx';
+import { commitRefundInTx } from '../lib/refunds';
+import { MealsChangedError } from '../lib/session-meals';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { scheduleTrial, unscheduleTrial, trialItemNote } from '../lib/trial-schedule';
+import { voidInvoice } from '../lib/void-invoice';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
@@ -153,6 +157,7 @@ run('安排試聽對真 DB', () => {
         );
         for (const t of [
           'payment_records',
+          'meal_records',
           'trial_requests',
           'invoices',
           'enrollments',
@@ -366,6 +371,7 @@ run('安排試聽對真 DB', () => {
       previousStatus: 'scheduled',
       voidedInvoiceId: s.invoiceId,
       enrolled: false,
+      meals: { cancellable: [], billed: [], restorable: [] },
     });
     expect(await stateOf(req)).toEqual(
       status === 'pending'
@@ -396,6 +402,233 @@ run('安排試聽對真 DB', () => {
       previousStatus: 'pending',
       voidedInvoiceId: null,
       enrolled: false,
+      meals: { cancellable: [], billed: [], restorable: [] },
+    });
+  });
+
+  describe('試聽拿掉，那天的便當要問（#3765）', () => {
+    const NONE = { cancellable: [], billed: [], restorable: [] };
+    const studentOf = async (req: string) =>
+      (
+        await q<{ student_id: string }>('SELECT student_id FROM trial_requests WHERE id = $1', [
+          req,
+        ])
+      )[0]!.student_id;
+    const meal = (student: string, n: number, where = campus, itemId: string | null = null) =>
+      one(
+        `INSERT INTO meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id)
+         VALUES ($1, $2, $3, $4, 80, $5)`,
+        [orgId, where, student, addDays(today, n), itemId],
+      );
+    const mealOf = async (id: string) =>
+      (
+        await q('SELECT ordered, cancelled_batch_id AS batch FROM meal_records WHERE id = $1', [id])
+      )[0];
+    const drop = (requestId: string, extra: Partial<Parameters<typeof unscheduleTrial>[1]> = {}) =>
+      unscheduleTrial(pool, {
+        orgId,
+        userId,
+        requestId,
+        scope: null,
+        status: 'cancelled',
+        ...extra,
+      });
+    /** 排好 d1、d3 兩堂 */
+    const arranged = async () => {
+      const req = await request();
+      const s = await scheduleTrial(pool, input(req));
+      if (s.status !== 'done') throw new Error(s.status);
+      return { req, student: await studentOf(req), invoiceId: s.invoiceId };
+    };
+    const choose = (cancel: string[], keep: string[] = []) => ({
+      cancel,
+      keep,
+      restore: [],
+      drop: [],
+    });
+
+    it.each(['pending', 'cancelled'] as const)(
+      '%s：列出那幾天訂的；預覽什麼都不寫；選取消的取消、選照留的不動',
+      async (status) => {
+        const { req, student, invoiceId } = await arranged();
+        const [first, second] = [await meal(student, 1), await meal(student, 3)];
+        const untouched = await meal(student, 4);
+        const before = await stateOf(req);
+        const row = { studentId: student, classId: klass, trialOnly: true, campusName: '分校' };
+        const listed = {
+          ...NONE,
+          cancellable: [
+            { ...row, mealId: first, date: addDays(today, 1) },
+            { ...row, mealId: second, date: addDays(today, 3) },
+          ],
+        };
+        expect(await drop(req, { status, preview: true })).toMatchObject({
+          status: 'done',
+          meals: listed,
+        });
+        expect(await stateOf(req)).toEqual(before);
+        expect(
+          await q('SELECT voided_at FROM invoices WHERE id = $1 AND voided_at IS NULL', [
+            invoiceId,
+          ]),
+        ).toHaveLength(1);
+
+        const batchId = crypto.randomUUID();
+        expect(
+          await drop(req, { status, batchId, mealChoice: choose([first], [second]) }),
+        ).toMatchObject({ status: 'done', meals: listed });
+        expect((await stateOf(req)).sessions).toEqual([]);
+        expect(await mealOf(first)).toEqual({ ordered: false, batch: batchId });
+        expect(await mealOf(second)).toEqual({ ordered: true, batch: null });
+        expect(await mealOf(untouched)).toEqual({ ordered: true, batch: null });
+      },
+    );
+
+    it('有便當沒選、或選的跟現在的不一樣：整筆不動', async () => {
+      const { req, student } = await arranged();
+      const id = await meal(student, 1);
+      const before = await stateOf(req);
+      for (const mealChoice of [undefined, choose([]), choose([id, crypto.randomUUID()])]) {
+        await expect(drop(req, { mealChoice })).rejects.toBeInstanceOf(MealsChangedError);
+      }
+      expect(await stateOf(req)).toEqual(before);
+      expect(await mealOf(id)).toEqual({ ordered: true, batch: null });
+    });
+
+    it('改試聽日期：原本那天問要不要取消；新的那天只問之前因為沒課取消的，沒訂過的、兩天都有的不問', async () => {
+      const { req, student } = await arranged();
+      const [old, same] = [await meal(student, 1), await meal(student, 3)];
+      const back = await meal(student, 5);
+      await q('UPDATE meal_records SET ordered = false, cancelled_batch_id = $2 WHERE id = $1', [
+        back,
+        crypto.randomUUID(),
+      ]);
+      const move = input(req, { sessionIds: [se['d3']!, se['d5']!] });
+      const before = await stateOf(req);
+      const invoices = await invoiceCount();
+      const listed = {
+        cancellable: [{ mealId: old, date: addDays(today, 1) }],
+        billed: [],
+        restorable: [{ mealId: back, date: addDays(today, 5) }],
+      };
+      expect(await scheduleTrial(pool, { ...move, preview: true })).toMatchObject({
+        status: 'done',
+        meals: listed,
+      });
+      await expect(scheduleTrial(pool, move)).rejects.toBeInstanceOf(MealsChangedError);
+      expect(await stateOf(req)).toEqual(before);
+      expect(await invoiceCount()).toBe(invoices);
+
+      const batchId = crypto.randomUUID();
+      expect(
+        await scheduleTrial(pool, {
+          ...move,
+          batchId,
+          mealChoice: { cancel: [old], keep: [], restore: [back], drop: [] },
+        }),
+      ).toMatchObject({ status: 'done', meals: listed });
+      expect((await stateOf(req)).sessions).toEqual([se['d3']!, se['d5']!].sort());
+      expect(await mealOf(old)).toEqual({ ordered: false, batch: batchId });
+      expect(await mealOf(same)).toEqual({ ordered: true, batch: null });
+      expect(await mealOf(back)).toEqual({ ordered: true, batch: null });
+    });
+
+    it('同班別人的便當不列，硬塞進來整筆不動；分校管不到的人預覽也跟不存在一樣', async () => {
+      const { req, student } = await arranged();
+      const mine = await meal(student, 1);
+      const mate = (await arranged()).student;
+      const enrolled = await studentOf(await request());
+      await q(
+        `INSERT INTO enrollments (org_id, student_id, class_id, status, billing_mode, agreed_amount, effective_from)
+         VALUES ($1, $2, $3, 'active', 'monthly', 3000, $4)`,
+        [orgId, enrolled, klass, addDays(today, -30)],
+      );
+      const others = [await meal(mate, 1), await meal(enrolled, 1)];
+      const out = await drop(req, { preview: true });
+      if (out.status !== 'done') throw new Error(out.status);
+      expect(out.meals.cancellable.map((m) => m.mealId)).toEqual([mine]);
+
+      const before = await stateOf(req);
+      for (const other of others) {
+        for (const mealChoice of [choose([other]), choose([mine, other])]) {
+          await expect(drop(req, { mealChoice })).rejects.toBeInstanceOf(MealsChangedError);
+        }
+        expect(await mealOf(other)).toEqual({ ordered: true, batch: null });
+      }
+      expect(await stateOf(req)).toEqual(before);
+      for (const extra of [{ preview: true }, { mealChoice: choose([mine]) }]) {
+        expect(await drop(req, { ...extra, scope: [] })).toEqual({ status: 'not-found' });
+      }
+      expect(await mealOf(mine)).toEqual({ ordered: true, batch: null });
+    });
+
+    it('退回待處理再排回同一天：之前取消的問要不要訂回', async () => {
+      const { req, student } = await arranged();
+      const id = await meal(student, 1);
+      await drop(req, { status: 'pending', mealChoice: choose([id]) });
+      expect(await mealOf(id)).toMatchObject({ ordered: false });
+      expect(await scheduleTrial(pool, { ...input(req), preview: true })).toMatchObject({
+        meals: { cancellable: [], billed: [], restorable: [{ mealId: id, trialOnly: true }] },
+      });
+      const mealChoice = { cancel: [], keep: [], restore: [id], drop: [] };
+      expect((await scheduleTrial(pool, { ...input(req), mealChoice })).status).toBe('done');
+      expect(await mealOf(id)).toEqual({ ordered: true, batch: null });
+    });
+
+    it('同一天只換時間：便當不問，之前選過不要的也不再問', async () => {
+      const { req, student } = await arranged();
+      await meal(student, 1);
+      const cancelled = await meal(student, 3);
+      await q('UPDATE meal_records SET ordered = false, cancelled_batch_id = $2 WHERE id = $1', [
+        cancelled,
+        crypto.randomUUID(),
+      ]);
+      const later = async (k: number) =>
+        one(
+          `INSERT INTO sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+           VALUES ($1, $2, $3, '19:30', '21:00', 'scheduled', 'unassigned')`,
+          [orgId, klass, addDays(today, k)],
+        );
+      expect(
+        await scheduleTrial(pool, input(req, { sessionIds: [await later(1), await later(3)] })),
+      ).toMatchObject({ status: 'done', meals: NONE });
+    });
+
+    it('不列：訂在別校的、那天在這校還有別的課的、試聽那堂早就停課的；已經開進帳單的只列名字', async () => {
+      const { req, student } = await arranged();
+      const far = await one(`INSERT INTO campuses (org_id, name) VALUES ($1, $2)`, [
+        orgId,
+        `別校${n}`,
+      ]);
+      await meal(student, 1, far);
+      await meal(student, 3);
+      await q(
+        `INSERT INTO enrollments (org_id, student_id, class_id, status, billing_mode, agreed_amount, effective_from)
+         VALUES ($1, $2, $3, 'active', 'monthly', 3000, $4)`,
+        [orgId, student, otherClass, addDays(today, -30)],
+      );
+      await session(otherClass, addDays(today, 3));
+      expect(await drop(req, { preview: true })).toMatchObject({ meals: NONE });
+      expect((await drop(req)).status).toBe('done');
+
+      const stopped = await session(klass, addDays(today, 6));
+      const again = await request();
+      await scheduleTrial(pool, input(again, { sessionIds: [stopped, se['d5']!] }));
+      await q(`UPDATE sessions SET status = 'cancelled' WHERE id = $1`, [stopped]);
+      const other = await studentOf(again);
+      await meal(other, 6);
+      const inv = await one(
+        'INSERT INTO invoices (org_id, campus_id, student_id) VALUES ($1, $2, $3)',
+        [orgId, campus, other],
+      );
+      const item = await one(
+        `INSERT INTO invoice_items (invoice_id, type, amount) VALUES ($1, 'meal', 80)`,
+        [inv],
+      );
+      const billed = await meal(other, 5, campus, item);
+      const out = await drop(again);
+      expect(out).toMatchObject({ meals: { ...NONE, billed: [{ mealId: billed }] } });
+      expect(await mealOf(billed)).toEqual({ ordered: true, batch: null });
     });
   });
 
@@ -482,5 +715,49 @@ run('安排試聽對真 DB', () => {
       [s.invoiceId],
     );
     expect(inv!.voided_at).toBeNull();
+  });
+
+  // 現況（2304 01-01 請實測）：照畫面說的先退款，還是取消不了；帳單也作廢了一樣
+  it('收過錢的試聽：用帳單的退費全額退掉、再作廢帳單，取消試聽還是 paid', async () => {
+    const req = await request();
+    const s = await scheduleTrial(pool, input(req, { fee: 300 }));
+    if (s.status !== 'done') throw new Error(s.status);
+    await q(
+      `INSERT INTO payment_records (org_id, invoice_id, kind, amount, method) VALUES ($1, $2, 'payment', 300, 'cash')`,
+      [orgId, s.invoiceId],
+    );
+    const cancel = () =>
+      unscheduleTrial(pool, { orgId, userId, requestId: req, scope: null, status: 'cancelled' });
+    expect(await cancel()).toEqual({ status: 'paid' });
+
+    const refund = await withTx(pool, (db) =>
+      commitRefundInTx(db, {
+        orgId,
+        userId,
+        invoiceId: s.invoiceId,
+        request: { reason: 'mistake' },
+        method: 'cash',
+        paidAt: today,
+        note: '不來試聽了',
+        today,
+        now: new Date(),
+        expected: { total: 300, netPaid: 300 },
+      }),
+    );
+    expect(refund).toMatchObject({ status: 'done', plan: { refund: 300 } });
+    expect(await cancel()).toEqual({ status: 'paid' });
+
+    expect(
+      await voidInvoice(pool, {
+        orgId,
+        userId,
+        invoiceId: s.invoiceId,
+        reason: '不來試聽了',
+        today,
+        choice: null,
+      }),
+    ).toMatchObject({ status: 'done' });
+    expect(await cancel()).toEqual({ status: 'paid' });
+    expect(await stateOf(req)).toMatchObject({ status: 'scheduled' });
   });
 });
