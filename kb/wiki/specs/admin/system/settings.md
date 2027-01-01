@@ -3,7 +3,7 @@ title: 系統設定
 summary: 全域系統參數設定。
 category: spec
 status: active
-updated: 2026-12-31
+updated: 2027-01-01
 tags: [specs, admin, system, settings]
 ---
 
@@ -69,8 +69,8 @@ tags: [specs, admin, system, settings]
   見 [[architecture/web-push]]。
 - **連續請假提醒**（#1732，原名「連續請假可不收費」，12-11 改名：行為只是提醒、不改帳單）：學生連續請假滿 N 個上課日，提醒有 `manage_finance` 的管理員，由行政手動調帳單或堂數；
   系統不改任何金額。只有 `manage_finance` 看得到、改得了。見 [[specs/admin/finance/leave-streak-waiver]]。
-- **收據上的退費規定**（#3506）：多行文字，最多 2,000 字，整間機構一份。留白就印準則的標準文字，欄位下看得到現在印的那段、可〔帶入標準文字來改〕。
-  改了之後新收的錢印新的，補印以前的收據印收款當時的（[[rules/billing-rules]]）；存好提示班內公告要一起換。
+- **收據上的退費規定**（#3506）：多行文字，最多 2,000 字，整間機構一份。沒填過的格子裡直接放準則的標準文字；沒改就存或清空再存都算沒填，準則修法時跟著換。跟標準文字不一樣時才有〔改回標準文字〕，按了只換格子裡的字、還要再存。
+  改了之後新收的錢印新的，補印以前的收據印收款當時的（[[rules/billing-rules]]）；規定真的變了，存好才提示班內公告要一起換。
 - **家長付款帳戶資訊**（#1073）：多行文字，家長待付款帳單看得到；分校可在分校設定覆寫。
   只有「財務管理」（`manage_finance`）看得到、改得了。見 [[architecture/payment-info]]。
 

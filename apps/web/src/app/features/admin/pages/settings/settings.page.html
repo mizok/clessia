@@ -384,35 +384,29 @@
                 id="settings-refund-terms-help"
                 class="m-0 mb-4 text-sm leading-relaxed text-zinc-500"
               >
-                印在每張收據最下面。留白就印教育部準則的標準文字。所在縣市有自己的規定，請改成縣市的；寫得比準則或縣市規定差，退費時還是要照規定退。
+                這段會印在每張收據的最下面。已經幫您放好教育部的標準文字，不用改的話就不用動。您的縣市如果有自己的規定，請改成縣市的。寫得比政府規定差的話，退費時還是要照政府的規定。
               </p>
               <textarea
                 pTextarea
-                class="settings-page__textarea w-full resize-y"
-                rows="8"
+                class="settings-page__textarea field-sizing-content w-full resize-y"
+                rows="18"
                 maxlength="2000"
                 aria-labelledby="settings-refund-terms-title"
                 aria-describedby="settings-refund-terms-help"
                 [(ngModel)]="refundTermsValue"
               ></textarea>
-              @if (!refundTermsValue.trim()) {
-                <div
-                  class="mt-2 text-sm leading-relaxed text-zinc-600"
-                  data-part="refund-terms-default"
-                >
-                  <p class="m-0 font-semibold">留白會印這段標準文字：</p>
-                  <p class="m-0 whitespace-pre-line">{{ settings()?.refundTermsDefault }}</p>
-                  <p-button
-                    styleClass="mt-1"
-                    label="帶入標準文字來改"
-                    severity="secondary"
-                    [text]="true"
-                    (onClick)="refundTermsValue = settings()?.refundTermsDefault ?? ''"
-                  />
-                </div>
+              @if (refundTermsChanged()) {
+                <p-button
+                  styleClass="mt-1"
+                  label="改回標準文字"
+                  size="small"
+                  severity="secondary"
+                  [text]="true"
+                  (onClick)="refundTermsValue = settings()?.refundTermsDefault ?? ''"
+                />
               }
               <p class="mt-3 mb-0 text-sm leading-relaxed text-zinc-500">
-                改了之後，新收的錢印新規定；以前的收據補印，還是印收款當時的。已經簽約的學生，退費仍照簽約時的規定。
+                改好以後，新收的錢會印新的規定。以前的收據補印時，還是印收款當時的。已經簽約的學生，退費仍照簽約時的規定。
               </p>
               <div class="mt-3 flex">
                 <p-button

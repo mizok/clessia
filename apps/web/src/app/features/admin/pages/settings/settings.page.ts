@@ -112,7 +112,7 @@ export class SettingsPage implements OnInit {
   protected paymentInfoValue = '';
   protected readonly savingPaymentInfo = signal(false);
 
-  /** 收據上的退費規定（#3506）。只在回應帶了這個 key（有財務權限）時畫；留白＝印標準文字 */
+  /** 收據上的退費規定（#3506）。只在回應帶了這個 key（有財務權限）時畫；沒填過就直接放標準文字，沒改存了仍是沒填 */
   protected refundTermsValue = '';
   protected readonly savingRefundTerms = signal(false);
 
@@ -207,7 +207,7 @@ export class SettingsPage implements OnInit {
         this.attendanceResponsibleValue = s.attendanceResponsible;
         this.attendanceRetroactiveDaysValue = s.attendanceRetroactiveDays;
         this.paymentInfoValue = s.paymentInfo ?? '';
-        this.refundTermsValue = s.refundTerms ?? '';
+        this.refundTermsValue = s.refundTerms ?? s.refundTermsDefault ?? '';
         this.billingReminderDaysValue = s.billingReminderDays ?? 14;
         this.leaveWaiverDaysValue = s.leaveWaiverDays ?? 3;
         this.prorationBasisValue = s.prorationBasis ?? 'sessions';
@@ -409,18 +409,26 @@ export class SettingsPage implements OnInit {
       });
   }
 
-  /** #3506：每存一次多一版，清空＝印標準文字 */
+  protected refundTermsChanged(): boolean {
+    return this.refundTermsValue.trim() !== (this.settings()?.refundTermsDefault ?? '').trim();
+  }
+
+  /** #3506：規定有變才多一版；清空或跟標準文字一樣＝沒填，存好格子裡放回標準文字 */
   protected saveRefundTerms(): void {
+    const before = this.settings()?.refundTerms;
     this.savingRefundTerms.set(true);
     this.orgSettingsService.updateSettings({ refundTerms: this.refundTermsValue }).subscribe({
       next: (s) => {
         this.settings.set(s);
-        this.refundTermsValue = s.refundTerms ?? '';
+        this.refundTermsValue = s.refundTerms ?? s.refundTermsDefault ?? '';
         this.savingRefundTerms.set(false);
         this.messageService.add({
           severity: 'success',
           summary: '已儲存',
-          detail: '之後收的錢，收據印新的規定。班內的公告也要一起換',
+          // 沒有真的改到就不叫人換公告
+          ...(s.refundTerms !== before && {
+            detail: '之後收的錢，收據印新的規定。班內的公告也要一起換',
+          }),
           life: 8000,
         });
       },

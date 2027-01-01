@@ -452,30 +452,71 @@ describe('SettingsPage', () => {
     expect(bodyText()).not.toContain('家長付款帳戶資訊');
   });
 
-  it('退費規定（#3506）：留白時看得到現在印的標準文字、可以帶進來改；儲存只送 refundTerms', async () => {
-    orgSettingsServiceMock.getSettings.mockReturnValue(
-      of({ ...DAILY_CHECKIN, refundTerms: null, refundTermsDefault: '1. 標準文字' }),
-    );
-    orgSettingsServiceMock.updateSettings.mockReturnValue(
-      of({ ...DAILY_CHECKIN, refundTerms: '自己的規定', refundTermsDefault: '1. 標準文字' }),
-    );
-    await setup();
-    const el = fixture.nativeElement as HTMLElement;
-    const part = () => el.querySelector('[data-part="refund-terms"]')!;
-    expect(part().querySelector('[data-part="refund-terms-default"]')?.textContent).toContain(
-      '1. 標準文字',
-    );
-    [...part().querySelectorAll('button')]
-      .find((b) => b.textContent?.includes('帶入標準文字'))!
-      .click();
-    fixture.detectChanges();
-    expect(component['refundTermsValue']).toBe('1. 標準文字');
-    expect(part().querySelector('[data-part="refund-terms-default"]')).toBeNull();
+  describe('退費規定（#3506）', () => {
+    const STANDARD = '1. 標準文字';
+    const terms = (refundTerms: string | null) =>
+      of({ ...DAILY_CHECKIN, refundTerms, refundTermsDefault: STANDARD });
+    const part = () =>
+      (fixture.nativeElement as HTMLElement).querySelector('[data-part="refund-terms"]')!;
+    const box = () => part().querySelector('textarea')!;
+    const button = (label: string) =>
+      [...part().querySelectorAll('button')].find((b) => b.textContent?.includes(label));
+    const settle = async () => {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+    const write = async (value: string) => {
+      box().value = value;
+      box().dispatchEvent(new Event('input'));
+      await settle();
+    };
+    const open = async (saved: string | null) => {
+      orgSettingsServiceMock.getSettings.mockReturnValue(terms(saved));
+      await setup();
+      await settle();
+      orgSettingsServiceMock.updateSettings.mockClear();
+    };
 
-    component['refundTermsValue'] = '自己的規定';
-    [...part().querySelectorAll('button')].find((b) => b.textContent?.includes('儲存'))!.click();
-    expect(orgSettingsServiceMock.updateSettings).toHaveBeenCalledWith({
-      refundTerms: '自己的規定',
+    it('沒填過：格子裡就是標準文字，沒有「改回標準文字」；沒改就存，仍是沒填，也不叫人換公告', async () => {
+      await open(null);
+      expect(box().value).toBe(STANDARD);
+      expect(button('改回標準文字')).toBeUndefined();
+      orgSettingsServiceMock.updateSettings.mockReturnValue(terms(null));
+      const toast = vi.spyOn(component['messageService'], 'add');
+      button('儲存')!.click();
+      await settle();
+      expect(orgSettingsServiceMock.updateSettings).toHaveBeenCalledWith({ refundTerms: STANDARD });
+      expect(box().value).toBe(STANDARD);
+      expect(toast.mock.calls.at(-1)![0].detail).toBeUndefined();
+    });
+
+    it('整格清空再存：放回標準文字，不留空白', async () => {
+      await open('自己的規定');
+      await write('');
+      orgSettingsServiceMock.updateSettings.mockReturnValue(terms(null));
+      button('儲存')!.click();
+      await settle();
+      expect(orgSettingsServiceMock.updateSettings).toHaveBeenCalledWith({ refundTerms: '' });
+      expect(box().value).toBe(STANDARD);
+    });
+
+    it('改過才有「改回標準文字」，按了只換格子裡的字；存了新規定才提醒換公告', async () => {
+      await open(null);
+      await write('自己的規定');
+      button('改回標準文字')!.click();
+      await settle();
+      expect(box().value).toBe(STANDARD);
+      expect(button('改回標準文字')).toBeUndefined();
+      expect(orgSettingsServiceMock.updateSettings).not.toHaveBeenCalled();
+
+      await write('自己的規定');
+      orgSettingsServiceMock.updateSettings.mockReturnValue(terms('自己的規定'));
+      const toast = vi.spyOn(component['messageService'], 'add');
+      button('儲存')!.click();
+      await settle();
+      expect(box().value).toBe('自己的規定');
+      expect(toast.mock.calls.at(-1)![0].detail).toContain('公告也要一起換');
     });
   });
 
