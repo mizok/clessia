@@ -8,6 +8,7 @@ import {
   billableCounts,
   billableSessions,
   countableRows,
+  forStudent,
   payableSessions,
   type BillableSessions,
 } from './period-sessions';
@@ -48,6 +49,17 @@ export interface ShortBill {
   readonly recharged: boolean;
   /** 現在停權中：先不催，等他回來 */
   readonly suspended: boolean;
+  /** 按堂：這次講的那段裡，目前停課、沒有他的補課的堂。按天的、沒有的是 null */
+  readonly stopped: Stopped | null;
+}
+
+interface Stopped {
+  readonly dates: readonly string[];
+  readonly count: number;
+  /** 後面要收的全都停課 */
+  readonly all: boolean;
+  /** false＝往後改、仍然提早走：停課的本來就不收 */
+  readonly owed: boolean;
 }
 
 interface Period {
@@ -104,6 +116,12 @@ const periodOf = (
         label: r.period_name!,
         range: { start: r.period_start!, end: r.period_end! },
       };
+
+/** 跟哪一刻開的帳單比、停課沒補的堂怎麼算 */
+interface Billed {
+  readonly at: string;
+  readonly cancelled: 'waive' | 'charge';
+}
 
 /** 時間由 SQL 給同一種 ISO 字串（UTC、到微秒），才能直接比大小 */
 const iso = (column: string) =>
@@ -174,28 +192,62 @@ async function load(db: Queryable, orgId: string, enrollmentId: string) {
     }
     return lessons.get(key)!;
   };
+  const termsUntil = (to: string | null, billed?: Billed) => ({
+    studentId: enrollment.student_id,
+    effectiveFrom: enrollment.billable_from,
+    effectiveTo: to,
+    lastDayUntil: null,
+    createdAt: new Date(enrollment.created_at).toISOString(),
+    classEndDate: enrollment.class_end,
+    classEnd: null,
+    others: enrollment.others,
+    ...(billed && { billedAt: billed.at }),
+  });
+  /** 新的日子仍早於期末、也早於班結束日＝還是提早走，停課沒補的不收；其餘跟整期上完的一樣照收 */
+  const cancelledRule = (newEnd: string | null, { range }: Period): Billed['cancelled'] =>
+    newEnd !== null &&
+    newEnd < range.end &&
+    (enrollment.class_end === null || newEnd < enrollment.class_end)
+      ? 'waive'
+      : 'charge';
+  /** 從上到 `toldTo` 改成上到 `newEnd`，多出來的堂裡有哪幾堂停課、沒有他的補課 */
+  const stoppedBetween = async (
+    period: Period,
+    toldTo: string,
+    newEnd: string | null,
+    billed: Billed,
+  ): Promise<Stopped | null> => {
+    if (head.basis !== 'sessions') return null;
+    const rows = countableRows(await lessonsOf(period));
+    const until = (to: string | null) =>
+      payableSessions(rows, termsUntil(to, billed), period.range, {
+        cancelledBeforeLastDay: 'charge',
+      });
+    const before = until(toldTo);
+    const added = until(newEnd).filter((s, i) => s.payable && !before[i]!.payable);
+    const stopped = added.filter(
+      (s) => s.sessionId !== null && forStudent(s, enrollment.student_id).state === 'cancelled',
+    );
+    if (stopped.length === 0) return null;
+    return {
+      dates: [...new Set(stopped.map((s) => s.originalDate))],
+      count: stopped.length,
+      all: stopped.length === added.length,
+      owed: billed.cancelled === 'charge',
+    };
+  };
   /**
    * 上到 `to`（null＝沒有結束日）的話，這期整批開帳會收多少；不用開＝0。
-   * 給 `billedAt`＝跟已經開的那張比，只看差在後面那段：不扣停權沒來的堂（恢復停權時另外處理，#3455），
-   * 預定日以前停課沒補的也當成要收（提早離開的預設不收，不然會把那堂說成後面的課）
+   * 給 `billed`＝跟已經開的那張比，只看差在後面那段：不扣停權沒來的堂（恢復停權時另外處理，#3455），
+   * 停課沒補的照 `cancelledRule`，新舊兩邊同一種（不然會把前面停掉的那堂說成後面的課）
    */
-  const feeUntil = async (period: Period, to: string | null, billedAt?: string) => {
+  const feeUntil = async (period: Period, to: string | null, billed?: Billed) => {
     const { range } = period;
     const sessions = await lessonsOf(period);
     const from = enrollment.billable_from;
-    const terms = {
-      studentId: enrollment.student_id,
-      effectiveFrom: from,
-      effectiveTo: to,
-      lastDayUntil: null,
-      createdAt: new Date(enrollment.created_at).toISOString(),
-      classEndDate: enrollment.class_end,
-      classEnd: null,
-      others: enrollment.others,
-      ...(billedAt && { billedAt }),
-    };
+    const terms = termsUntil(to, billed);
     const suspended =
-      !billedAt &&
+      !billed &&
       (
         await countSuspended(db, orgId, [
           {
@@ -225,7 +277,7 @@ async function load(db: Queryable, orgId: string, enrollmentId: string) {
             sessions,
             terms,
             range,
-            billedAt ? { cancelledBeforeLastDay: 'charge' } : {},
+            billed ? { cancelledBeforeLastDay: billed.cancelled } : {},
           ),
           suspended: suspended || undefined,
           classEndDate: enrollment.class_end,
@@ -245,6 +297,8 @@ async function load(db: Queryable, orgId: string, enrollmentId: string) {
     plans,
     items: itemRows as Item[],
     feeUntil,
+    cancelledRule,
+    stoppedBetween,
     /** 那一刻有效的預定 */
     planAt: (at: string) => plans.find((p) => p.from <= at && (p.to === null || p.to > at)),
     /** 那一刻班收著、預定跟著關掉的那筆；之後要有恢復時接回來的才算 */
@@ -332,14 +386,16 @@ export async function shortBilled(
       plan.last_day >= period.range.end ? plan.last_day : billedTo,
     );
     if (!later(toldTo)) continue;
-    const now = await feeUntil(period, newEnd, item.billed_at);
-    if (item.amount >= now || now <= (await feeUntil(period, toldTo, item.billed_at))) continue;
+    const billed = { at: item.billed_at, cancelled: all.cancelledRule(newEnd, period) };
+    const now = await feeUntil(period, newEnd, billed);
+    if (item.amount >= now || now <= (await feeUntil(period, toldTo, billed))) continue;
     out.push({
       ...common(period, plan, toldTo),
       billedTo,
       campusId: item.campus_id,
       invoiceIds: [item.invoice_id],
       recharged: recharges.some((r) => r.tuitionInvoiceId === item.invoice_id),
+      stopped: await all.stoppedBetween(period, toldTo, newEnd, billed),
     });
   }
 
@@ -385,6 +441,7 @@ export async function shortBilled(
       campusId: head.campus_id,
       invoiceIds: [],
       recharged: false,
+      stopped: null,
     });
   }
   return out;
@@ -458,8 +515,9 @@ export async function billedOnlyTo(
       const plan = all.planAt(item.billed_at);
       if (!plan) continue;
       const period = periodOf(item);
-      const full = await all.feeUntil(period, plan.prior, item.billed_at);
-      const half = await all.feeUntil(period, plan.last_day, item.billed_at);
+      const billed = { at: item.billed_at, cancelled: all.cancelledRule(plan.prior, period) };
+      const full = await all.feeUntil(period, plan.prior, billed);
+      const half = await all.feeUntil(period, plan.last_day, billed);
       if (half < full && item.amount < full) {
         out.push({ itemId: item.id, billedTo: plan.last_day });
       }
@@ -482,16 +540,30 @@ function shortPart(b: ShortBill): { title: string; body: string } {
   const next = monthDay(addDaysToDateString(b.toldTo, 1));
   const until = b.until && monthDay(b.until);
   const dates = until && (next === until ? next : `${next} 到 ${until}`);
-  return b.toldTo > b.billedTo!
-    ? {
-        title: `${b.periodLabel}學費沒有算到 ${dates ?? `${next} 以後`}`,
-        body: `${b.periodLabel}學費，沒有算到 ${dates ?? `${next} 以後`}${dates ? ' ' : ''}的課。`,
-      }
-    : {
-        title: billedOnly(b),
-        body: `${billedOnly(b)}，${dates ? `${dates} ` : '後面'}的課還沒有收錢。`,
-      };
+  const again = b.toldTo > b.billedTo!;
+  const title = again ? `${b.periodLabel}學費沒有算到 ${dates ?? `${next} 以後`}` : billedOnly(b);
+  const days = b.stopped?.dates.map(monthDay).join('、');
+  if (b.stopped?.all) {
+    const these = ['', '這堂', '這兩堂'][b.stopped.count] ?? '這幾堂';
+    return {
+      title,
+      body: `${again ? `${b.periodLabel}學費，沒有算到 ${days} 的課` : `${billedOnly(b)}。${days} 的課也還沒有收錢`}，${these}目前停課，還沒有排補課。`,
+    };
+  }
+  const gap = again
+    ? `${b.periodLabel}學費，沒有算到 ${dates ?? `${next} 以後`}${dates ? ' ' : ''}的課。`
+    : `${billedOnly(b)}，${dates ? `${dates} ` : '後面'}的課還沒有收錢。`;
+  const some =
+    b.stopped &&
+    (b.stopped.owed
+      ? `其中 ${days} 的課目前停課，還沒有排補課。`
+      : `其中 ${days} 的課停課了，不用算進去。`);
+  return { title, body: `${gap}${some ?? ''}` };
 }
+
+/** 後面全都停課：之後排了補課不會再提醒，補收了一直沒補課會再問 */
+const askAgain = (b: ShortBill) =>
+  b.stopped?.all ? '補收以後如果一直沒有補課，「停課沒補課」會再問您要不要退。' : '';
 
 /** 給財務的通知（#3755 定案的字）。`newEnd` null＝取消預定。沒開到的點了直接打開那一期的「開帳」 */
 export const shortBilledText =
@@ -517,7 +589,7 @@ export const shortBilledText =
     const part = shortPart(b);
     return {
       title: `${name}的${spaced(part.title)}`,
-      body: `${first}之前開的${spaced(part.body)}請您看看要不要補收。${b.recharged ? '開帳單以後，另外收過錢。請先看看是不是就是這一段的課。' : ''}`,
+      body: `${first}之前開的${spaced(part.body)}請您看看要不要補收。${askAgain(b)}${b.recharged ? '開帳單以後，另外收過錢。請先看看是不是就是這一段的課。' : ''}`,
     };
   };
 
@@ -527,4 +599,4 @@ export const shortBilledHint = (b: ShortBill): string =>
     ? `${b.periodLabel}的帳單沒有開到${b.studentName}。請${again(b)}`
     : b.suspended
       ? `${billedOnly(b)}。${whenBack(b)}`
-      : `${shortPart(b).body}請到帳單看看要不要補收。`;
+      : `${shortPart(b).body}請到帳單看看要不要補收。${askAgain(b)}`;

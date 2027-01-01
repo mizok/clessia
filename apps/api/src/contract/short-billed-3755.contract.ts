@@ -601,6 +601,134 @@ run('預定退班取消或往後改，之前少收的學費（#3755）', () => {
     expect(body['data'].shortBilled).toEqual([]);
   });
 
+  describe('按堂、後面的課停課了', () => {
+    const DAYS = ['2026-01-06', '2026-01-13', '2026-01-20', '2026-01-27'];
+    const stop = (...days: string[]) =>
+      q<{ id: string }>(
+        `update sessions set status = 'cancelled' where class_id = $1 and session_date = any($2::date[]) returning id`,
+        [fx.klass, days],
+      );
+    /** 甲預定 1/15、開了 1 月 */
+    const billed = async (basis: Basis, fee: number) => {
+      await klass(basis, DAYS);
+      const id = await enroll('甲', { fee });
+      await plan('2026-01-03', id, '2026-01-15');
+      await bill('2026-01-05');
+      expect(await paidFor(id)).toEqual([1500]);
+      return id;
+    };
+    const BACK = '甲不退班了，會繼續上課。之前開的';
+    const ONE = '其中 1/20 的課目前停課，還沒有排補課。';
+    const ALL = '1/20、1/27 的課也還沒有收錢，這兩堂目前停課，還沒有排補課。';
+    const AGAIN = '補收以後如果一直沒有補課，「停課沒補課」會再問您要不要退。';
+
+    it('兩堂都停：照發、列出日期；補收以後「停課沒補課」兩堂都問', async () => {
+      const id = await billed('sessions', 3000);
+      await stop('2026-01-20', '2026-01-27');
+      await cancel('2026-01-08', id);
+      expect(hints).toEqual([`1 月學費只算到 1/15。${ALL}請到帳單看看要不要補收。${AGAIN}`]);
+      expect(await texts()).toEqual([`${BACK} 1 月學費只算到 1/15。${ALL}${LOOK}${AGAIN}`]);
+      const [kid] = await q<{ student_id: string }>(
+        'select student_id from enrollments where id = $1',
+        [id],
+      );
+      on('2026-01-09');
+      const extra = await send('POST', '/api/invoices', {
+        studentId: kid!.student_id,
+        items: [{ type: 'adjustment', amount: 1500 }],
+      });
+      expect(extra.status, JSON.stringify(extra.body)).toBe(201);
+      await stamp('2026-01-09');
+      on('2026-01-28');
+      const { body } = await send('GET', '/api/cancelled-unmade');
+      expect(
+        body['data'].map((r: Record<string, unknown>) => [r['date'], r['studentName']]),
+      ).toEqual([
+        ['2026-01-20', '甲'],
+        ['2026-01-27', '甲'],
+      ]);
+    });
+
+    it('第二次只差最後一堂、也停了：講這堂', async () => {
+      const id = await billed('sessions', 3000);
+      await plan('2026-01-06', id, '2026-01-25');
+      await texts();
+      await stop('2026-01-27');
+      await cancel('2026-01-08', id);
+      expect(await texts()).toEqual([
+        `${BACK} 1 月學費，沒有算到 1/27 的課，這堂目前停課，還沒有排補課。${LOOK}${AGAIN}`,
+      ]);
+    });
+
+    it('只停 1/20：多講那一堂', async () => {
+      const id = await billed('sessions', 3000);
+      await stop('2026-01-20');
+      await cancel('2026-01-08', id);
+      expect(hints).toEqual([
+        `1 月學費只算到 1/15，後面的課還沒有收錢。${ONE}請到帳單看看要不要補收。`,
+      ]);
+      expect(await texts()).toEqual([
+        `${BACK} 1 月學費只算到 1/15，後面的課還沒有收錢。${ONE}${LOOK}`,
+      ]);
+    });
+
+    it.each([
+      ['名單有甲：不寫', true],
+      ['名單沒有甲：當還沒補', false],
+    ])('1/20 停課、排了補課，%s', async (_, listed) => {
+      const id = await billed('sessions', 3000);
+      const [off] = await stop('2026-01-20');
+      const other = await enroll('乙');
+      await q(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status,
+           makeup_for_session_id, attendee_ids)
+         select $1, $2, '2026-01-23', '18:00', '20:00', 'scheduled', 'unassigned', $3, array[student_id]
+           from enrollments where id = $4`,
+        [ctx.orgId, fx.klass, off!.id, listed ? id : other],
+      );
+      await cancel('2026-01-08', id);
+      expect(await texts()).toEqual([
+        `${BACK} 1 月學費只算到 1/15，後面的課還沒有收錢。${listed ? '' : ONE}${LOOK}`,
+      ]);
+    });
+
+    it('按天：照原本的字', async () => {
+      const id = await billed('days', 3100);
+      await stop('2026-01-20', '2026-01-27');
+      await cancel('2026-01-08', id);
+      expect(await texts()).toEqual([`${BACK} 1 月學費只算到 1/15，後面的課還沒有收錢。${LOOK}`]);
+    });
+
+    it('往後改、仍然提早走：中間只有停掉的那堂就不發；還有別堂的，寫停掉的不用算', async () => {
+      const id = await billed('sessions', 3000);
+      await stop('2026-01-20');
+      expect(await plan('2026-01-06', id, '2026-01-22')).toEqual([]);
+      expect(await texts()).toEqual([]);
+      await cancel('2026-01-07', id);
+      await wipe(PER_TEST);
+      const again = await billed('sessions', 3000);
+      await stop('2026-01-20');
+      await plan('2026-01-06', again, '2026-01-28');
+      expect(await texts()).toEqual([
+        `甲改成上到 1/28。之前開的 1 月學費只算到 1/15，1/16 到 1/28 的課還沒有收錢。其中 1/20 的課停課了，不用算進去。${LOOK}`,
+      ]);
+    });
+
+    it('本來就只上到 1/22、中間只有停掉的那堂：帳單明細不寫只算到 1/15', async () => {
+      await klass('sessions', DAYS);
+      const id = await enroll('甲', { fee: 3000 });
+      await q("update enrollments set effective_to = '2026-01-22' where id = $1", [id]);
+      await plan('2026-01-03', id, '2026-01-15');
+      await bill('2026-01-05');
+      const [t] = await tuition(id);
+      const detail = async () =>
+        (await send('GET', `/api/invoices/${t!.invoice}`)).body['data'].shortBilled;
+      expect(await detail()).toEqual([{ itemId: t!.item, billedTo: '2026-01-15' }]);
+      await stop('2026-01-20');
+      expect(await detail()).toEqual([]);
+    });
+  });
+
   it('按堂、差的只有預定日以前停課那堂，後面本來沒課：不發，明細也不寫', async () => {
     await klass('sessions', ['2026-01-06', '2026-01-13', '2026-01-20', '2026-01-27']);
     await q(
