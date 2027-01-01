@@ -28,4 +28,5 @@ export async function loadMakeupHolders(
   return { holders: new Map(data.map((r) => [r.makeup_for_session_id, r.id])), error };
 }
 
-export const MAKEUP_COVERED_DETAIL = '這堂補課的目標已經另外有補課了，要復課請先解除那一個連結';
+export const MAKEUP_COVERED_DETAIL =
+  '這堂補課的目標已經另外有補課了，要復課請先到那一堂的「改補課」按「不算補課」';

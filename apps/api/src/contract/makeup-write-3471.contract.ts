@@ -302,8 +302,18 @@ run('#3471 ② 排補課的共用寫入', () => {
           ],
         });
         const hua = rows!.find((r) => r.name === '小華')!;
+        // 退過錢的不是「不退」
+        expect(rows!.find((r) => r.name === '小明')!.decision).toBeNull();
         return [hua.parentReachable, hua.decision];
       };
+      await w.insert('session_waivers', {
+        org_id: w.org,
+        enrollment_id: w.enrollment.ming,
+        session_id: w.cancelled,
+        source: 'class_cancel',
+        amount: 750,
+        decided_at: new Date(),
+      });
       expect(await marks()).toEqual([false, null]);
       await w.q('update students set user_id = $2 where id = $1', [w.student.hua, w.user]);
       expect(await marks()).toEqual([false, null]);

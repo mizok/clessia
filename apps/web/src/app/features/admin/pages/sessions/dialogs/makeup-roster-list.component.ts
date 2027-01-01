@@ -71,7 +71,7 @@ const NOTE: Record<MakeupNote, string> = {
           </ul>
           @if (removable()) {
             <p class="m-0 mt-2 text-sm text-zinc-600">
-              「拿掉」是加錯人或補登時才用。不能來的，請登記請假。
+              「拿掉」是加錯人或補登時才用。不能來的，請先存好，再到<strong>「學生請假管理」</strong>幫他請假。
             </p>
           }
         } @else if (!roster().loading()) {
@@ -85,7 +85,11 @@ const NOTE: Record<MakeupNote, string> = {
         >
           @for (line of reasons(); track line.text) {
             <li class="flex items-center gap-3">
-              <span class="min-w-0 flex-1">{{ line.text }}</span>
+              <p class="m-0 min-w-0 flex-1">
+                @for (part of parts(line.text); track $index) {
+                  <span [class.font-semibold]="part === page">{{ part }}</span>
+                }
+              </p>
               @if (line.person; as p) {
                 <button
                   type="button"
@@ -182,6 +186,10 @@ export class MakeupRosterListComponent {
     this.roster().toggle(p);
     this.title()?.nativeElement.focus();
   }
+
+  /** 功能名稱用粗體（討論席 1/1） */
+  protected readonly page = '「停課沒補課」';
+  protected readonly parts = (text: string): string[] => text.split(/(「停課沒補課」)/);
 
   protected note(p: MakeupAttendee): string {
     return [

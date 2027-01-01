@@ -152,7 +152,10 @@ export function whyNot(
     list.length > 0 ? [{ text: `${list.join('、')}${text}`, person: null }] : [];
   const named = (r: ReturnType<typeof reason>) => of(r).map((p) => p.name);
   return [
-    ...of('absent').map((p) => ({ text: `${p.name}沒有來，會回到停課清單。`, person: p })),
+    ...of('absent').map((p) => ({
+      text: `${p.name}沒有來，所以還沒有補到課。之後請到「停課沒補課」處理。`,
+      person: p,
+    })),
     ...of('no_sessions_left').map((p) => ({
       text: `${p.name}的堂數用完了，這次沒有排進來。要來補課的話，請他先續買，再按「加進來」。`,
       person: p,
@@ -166,21 +169,21 @@ export function whyNot(
 const wasOn = (c: RosterChange, p: MakeupAttendee) =>
   c.before === null || c.before.has(p.studentId);
 
-/** 該收到通知、但家長沒有帳號的人：存檔前後都要請行政打電話。已經上完的不用 */
-export function toCall(c: RosterChange): MakeupAttendee[] {
-  if (c.ended) return [];
-  return c.people.filter(
-    (p) =>
-      !p.parentReachable &&
-      (c.isOn(p)
-        ? c.kind !== 'edit' || !wasOn(c, p)
-        : // 新加的一堂，不在名單上的人沒聽過這堂，不用告訴他
-          c.kind !== 'add' && wasOn(c, p)),
-  );
+/** 該收到通知、但家長沒有帳號的人：請行政打電話，寫明要說什麼。存檔前後同字 */
+export function callLines(c: RosterChange): string[] {
+  const silent = c.people.filter((p) => !p.parentReachable);
+  const come = silent.filter((p) => c.isOn(p) && (c.kind !== 'edit' || !wasOn(c, p)));
+  // 新加的一堂，不在名單上的人沒聽過這堂；上完的也不發「不用來」
+  const away = c.kind === 'add' || c.ended ? [] : silent.filter((p) => !c.isOn(p) && wasOn(c, p));
+  const line = (people: readonly MakeupAttendee[], say: string) =>
+    people.length > 0
+      ? [`${names(people)}的家長沒有帳號，收不到通知，請打電話告訴家長，${say}。`]
+      : [];
+  return [
+    ...line(come, c.ended ? '這堂算補課' : `${names(come)}要來補課`),
+    ...line(away, `${names(away)}不用來了`),
+  ];
 }
-
-export const callText = (people: readonly MakeupAttendee[]) =>
-  `${names(people)}的家長沒有帳號，收不到通知，請打電話告訴${people.length > 1 ? '他們' : '他'}。`;
 
 /** 存檔前告訴行政：誰的家長會收到什麼、餐怎麼辦（#3471，反方席 12-27 第 5、6 點） */
 export function rosterEffects(c: RosterChange): string[] {
@@ -208,11 +211,12 @@ export function rosterEffects(c: RosterChange): string[] {
       true,
     );
   }
+  const notice = c.ended ? '會收到通知，知道這堂算補課，不用再來一次。' : '會收到補課通知。';
   if (c.kind === 'edit') {
-    say(told(joined), '的家長會收到補課通知。');
+    say(told(joined), `的家長${notice}`);
     if (c.date >= c.today && !c.ended) say(joined, '那天要吃飯的話，餐要另外訂。');
   } else if (told(on).length > 0) {
-    lines.push(`名單上有 ${told(on).length} 位的家長會收到補課通知。`);
+    lines.push(`名單上有 ${told(on).length} 位的家長${notice}`);
   }
   if (c.kind !== 'add') {
     const removed = off.filter((p) => wasOn(c, p));
@@ -236,8 +240,7 @@ export function rosterEffects(c: RosterChange): string[] {
       true,
     );
   }
-  const call = toCall(c);
-  if (call.length > 0) lines.push(callText(call));
+  lines.push(...callLines(c));
   say(
     joined.filter((p) => p.decision === 'keep'),
     `這堂原本決定不退。排進補課以後，這個決定會取消${c.ended ? '' : '；之後請假的話，會再問一次要不要退'}。`,

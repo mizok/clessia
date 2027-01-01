@@ -30,21 +30,29 @@
       <p class="session-op-form__hint" role="alert">讀不到現在的補課名單，請關閉後重試。</p>
     }
     <app-makeup-roster-list [roster]="roster" [effects]="effects()" [afterClass]="afterClass()" />
+    @if (existingLink() && !ended()) {
+      <!-- 上完的不給按：名單上來過的人也會回停課清單，指錯了用「換」就能修（#3471） -->
+      <div
+        class="flex items-center gap-3 border-0 border-t border-solid border-zinc-200 pt-3"
+        data-testid="makeup-unlink"
+      >
+        <p id="makeup-unlink-note" class="m-0 min-w-0 flex-1 text-sm text-zinc-700">
+          按下去以後，這堂就不算補 {{ madeUp() }} 的課了。來上課的名單不會變，也不會通知家長。
+        </p>
+        <button
+          type="button"
+          class="inline-flex min-h-11 shrink-0 cursor-pointer items-center border-0 bg-transparent p-0 text-base font-semibold text-error-700 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400 disabled:cursor-not-allowed disabled:opacity-50"
+          aria-describedby="makeup-unlink-note"
+          [disabled]="submitting()"
+          (click)="clearLink()"
+        >
+          不算補課
+        </button>
+      </div>
+    }
   </div>
 
   <ng-container dialogFoot>
-    @if (existingLink() && !ended()) {
-      <!-- 上完的不給解除：名單上來過的人也會回停課清單，指錯了用「換」就能修（#3471） -->
-      <!-- 破壞性動作放最左、跟取消／確認分開 -->
-      <button
-        type="button"
-        class="mr-auto inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-md font-semibold text-error-700 underline underline-offset-3 disabled:cursor-not-allowed disabled:opacity-50 wide:min-h-0"
-        [disabled]="submitting()"
-        (click)="clearLink()"
-      >
-        解除連結
-      </button>
-    }
     <button
       type="button"
       class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid px-4 text-md leading-normal font-semibold whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50 wide:h-9 border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"

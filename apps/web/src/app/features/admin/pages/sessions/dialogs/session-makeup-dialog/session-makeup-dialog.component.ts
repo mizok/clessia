@@ -26,7 +26,8 @@ import { operationErrorMessage } from '@shared/utils/api-error.util';
 import { SystemClockService, taipeiWallClock } from '@core/system-clock.service';
 import { hasSessionEnded } from '@shared/utils/session-time.util';
 import { MakeupRosterListComponent } from '../makeup-roster-list.component';
-import { type RosterChange, callText, makeupRoster, rosterEffects, toCall } from '../makeup-roster';
+import { shortDate } from '@shared/utils/schedule-effective.util';
+import { type RosterChange, callLines, makeupRoster, rosterEffects } from '../makeup-roster';
 
 /**
  * 這堂補課補的是哪一堂停課、誰要來（#592、#3471）。只有單獨加開的課能指定。
@@ -82,6 +83,11 @@ export class SessionMakeupDialogComponent implements OnInit {
   protected readonly editing = computed(
     () => !!this.current() && this.selectedId() === (this.existingLink()?.id ?? null),
   );
+  /** 現在補的是哪一天 */
+  protected readonly madeUp = computed(() => {
+    const day = this.existingLink()?.sessionDate;
+    return day ? shortDate(day) : '';
+  });
   protected readonly ended = signal(false);
   /** 上完才第一次指定：名單只有出席的 */
   protected readonly afterClass = computed(() => this.ended() && this.current() === null);
@@ -193,7 +199,7 @@ export class SessionMakeupDialogComponent implements OnInit {
     const s = this.session();
     if (!s || !this.canSubmit()) return;
     const attendeeIds = this.roster.attendeeIds();
-    const call = toCall(this.change());
+    const call = callLines(this.change());
     if (this.editing()) {
       const saved = this.sessionsService
         .updateAttendees(s.id, attendeeIds)
@@ -209,19 +215,19 @@ export class SessionMakeupDialogComponent implements OnInit {
     );
   }
 
-  /** 解除連結 —— 後端把 `null` 當成清除，且**不寫流水**（舊的那筆就是歷史） */
+  /** 「不算補課」＝解除連結 —— 後端把 `null` 當成清除，且**不寫流水**（舊的那筆就是歷史） */
   protected clearLink(): void {
     const s = this.session();
     if (!s) return;
-    this.save(s.id, this.sessionsService.clearMakeup(s.id), '已解除補課連結');
+    this.save(s.id, this.sessionsService.clearMakeup(s.id), '這堂已經不算補課了');
   }
 
-  /** `call`＝收不到通知、要打電話的人；存好再提醒一次 */
+  /** `call`＝收不到通知的人要打電話說什麼；存好再提醒一次 */
   private save(
     sessionId: string,
     request: Observable<unknown>,
     successDetail: string,
-    call: readonly MakeupAttendee[] = [],
+    call: readonly string[] = [],
   ): void {
     this.submitting.set(true);
     request.subscribe({
@@ -231,7 +237,7 @@ export class SessionMakeupDialogComponent implements OnInit {
           this.messageService.add({
             severity: 'warn',
             summary: '補課名單已經存好，還要打電話',
-            detail: callText(call),
+            detail: call.join(''),
             life: 10000,
           });
         }

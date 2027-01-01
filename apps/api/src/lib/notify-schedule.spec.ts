@@ -790,23 +790,35 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
       ['還沒上的補課', 'makeup', '2026-10-19T04:00:00Z', true],
       ['上完才連結的補課', 'makeup', '2026-10-28T04:00:00Z', false],
       ['停課', 'cancellation', '2026-10-19T04:00:00Z', false],
-    ] as const)('%s：家長與學生那句「不能來的話」，老師沒有', async (_n, change_type, now, has) => {
-      vi.setSystemTime(new Date(now));
-      const db = seedWithStudents();
-      await notifyScheduleChange(db.client as SupabaseClient, {
-        orgId: A,
-        actorUserId: 'u-admin',
-        rows: [{ session_id: 'ses-1', change_type }],
-      });
-      const bodies = (role: string) =>
-        db
+    ] as const)(
+      '%s：家長與學生那句「不能來的話」，老師沒有；上完的補課改寫不用再來',
+      async (_n, change_type, now, has) => {
+        vi.setSystemTime(new Date(now));
+        const db = seedWithStudents();
+        await notifyScheduleChange(db.client as SupabaseClient, {
+          orgId: A,
+          actorUserId: 'u-admin',
+          rows: [{ session_id: 'ses-1', change_type }],
+        });
+        const bodies = (role: string) =>
+          db
+            .rows('notifications')
+            .filter((n) => n['role'] === role)
+            .map((n) => (n['payload'] as { body: string }).body.includes('不能來的話，'));
+        expect(new Set([...bodies('parent'), ...bodies('student')])).toEqual(new Set([has]));
+        expect(bodies('student')).toHaveLength(1);
+        const done = db
           .rows('notifications')
-          .filter((n) => n['role'] === role)
-          .map((n) => (n['payload'] as { body: string }).body.includes('不能來的話，'));
-      expect(new Set([...bodies('parent'), ...bodies('student')])).toEqual(new Set([has]));
-      expect(bodies('student')).toHaveLength(1);
-      expect(new Set(bodies('teacher'))).toEqual(new Set([false]));
-    });
+          .filter((n) =>
+            (n['payload'] as { body: string }).body.endsWith('。這堂算補課，不用再來一次。'),
+          )
+          .map((n) => n['role']);
+        expect(new Set(done)).toEqual(
+          new Set(change_type === 'makeup' && !has ? ['parent', 'student'] : []),
+        );
+        expect(new Set(bodies('teacher'))).toEqual(new Set([false]));
+      },
+    );
 
     it('一則講兩個孩子、或一次好幾堂：連課表，寫到「請假」登記；學生本人請家長請假', async () => {
       const kid = (name: string, parent: string) =>

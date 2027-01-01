@@ -210,7 +210,7 @@ describe('SessionAddMakeupDialogComponent（#1314 S7）', () => {
       const text = (sel: string) =>
         all(fixture, `[data-testid="${sel}"]`).map((x) => x.textContent!.replace(/\s+/g, ''));
       const why = all(fixture, '[data-testid="roster-why-not"] li');
-      expect(why.map((x) => x.querySelector('span')!.textContent!.trim())).toEqual([
+      expect(why.map((x) => x.querySelector('p')!.textContent!.trim())).toEqual([
         '小明的堂數用完了，這次沒有排進來。要來補課的話，請他先續買，再按「加進來」。',
         '小華、小婷不用補，這堂已經退錢了。',
         '小新不用補，停課以後才報名。',
@@ -218,7 +218,7 @@ describe('SessionAddMakeupDialogComponent（#1314 S7）', () => {
       ]);
       expect(why.map((x) => !!x.querySelector('button'))).toEqual([true, false, false, false]);
       expect(text('roster-effects')).toEqual([
-        '小安的家長沒有帳號，收不到通知，請打電話告訴他。' +
+        '小安的家長沒有帳號，收不到通知，請打電話告訴家長，小安要來補課。' +
           '小安這堂原本決定不退。排進補課以後，這個決定會取消；之後請假的話，會再問一次要不要退。',
       ]);
       expect(text('roster-other')).toEqual([]);
@@ -260,7 +260,7 @@ describe('SessionAddMakeupDialogComponent（#1314 S7）', () => {
       expect(ref.close).toHaveBeenCalled();
       expect(add).toHaveBeenCalledWith(
         expect.objectContaining({
-          detail: '小華的家長沒有帳號，收不到通知，請打電話告訴他。',
+          detail: '小華的家長沒有帳號，收不到通知，請打電話告訴家長，小華要來補課。',
         }),
       );
       TestBed.resetTestingModule();

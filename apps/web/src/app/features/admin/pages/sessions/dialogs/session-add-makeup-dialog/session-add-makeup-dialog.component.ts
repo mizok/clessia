@@ -14,7 +14,7 @@ import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-fra
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { operationErrorMessage } from '@shared/utils/api-error.util';
 import { MakeupRosterListComponent } from '../makeup-roster-list.component';
-import { type RosterChange, callText, makeupRoster, rosterEffects, toCall } from '../makeup-roster';
+import { type RosterChange, callLines, makeupRoster, rosterEffects } from '../makeup-roster';
 
 /** 關窗時回給課表的結果 */
 export interface AddMakeupResult {
@@ -128,7 +128,7 @@ export class SessionAddMakeupDialogComponent {
     // 名單還沒讀到、或沒有人可以排：原因寫在視窗那一行，送出鈕也是關的
     const attendeeIds = this.roster.attendeeIds();
     if (attendeeIds.length === 0) return;
-    const call = toCall(this.change());
+    const call = callLines(this.change());
     this.isSubmitting.set(true);
 
     try {
@@ -148,7 +148,7 @@ export class SessionAddMakeupDialogComponent {
         this.messageService.add({
           severity: 'warn',
           summary: '補課已經加開，還要打電話',
-          detail: callText(call),
+          detail: call.join(''),
           life: 10000,
         });
       }
