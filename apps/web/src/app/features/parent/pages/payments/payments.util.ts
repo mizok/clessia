@@ -251,7 +251,9 @@ export function bandText(name: string, meta: Meta | null, family: FamilyView, to
       : family.anyFailed
         ? '其他孩子的帳單有的沒讀到，在下面。'
         : allFree
-          ? '' // 已經有單了，「開單後會出現」不對（#3469）；null 是骨架，不能用
+          ? // 已經有單了，「開單後會出現」不對（#3469）；null 是骨架，不能用。
+            // 多繳照寫：API 的 free 要求沒收過錢，正常不會同時成立，萬一有也不能吞掉
+            over
           : '補習班開單後會出現在這裡。';
   // 全是 0 元單：數字列與摘要行照畫（最上面那行寫「不收學費」，家長要看得到）
   return { title: [name, '沒有要繳的帳單。'], sub, stats: allFree };

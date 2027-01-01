@@ -680,4 +680,20 @@ describe('0 元帳單（#3469）', () => {
     });
     expect(bandText('小明', mixed, family, TODAY).title).toEqual(['小明 的帳單', '都繳清了。']);
   });
+
+  it('頁首：全是不用繳又有多繳（API 正常不會這樣）→ 標題照寫「沒有要繳的帳單。」，多繳那句照寫不吞掉', () => {
+    const allFreeOver = meta({
+      totalDue: 0,
+      total: 1,
+      overpaid: 500,
+      counts: { pending: 0, paid: 1, voided: 0, free: 1 },
+    });
+    expect(
+      bandText('小明', allFreeOver, { settled: true, anyDue: false, anyFailed: false }, TODAY),
+    ).toEqual({
+      title: ['小明', '沒有要繳的帳單。'],
+      sub: '多繳了 500 元，可以問補習班怎麼處理。',
+      stats: true,
+    });
+  });
 });
