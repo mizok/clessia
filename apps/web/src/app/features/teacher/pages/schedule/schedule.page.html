@@ -26,11 +26,12 @@
           <dd class="m-0">
             <button
               type="button"
-              class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left text-md font-semibold text-band-ink tabular-nums underline underline-offset-4"
+              class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left text-md font-semibold text-band-ink tabular-nums"
               data-todo="merged"
               (click)="goToDay(todo.date, todo.kind)"
             >
-              {{ todo.text }}<i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
+              <span class="underline underline-offset-4">{{ todo.text }}</span
+              ><i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
             </button>
           </dd>
         </div>
@@ -41,11 +42,12 @@
           <dd class="m-0">
             <button
               type="button"
-              class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left text-md font-semibold text-band-ink tabular-nums underline underline-offset-4"
+              class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left text-md font-semibold text-band-ink tabular-nums"
               [attr.data-todo]="todo.kind"
               (click)="goToDay(todo.date, todo.kind)"
             >
-              {{ todo.text }}<i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
+              <span class="underline underline-offset-4">{{ todo.text }}</span
+              ><i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
             </button>
           </dd>
         </div>
@@ -411,10 +413,11 @@
               <button
                 type="button"
                 data-goto-next
-                class="mt-1 inline-flex min-h-11 cursor-pointer items-center gap-1.5 self-start border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 underline underline-offset-4"
+                class="mt-1 inline-flex min-h-11 cursor-pointer items-center gap-1.5 self-start border-0 bg-transparent p-0 text-md font-semibold text-zinc-900"
                 (click)="goToDay(card.date)"
               >
-                看那天的課<i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
+                <span class="underline underline-offset-4">看那天的課</span
+                ><i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
               </button>
             </article>
           } @else {

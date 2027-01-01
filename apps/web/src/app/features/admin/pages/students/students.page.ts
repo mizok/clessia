@@ -1,3 +1,4 @@
+import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { AUDIT_LOG_PERMISSION } from '@shared/components/audit-log-button/audit-log-button.component';
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import { HeightFollowDirective } from '@shared/directives/height-follow.directive';
@@ -124,6 +125,7 @@ const DESKTOP_ONLY = 'max-[640.02px]:hidden';
   selector: 'app-students',
   standalone: true,
   imports: [
+    InlineNoticeComponent,
     FilterBarComponent,
     StatusPillComponent,
     TextSwapDirective,

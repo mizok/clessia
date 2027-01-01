@@ -821,7 +821,8 @@ describe('StudentDetailPage', () => {
 
     it('退班（#3300）：要財務管理、班在範圍內；按了只開視窗不進班級，退成了提示並重抓', async () => {
       const button = (row: HTMLElement) =>
-        [...row.querySelectorAll('button')].find((b) => b.textContent?.trim() === '退班');
+        row.closest('li')!.querySelector<HTMLElement>('[data-testid="enrollment-more"]') ??
+        undefined;
       expect((await render()).map(button)).toEqual([undefined, undefined]);
       permissions = ['manage_students', 'manage_finance', 'manage_courses'];
       try {
@@ -830,7 +831,15 @@ describe('StudentDetailPage', () => {
         const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
         const closed = new Subject<unknown>();
         dialogOpen.mockReturnValue({ onClose: closed });
+        // 列上不直接露出退班（#3772）：點「⋯」才有，而且「⋯」不在進班級的那塊裡面
+        expect(rows[0].closest('li')!.textContent).not.toContain('退班');
+        expect(rows[0].contains(button(rows[0])!)).toBe(false);
         button(rows[0])!.click();
+        fixture.detectChanges();
+        expect(dialogOpen).not.toHaveBeenCalled();
+        const items = [...document.querySelectorAll<HTMLElement>('.popup-menu [role="menuitem"]')];
+        expect(items.map((i) => i.textContent!.trim())).toEqual(['退班']);
+        items[0].click();
         expect(dialogOpen).toHaveBeenCalledWith(
           WithdrawDialogComponent,
           expect.objectContaining({
@@ -915,11 +924,21 @@ describe('StudentDetailPage', () => {
         expect(listed).toHaveLength(2);
         expect(listed[0].textContent).toContain('上到 8/14');
         expect(listed[1].textContent).toContain('帳還沒算');
-        expect(
-          listed.map((li) =>
-            [...li.querySelectorAll('button')].map((b) => b.getAttribute('aria-label')),
-          ),
-        ).toEqual([['退班：數學'], ['算退班的帳：英文']]);
+        const menus = listed.map((row) => {
+          const more = row
+            .closest('li')!
+            .querySelector<HTMLElement>('[data-testid="enrollment-more"]')!;
+          more.click();
+          fixture.detectChanges();
+          const open = document.querySelector<HTMLElement>('.popup-menu')!.textContent!.trim();
+          more.click();
+          fixture.detectChanges();
+          return [more.getAttribute('aria-label'), open];
+        });
+        expect(menus).toEqual([
+          ['數學 的更多動作', '退班'],
+          ['英文 的更多動作', '算退班的帳'],
+        ]);
       } finally {
         permissions = ['manage_students', 'manage_courses'];
       }

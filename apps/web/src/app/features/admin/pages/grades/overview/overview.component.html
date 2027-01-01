@@ -148,12 +148,12 @@
             </a>
           }
           <a
-            class="mt-4 inline-flex min-h-11 items-center gap-1 font-semibold text-zinc-900 underline decoration-zinc-300 underline-offset-4 hover:decoration-zinc-900"
+            class="group/link mt-4 inline-flex min-h-11 items-center gap-1 font-semibold text-zinc-900"
             routerLink="/admin/grades/overview/student"
-            >看全部 {{ studentTotal() }} 位學生的成績<i
-              class="pi pi-arrow-right text-sm"
-              aria-hidden="true"
-            ></i
+            ><span
+              class="underline decoration-zinc-300 underline-offset-4 group-hover/link:decoration-zinc-900"
+              >看全部 {{ studentTotal() }} 位學生的成績</span
+            ><i class="pi pi-arrow-right text-sm" aria-hidden="true"></i
           ></a>
         </section>
 
@@ -195,12 +195,12 @@
             </a>
           }
           <a
-            class="mt-4 inline-flex min-h-11 items-center gap-1 font-semibold text-zinc-900 underline decoration-zinc-300 underline-offset-4 hover:decoration-zinc-900"
+            class="group/link mt-4 inline-flex min-h-11 items-center gap-1 font-semibold text-zinc-900"
             routerLink="/admin/grades/overview/class"
-            >看全部 {{ ov.totalClasses }} 個班的考試統計<i
-              class="pi pi-arrow-right text-sm"
-              aria-hidden="true"
-            ></i
+            ><span
+              class="underline decoration-zinc-300 underline-offset-4 group-hover/link:decoration-zinc-900"
+              >看全部 {{ ov.totalClasses }} 個班的考試統計</span
+            ><i class="pi pi-arrow-right text-sm" aria-hidden="true"></i
           ></a>
         </section>
       </div>

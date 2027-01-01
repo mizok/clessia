@@ -28,4 +28,20 @@ describe('InlineNoticeComponent', () => {
     expect(root.classList).toContain('inline-notice--info');
     expect(root.classList).not.toContain('inline-notice--error');
   });
+
+  // #3772（討論席 1/1）：只有 info 有圖示，讀螢幕時跳過；字還在，不靠圖示說話
+  it.each([
+    ['info', 1],
+    ['error', 0],
+    ['warning', 0],
+    ['success', 0],
+  ] as const)('%s：圖示 %i 個', (severity, count) => {
+    fixture.componentRef.setInput('severity', severity);
+    fixture.componentRef.setInput('detail', '請找有高級權限的人幫忙。');
+    fixture.componentRef.setInput('dismissible', false);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelectorAll('i[aria-hidden="true"]')).toHaveLength(count);
+    expect(el.textContent!.trim()).toBe('請找有高級權限的人幫忙。');
+  });
 });

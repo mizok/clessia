@@ -191,10 +191,8 @@ export class StaffPage implements OnInit {
   protected readonly canManage = (staff: Staff) =>
     canManage({ userId: this.auth.user()?.id, isOwner: this.iAmOwner }, staff);
   /** 管理員那一列寫的級別；對不上普通、高級就是還沒選 */
-  protected levelText(staff: Staff): string {
-    const level = levelOf(staff.permissions);
-    return level ? LEVEL_LABEL[level] : '還沒選權限';
-  }
+  protected readonly levelOf = levelOf;
+  protected readonly LEVEL_LABEL = LEVEL_LABEL;
 
   private readonly setupProgress = inject(SetupProgressService);
   /** 「看建置順序」只在建置還沒完成時給：這步可略過、略過後機構可能已完成，完成後「開始使用」就不存在（擁有者 12-11） */

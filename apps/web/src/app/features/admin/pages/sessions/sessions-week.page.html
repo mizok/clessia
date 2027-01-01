@@ -153,11 +153,14 @@
                   {{ d.changed ? '異動 ' + d.changed : '沒有異動' }}
                 </div>
                 <a
-                  class="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current"
+                  class="group/link inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-zinc-900"
                   data-testid="day-link"
                   [routerLink]="schedulePath"
                   [queryParams]="dayQuery(d.day)"
-                  >看這天 <i class="pi pi-arrow-right text-xs" aria-hidden="true"></i
+                  ><span
+                    class="underline decoration-zinc-400 underline-offset-4 group-hover/link:decoration-current"
+                    >看這天</span
+                  ><i class="pi pi-arrow-right text-xs" aria-hidden="true"></i
                 ></a>
               }
             </header>

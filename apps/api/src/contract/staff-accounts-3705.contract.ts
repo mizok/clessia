@@ -204,6 +204,38 @@ run('#3705 高級管理員開帳號、看全部分校可以不選分校', () => 
     }
   }, 120_000);
 
+  // 普通看單筆 403、名單只有老師的精簡欄位：`permission-levels-3705`；進不了人員頁：web `admin-levels.spec.ts`
+  it('普通：新增、修改、停用、封存、刪除都 403，什麼都沒動（#3772）', async () => {
+    const { id } = await person('林老師', { teacher: [] });
+    const now = () =>
+      q('select display_name, status::text from staff where org_id = $1 order by id', [ctx.orgId]);
+    const before = await now();
+    const to = email();
+    const tries = [
+      () =>
+        send('POST', '', {
+          displayName: '新老師',
+          email: to,
+          roles: ['teacher'],
+          campusIds: [fx.campus],
+          subjectIds: [fx.subject],
+        }),
+      () => send('PUT', `/${id}`, { displayName: '不該存' }),
+      () => send('PATCH', `/${id}/deactivate`),
+      () => send('PATCH', `/${id}/archive`),
+      () => send('DELETE', `/${id}`),
+    ];
+    ctx.permissions = [...BASIC_PERMISSIONS];
+    ctx.campusScope = null;
+    for (const attempt of tries) expect(await attempt()).toMatchObject({ status: 403 });
+    expect(await now()).toEqual(before);
+    expect(await q('select 1 from ba_user where email = $1', [to])).toHaveLength(0);
+    // 同樣的內容換成高級就做得到：擋的是級別，不是內容不合
+    asAdvanced();
+    expect(await tries[0]!()).toMatchObject({ status: 201 });
+    expect(await tries[1]!()).toMatchObject({ status: 200 });
+  });
+
   describe('高級（沒有 manage_roles）', () => {
     it('開老師、開機台都可以', async () => {
       asAdvanced();

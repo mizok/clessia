@@ -95,9 +95,12 @@
 
 <div class="page-wrap flex flex-col gap-4 pt-0 pb-28 wide:pb-32">
   @if (!canManageStudents) {
-    <p class="m-0 mt-4 text-md text-zinc-700" data-testid="ask-advanced">
-      要調課、停課，或是改學生資料，請找有高級權限的人幫忙。
-    </p>
+    <app-inline-notice
+      class="mt-4 block"
+      data-testid="ask-advanced"
+      detail="要調課、停課，或是改學生資料，請找有高級權限的人幫忙。"
+      [dismissible]="false"
+    />
   }
   <app-reload-veil [loading]="loading()">
     <app-skeleton
