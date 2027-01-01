@@ -128,12 +128,15 @@ describe('appConfig 的 PrimeNG 繁中化（#2842）', () => {
     day = new Date(2026, 11, 7); // 2026-12-07（週一）
   }
 
-  it('月曆標題是「十二月」、星期列是「一…日」週一起始，沒有英文月份或星期', () => {
+  it('月曆標題是「十二月」、星期列是「一…日」週一起始，沒有英文月份或星期', async () => {
     TestBed.configureTestingModule({
       imports: [Host],
       providers: [...appConfig.providers, provideHttpClientTesting()],
     });
     const fixture = TestBed.createComponent(Host);
+    fixture.detectChanges();
+    // ngModel 晚一步才把日期寫進月曆；不等的話看到的是「今天」的月份
+    await fixture.whenStable();
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
 
