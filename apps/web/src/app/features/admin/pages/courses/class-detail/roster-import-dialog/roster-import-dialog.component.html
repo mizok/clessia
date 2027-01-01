@@ -12,7 +12,8 @@
     @case ('upload') {
       <div class="flex flex-1 flex-col gap-4">
         <p class="m-0 text-sm leading-relaxed text-zinc-600">
-          兩欄就好：<strong>姓名</strong>、<strong>就讀學校</strong>。一次最多
+          <strong>姓名</strong
+          >、<strong>就讀學校</strong>兩欄一定要填；第三欄<strong>年級</strong>可以不填，填了會幫你核對是不是同一位。一次最多
           {{ maxRows }} 人。
         </p>
 
@@ -124,6 +125,32 @@
           />
         </div>
 
+        <!-- #3762：沒有同名也每列寫出配到誰，看過按一次確認；沒按的不算可匯入 -->
+        @if (matchedCount() > 0) {
+          <div class="flex flex-wrap items-center gap-3" data-testid="roster-import-confirm">
+            @if (matchedConfirmed()) {
+              <span class="flex items-center gap-2 text-sm text-zinc-700">
+                <i class="pi pi-check text-success-600"></i>已確認 {{ matchedCount() }} 位
+              </span>
+              <p-button
+                label="取消確認"
+                severity="secondary"
+                [text]="true"
+                size="small"
+                (onClick)="matchedConfirmed.set(false)"
+              />
+            } @else {
+              <span class="text-sm text-zinc-700">請看一下每一列配到的是不是檔案上那位：</span>
+              <p-button
+                [label]="'這些都對（' + matchedCount() + ' 位）'"
+                severity="secondary"
+                size="small"
+                (onClick)="matchedConfirmed.set(true)"
+              />
+            }
+          </div>
+        }
+
         <div
           class="flex max-h-[calc(var(--window-height,720px)*0.4)] flex-col overflow-y-auto rounded-md border border-zinc-200"
           role="table"
@@ -143,24 +170,38 @@
                 [class.font-medium]="blocked"
                 >{{ item.row.name }}</span
               >
-              <span class="text-sm wrap-anywhere text-zinc-500">{{ item.row.school }}</span>
+              <span class="text-sm wrap-anywhere text-zinc-500"
+                >{{ item.row.school
+                }}{{ item.row.grade ? ' · ' + gradeLabel(item.row.grade) : '' }}</span
+              >
+              <span class="justify-self-end text-sm wrap-anywhere">
+                <p-tag
+                  [value]="statusLabel(item.result)"
+                  [severity]="
+                    item.result?.status === 'matched' && matchedConfirmed()
+                      ? 'success'
+                      : 'secondary'
+                  "
+                />
+              </span>
 
               @if (item.result?.status === 'ambiguous') {
                 <p-select
-                  class="min-w-0 text-sm wrap-anywhere"
-                  [options]="candidateOptions(item.result!)"
+                  class="col-start-2 col-span-3 min-w-0 text-sm wrap-anywhere"
+                  [options]="candidateOptions(item)"
+                  optionDisabled="disabled"
                   [ngModel]="ambiguousChoice()[item.row.index]"
                   (ngModelChange)="onCandidateChoice(item.row.index, $event)"
-                  placeholder="同名同校，請指定"
+                  placeholder="請選是哪一位"
                   appendTo="body"
                 />
-              } @else {
-                <span class="justify-self-end text-sm wrap-anywhere">
-                  <p-tag
-                    [value]="statusLabel(item.result)"
-                    [severity]="item.result?.status === 'matched' ? 'success' : 'secondary'"
-                  />
-                </span>
+              }
+              @for (note of rowNotes(item); track note) {
+                <span
+                  class="col-start-2 col-span-3 text-xs leading-normal wrap-anywhere text-zinc-600"
+                  data-part="row-note"
+                  >{{ note }}</span
+                >
               }
             </div>
           }
@@ -168,8 +209,8 @@
 
         <p class="m-0 text-sm text-zinc-700">
           可匯入 <strong>{{ selectedStudentIds().length }}</strong> 人
-          @if (blockedCount() > 0) {
-            ，略過 {{ blockedCount() }} 人
+          @if (skippedCount() > 0) {
+            ，這次不加 {{ skippedCount() }} 人
           }
         </p>
 
@@ -216,8 +257,17 @@
             {{ invoicedText(enrolledCount(), invoicedTotal()) }}
           </p>
         }
-        @if (skippedCount() > 0) {
-          <p class="m-0 text-sm text-zinc-500">{{ skippedCount() }} 人略過（已在班上或建立失敗）</p>
+        @if (skippedRows().length > 0) {
+          <div class="flex w-full flex-col gap-1 text-left" data-testid="roster-import-skipped">
+            <p class="m-0 text-sm font-semibold text-zinc-700">
+              這 {{ skippedRows().length }} 位沒有加進來：
+            </p>
+            <ul class="m-0 pl-5 text-sm leading-relaxed text-zinc-600">
+              @for (skip of skippedRows(); track skip.index) {
+                <li>第 {{ skip.index }} 列 {{ skip.name }}：{{ skip.reason }}</li>
+              }
+            </ul>
+          </div>
         }
         <p class="m-0 text-sm text-zinc-500">生效日 {{ effectiveFrom() | date: 'yyyy-MM-dd' }}</p>
       </div>

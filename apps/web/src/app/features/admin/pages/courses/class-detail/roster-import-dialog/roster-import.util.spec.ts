@@ -11,8 +11,41 @@ describe('parseRosterSheet', () => {
 
     expect(result.error).toBeNull();
     expect(result.rows).toEqual([
-      { index: 1, name: '陳大同', school: '文山國中', error: null },
-      { index: 2, name: '林小美', school: '景美國中', error: null },
+      {
+        index: 1,
+        name: '陳大同',
+        school: '文山國中',
+        grade: null,
+        gradeUnreadable: false,
+        error: null,
+      },
+      {
+        index: 2,
+        name: '林小美',
+        school: '景美國中',
+        grade: null,
+        gradeUnreadable: false,
+        error: null,
+      },
+    ]);
+  });
+
+  it('第三欄年級選填（#3762）：國二、J2、j2 都讀成 J2；看不懂的標出來，不擋整列', () => {
+    const rows = parseRosterSheet([
+      ...HEADER,
+      ['甲', '文山國中', '國二'],
+      ['乙', '文山國中', 'j2'],
+      ['丙', '文山國中', ' 小 六 '],
+      ['丁', '文山國中', '八年級'],
+      ['戊', '文山國中', ''],
+    ]).rows;
+
+    expect(rows.map((r) => [r.grade, r.gradeUnreadable, r.error])).toEqual([
+      ['J2', false, null],
+      ['J2', false, null],
+      ['P6', false, null],
+      [null, true, null],
+      [null, false, null],
     ]);
   });
 
