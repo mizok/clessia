@@ -201,8 +201,8 @@ export function rosterEffects(c: RosterChange): string[] {
     const twice = on.filter((p) => p.refundTwice);
     const from = shortDate(c.swap.from);
     const to = shortDate(c.swap.to);
-    lines.push(`換過去後，${from} 變回沒有補課，會回到停課清單。`);
-    const keep = `換過去後，${from} 會回到停課清單，那堂請選「不退」，不然`;
+    lines.push(`換過去後，${from} 變回沒有補課，會回到「停課沒補課」。`);
+    const keep = `換過去後，${from} 會回到「停課沒補課」，那堂請選「不退」，不然`;
     const refunded = (p: MakeupAttendee) => p.notes.includes('refunded');
     say(twice.filter(refunded), ` ${to} 已經退過錢。${keep}會退兩堂。`, true);
     say(

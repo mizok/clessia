@@ -197,7 +197,7 @@ export async function noticeRefundTwice(
           kind: 'waived_session_attended' as const,
           dedupeKey: `makeup_swap:${swap.changeId}:${r.studentId}`,
           title: `${monthDay(swap.fromDate)} 停課請選「不退」`,
-          body: `${r.name} · ${p.className} · ${monthDay(swap.toDate)} ${r.refunded ? '已經退過錢' : '那堂沒收過錢'}。補課換過去後，${monthDay(swap.fromDate)} 會回到停課清單，那堂請選「不退」，不然${r.refunded ? '會退兩堂' : '等於兩堂都沒收'}`,
+          body: `${r.name} · ${p.className} · ${monthDay(swap.toDate)} ${r.refunded ? '已經退過錢' : '那堂沒收過錢'}。補課換過去後，${monthDay(swap.fromDate)} 會回到「停課沒補課」，那堂請選「不退」，不然${r.refunded ? '會退兩堂' : '等於兩堂都沒收'}`,
           url: '/admin/cancelled-unmade',
         })),
       ),
