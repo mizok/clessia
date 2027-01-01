@@ -191,8 +191,19 @@ export class RosterImportDialogComponent {
     return ids;
   });
 
+  /** 還沒處理的列：配上了還沒按「這些都對」、要選的還沒選。有就不能匯入（#3762 討論席 1/1） */
+  protected readonly pendingCount = computed(
+    () =>
+      this.reviewRows().filter(
+        ({ row, result }) =>
+          (result?.status === 'matched' && !this.matchedConfirmed()) ||
+          (result?.status === 'ambiguous' && !this.ambiguousChoice()[row.index]),
+      ).length,
+  );
+
+  /** 確定這次不加的：查無、已在班、別校、選了「都不是」或已在班的那位 */
   protected readonly skippedCount = computed(
-    () => this.rows().length - this.selectedStudentIds().length,
+    () => this.rows().length - this.selectedStudentIds().length - this.pendingCount(),
   );
 
   // ── 步驟一：讀檔 ──────────────────────────────────────────────────────
@@ -418,11 +429,12 @@ export class RosterImportDialogComponent {
   protected rowNotes(item: ReviewRow): string[] {
     const { row, result } = item;
     const notes: string[] = [];
-    if (row.gradeUnreadable) notes.push('年級看不懂，這欄先不看。');
+    if (row.gradeUnreadable) notes.push('檔案上的年級看不懂，請看下面的資料是不是同一位。');
     switch (result?.status) {
       case 'matched':
       case 'already_enrolled':
-        if (result.student) notes.push(`配到：${whoText(result.student) || result.student.name}`);
+        if (result.student)
+          notes.push(`系統裡的這位：${whoText(result.student) || result.student.name}`);
         break;
       case 'not_found':
         notes.push(`系統裡沒有這位。${ADD_FIRST}`);
@@ -485,16 +497,21 @@ export class RosterImportDialogComponent {
     return GRADE_LEVEL_LABELS[grade];
   }
 
-  protected statusLabel(result: BatchMatchResultItem | null): string {
+  /** 每列右邊的標籤：選好了就跟著變，不然會以為沒選成功（#3762 討論席 1/1） */
+  protected statusLabel(item: ReviewRow): string {
+    const { row, result } = item;
     switch (result?.status) {
       case 'matched':
         return this.matchedConfirmed() ? '可匯入' : '請確認';
-      case 'ambiguous':
-        return '需要指定';
+      case 'ambiguous': {
+        const choice = this.ambiguousChoice()[row.index];
+        if (!choice) return '請選一位';
+        return this.pickedCandidate(row.index, result)?.enrolled === false ? '可匯入' : '這次不加';
+      }
       case 'already_enrolled':
         return '已在班上';
       case 'not_found':
-        return '查無此學生';
+        return '系統裡沒有';
       case 'out_of_scope':
         return '別的分校有同名';
       default:
@@ -506,7 +523,7 @@ export class RosterImportDialogComponent {
   protected submit(force = false): void {
     const studentIds = this.selectedStudentIds();
     const plan = this.plan();
-    if (studentIds.length === 0 || !plan) return;
+    if (studentIds.length === 0 || !plan || this.pendingCount() > 0) return;
 
     this.busy.set(true);
     this.submitError.set(null);

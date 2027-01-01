@@ -140,7 +140,7 @@
                 (onClick)="matchedConfirmed.set(false)"
               />
             } @else {
-              <span class="text-sm text-zinc-700">請看一下每一列配到的是不是檔案上那位：</span>
+              <span class="text-sm text-zinc-700">請看一下，系統找到的是不是檔案上的那位。</span>
               <p-button
                 [label]="'這些都對（' + matchedCount() + ' 位）'"
                 severity="secondary"
@@ -176,12 +176,8 @@
               >
               <span class="justify-self-end text-sm wrap-anywhere">
                 <p-tag
-                  [value]="statusLabel(item.result)"
-                  [severity]="
-                    item.result?.status === 'matched' && matchedConfirmed()
-                      ? 'success'
-                      : 'secondary'
-                  "
+                  [value]="statusLabel(item)"
+                  [severity]="statusLabel(item) === '可匯入' ? 'success' : 'secondary'"
                 />
               </span>
 
@@ -208,9 +204,14 @@
         </div>
 
         <p class="m-0 text-sm text-zinc-700" data-testid="roster-import-count">
-          可匯入 <strong>{{ selectedStudentIds().length }}</strong> 人<span>{{
-            skippedCount() > 0 ? '，這次不加 ' + skippedCount() + ' 人' : ''
-          }}</span>
+          @if (pendingCount() > 0) {
+            還有 <strong>{{ pendingCount() }}</strong> 位要先確認或選好。這次不加
+            {{ skippedCount() }} 人。
+          } @else {
+            可匯入 <strong>{{ selectedStudentIds().length }}</strong> 人<span>{{
+              skippedCount() > 0 ? '，這次不加 ' + skippedCount() + ' 人' : ''
+            }}</span>
+          }
         </p>
 
         @if (conflicts().length > 0) {
@@ -292,7 +293,9 @@
         } @else {
           <p-button
             label="匯入"
-            [disabled]="selectedStudentIds().length === 0 || !plan() || busy()"
+            [disabled]="
+              selectedStudentIds().length === 0 || pendingCount() > 0 || !plan() || busy()
+            "
             [loading]="busy()"
             (onClick)="submit()"
           />

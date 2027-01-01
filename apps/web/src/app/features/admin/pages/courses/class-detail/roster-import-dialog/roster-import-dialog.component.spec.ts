@@ -285,7 +285,9 @@ describe('RosterImportDialogComponent', () => {
       component['matchedConfirmed'].set(false);
       fixture.detectChanges();
 
-      expect(shown()).toContain('配到：國二 · 新北市立景美國中 · 家長 王國峰 · 生日 2012-03-04');
+      expect(shown()).toContain(
+        '系統裡的這位：國二 · 新北市立景美國中 · 家長 王國峰 · 生日 2012-03-04',
+      );
       expect(component['selectedStudentIds']()).toEqual([]);
       const button = fixture.debugElement
         .queryAll(By.css('[data-testid="roster-import-confirm"] button'))
@@ -296,6 +298,53 @@ describe('RosterImportDialogComponent', () => {
 
       expect(component['selectedStudentIds']()).toEqual(['stu-1']);
       expect(shown()).toContain('已確認 1 位');
+    });
+
+    it('標籤跟著選的結果變；還有沒處理的就寫還有幾位、不能匯入（討論席 1/1）', async () => {
+      await setup();
+      batchMatchMock.mockReturnValue(
+        of({
+          results: [
+            M1,
+            {
+              index: 1,
+              status: 'ambiguous',
+              candidates: [cand('a', { enrolled: true }), cand('b')],
+              reasons: ['same_name'],
+              elsewhere: false,
+            },
+            { index: 2, status: 'not_found' },
+          ],
+        }),
+      );
+      seedRows([
+        row(1, '陳大同', '文山國中'),
+        row(2, '周子芸', '景美國中'),
+        row(3, '林新生', '景美國中'),
+      ]);
+      component['matchedConfirmed'].set(false);
+      fixture.detectChanges();
+      const labels = () => component['reviewRows']().map((r) => component['statusLabel'](r));
+      const count = () =>
+        (fixture.nativeElement.querySelector('[data-testid="roster-import-count"]') as HTMLElement)
+          .textContent!.replace(/\s+/g, ' ')
+          .trim();
+
+      expect(labels()).toEqual(['請確認', '請選一位', '系統裡沒有']);
+      expect(count()).toBe('還有 2 位要先確認或選好。這次不加 1 人。');
+      component['submit']();
+      expect(batchCreateMock).not.toHaveBeenCalled();
+
+      component['matchedConfirmed'].set(true);
+      component['onCandidateChoice'](2, 'b');
+      fixture.detectChanges();
+      expect(labels()).toEqual(['可匯入', '可匯入', '系統裡沒有']);
+      expect(count()).toBe('可匯入 2 人，這次不加 1 人');
+
+      component['onCandidateChoice'](2, 'a');
+      expect(labels()[1]).toBe('這次不加');
+      component['onCandidateChoice'](2, 'not-yet');
+      expect(labels()[1]).toBe('這次不加');
     });
 
     it('檔案同名兩列：一位只能選一次，別列選走的寫在第幾列；也可以選「都不是，這位還沒建檔」', async () => {
@@ -412,7 +461,7 @@ describe('RosterImportDialogComponent', () => {
           row: { ...row(4, '甲', '景美國中'), gradeUnreadable: true },
           result: null,
         }),
-      ).toEqual(['年級看不懂，這欄先不看。']);
+      ).toEqual(['檔案上的年級看不懂，請看下面的資料是不是同一位。']);
     });
 
     it('匯入完列出略過了誰、為什麼', async () => {
