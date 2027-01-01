@@ -12,6 +12,7 @@ import { classSettleList } from '../lib/class-settle';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { rollCallAbsent } from '../test-utils/roll-call';
 
 /**
  * **班停過又恢復，帳單多收或少收（#3697）**：按天多收的進停課沒補課；少收的通知帳單那間分校的財務。
@@ -726,6 +727,7 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
       });
       expect(extra).toMatchObject({ status: 201 });
       expect(await notes()).toEqual([]);
+      await rollCallAbsent(q, ctx.orgId, extra.body['data'].id);
       expect(
         await send('PATCH', `/api/sessions/${extra.body['data'].id}/makeup`, {
           makeupForSessionId: await idOf('2026-03-18'),
@@ -991,6 +993,7 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
           expect(extra).toMatchObject({ status: 201 });
           expect(await bodies()).toEqual([]);
           const id = extra.body['data'].id as string;
+          await rollCallAbsent(q, ctx.orgId, id);
           expect(
             await send('PATCH', `/api/sessions/${id}/makeup`, {
               makeupForSessionId: origin,

@@ -29,7 +29,7 @@
     @if (currentFailed()) {
       <p class="session-op-form__hint" role="alert">讀不到現在的補課名單，請關閉後重試。</p>
     }
-    <app-makeup-roster-list [roster]="roster" [effects]="effects()" />
+    <app-makeup-roster-list [roster]="roster" [effects]="effects()" [afterClass]="afterClass()" />
   </div>
 
   <ng-container dialogFoot>

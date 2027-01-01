@@ -1273,33 +1273,34 @@ run('#3471 ② 排補課的共用寫入', () => {
 
     it('下課後才登記請假：拿掉以後回停課清單，堂數不扣', () =>
       world(async (w) => {
-        const { hua, ming } = w.student;
+        const { hua, ming, xin } = w.student;
         await w.q("update enrollments set billing_mode = 'session_pack' where id = $1", [
-          w.enrollment.ming,
+          w.enrollment.xin,
         ]);
         await w.insert('session_packs', {
           org_id: w.org,
-          enrollment_id: w.enrollment.ming,
+          enrollment_id: w.enrollment.xin,
           purchased_count: 8,
           purchased_at: START,
         });
         const left = async () =>
-          (await packsLeft(w.db, { orgId: w.org, enrollmentIds: [w.enrollment.ming], today })).get(
-            w.enrollment.ming,
+          (await packsLeft(w.db, { orgId: w.org, enrollmentIds: [w.enrollment.xin], today })).get(
+            w.enrollment.xin,
           );
         const asked = async () =>
           (await undecidedSessions(w.db, { orgId: w.org, sessionIds: [w.cancelled] })).map(
             (u) => u.studentId,
           );
-        const before = await left();
-        const m = await makeupOn(w, day(-2), [hua, ming]);
+        const m = await makeupOn(w, day(-2), [hua, ming, xin]);
         await m.mark(hua, 'present');
-        await leave(w, ming, day(-2));
-        await m.mark(ming, 'on_leave');
+        for (const late of [ming, xin]) {
+          await leave(w, late, day(-2));
+          await m.mark(late, 'on_leave');
+        }
         expect(await asked()).not.toContain(ming);
         expect(await codeOf(replace(w, m.id, [hua]))).toBe('OK');
         expect(await asked()).toContain(ming);
-        expect(await left()).toBe(before);
+        expect(await left()).toBe(8);
       }));
 
     it('班已經結束：結束前上完的補課仍可加人、拿掉沒來的人', () =>

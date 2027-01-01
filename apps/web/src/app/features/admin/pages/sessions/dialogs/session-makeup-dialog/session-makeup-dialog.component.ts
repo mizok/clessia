@@ -15,6 +15,7 @@ import { type Observable, map } from 'rxjs';
 
 import {
   type MakeupAttendee,
+  type MakeupAttendees,
   type MakeupCandidate,
   type Session,
   SessionsService,
@@ -25,7 +26,7 @@ import { operationErrorMessage } from '@shared/utils/api-error.util';
 import { SystemClockService, taipeiWallClock } from '@core/system-clock.service';
 import { hasSessionEnded } from '@shared/utils/session-time.util';
 import { MakeupRosterListComponent } from '../makeup-roster-list.component';
-import { makeupRoster, rosterEffects } from '../makeup-roster';
+import { type RosterChange, callText, makeupRoster, rosterEffects, toCall } from '../makeup-roster';
 
 /**
  * 這堂補課補的是哪一堂停課、誰要來（#592、#3471）。只有單獨加開的課能指定。
@@ -70,18 +71,20 @@ export class SessionMakeupDialogComponent implements OnInit {
   });
 
   /** 現在的名單；`null`＝這堂還沒有名單，`undefined`＝還沒讀到 */
-  private readonly current = signal<readonly MakeupAttendee[] | null | undefined>(undefined);
+  private readonly current = signal<MakeupAttendees | null | undefined>(undefined);
   protected readonly currentFailed = signal(false);
   protected readonly ready = computed(() => this.current() !== undefined);
   private readonly before = computed(() => {
     const list = this.current();
-    return list ? new Set(list.filter((p) => p.checked).map((p) => p.studentId)) : null;
+    return list ? new Set(list.data.filter((p) => p.checked).map((p) => p.studentId)) : null;
   });
   /** 沒換補哪一堂：只改名單 */
   protected readonly editing = computed(
     () => !!this.current() && this.selectedId() === (this.existingLink()?.id ?? null),
   );
   protected readonly ended = signal(false);
+  /** 上完才第一次指定：名單只有出席的 */
+  protected readonly afterClass = computed(() => this.ended() && this.current() === null);
 
   /** 換補另一堂的兩個日期；第一次指定、只改名單＝null */
   private readonly swap = computed(() => {
@@ -90,17 +93,18 @@ export class SessionMakeupDialogComponent implements OnInit {
     return from && to ? { from, to } : null;
   });
 
+  private readonly change = computed((): RosterChange => ({
+    people: this.roster.people(),
+    isOn: this.roster.isOn,
+    kind: this.editing() ? 'edit' : 'assign',
+    before: this.before(),
+    date: this.session()?.sessionDate ?? '',
+    today: this.clock.todayTaipei(),
+    ended: this.ended(),
+    swap: this.swap(),
+  }));
   protected readonly effects = computed(() => {
-    const lines = rosterEffects({
-      people: this.roster.people(),
-      isOn: this.roster.isOn,
-      kind: this.editing() ? 'edit' : 'assign',
-      before: this.before(),
-      date: this.session()?.sessionDate ?? '',
-      today: this.clock.todayTaipei(),
-      ended: this.ended(),
-      swap: this.swap(),
-    });
+    const lines = rosterEffects(this.change());
     return this.editing() && !this.changed() ? [...lines, '名單還沒有改。'] : lines;
   });
   private readonly changed = computed(() => {
@@ -135,9 +139,9 @@ export class SessionMakeupDialogComponent implements OnInit {
     const s = this.session();
     if (!s) return;
     this.sessionsService.listAttendees(s.id).subscribe({
-      next: ({ data }) => {
+      next: (list) => {
         this.currentFailed.set(false);
-        this.current.set(data.length > 0 ? data : null);
+        this.current.set(list.data.length > 0 ? list : null);
         this.select(selected);
       },
       error: () => this.currentFailed.set(true),
@@ -189,17 +193,19 @@ export class SessionMakeupDialogComponent implements OnInit {
     const s = this.session();
     if (!s || !this.canSubmit()) return;
     const attendeeIds = this.roster.attendeeIds();
+    const call = toCall(this.change());
     if (this.editing()) {
       const saved = this.sessionsService
         .updateAttendees(s.id, attendeeIds)
         .pipe(map(({ data }) => data));
-      this.save(s.id, saved, '補課名單已儲存');
+      this.save(s.id, saved, '補課名單已儲存', call);
       return;
     }
     this.save(
       s.id,
       this.sessionsService.setMakeup(s.id, this.selectedId()!, attendeeIds),
       '已指定補課',
+      call,
     );
   }
 
@@ -210,11 +216,25 @@ export class SessionMakeupDialogComponent implements OnInit {
     this.save(s.id, this.sessionsService.clearMakeup(s.id), '已解除補課連結');
   }
 
-  private save(sessionId: string, request: Observable<unknown>, successDetail: string): void {
+  /** `call`＝收不到通知、要打電話的人；存好再提醒一次 */
+  private save(
+    sessionId: string,
+    request: Observable<unknown>,
+    successDetail: string,
+    call: readonly MakeupAttendee[] = [],
+  ): void {
     this.submitting.set(true);
     request.subscribe({
       next: (res) => {
         this.messageService.add({ severity: 'success', summary: '成功', detail: successDetail });
+        if (call.length > 0) {
+          this.messageService.add({
+            severity: 'warn',
+            summary: '補課名單已經存好，還要打電話',
+            detail: callText(call),
+            life: 10000,
+          });
+        }
         if ((res as { notified?: boolean } | null)?.notified === false) {
           this.messageService.add({
             severity: 'warn',

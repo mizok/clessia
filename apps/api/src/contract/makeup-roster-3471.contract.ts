@@ -23,6 +23,7 @@ import { withdrawalSessions } from '../lib/withdraw-enrollment';
 import { canWaive, planSettlement } from '../lib/withdraw-settlement';
 import { cardPeriodsOf } from '../test-utils/card-periods';
 import { BORROW_SEED_ADMIN, SEED_ADMIN_USER, SEED_STAFF_USER } from '../test-utils/seed-borrow';
+import { rollCallAbsent } from '../test-utils/roll-call';
 
 // 只為了讓「通知發不出去」能發生；平常走真的那支
 vi.mock('../lib/notify-schedule', async (original) => {
@@ -1671,6 +1672,7 @@ run('#3471 補課名單：各呼叫端', () => {
       ]);
 
       const past = await setup(-1);
+      await rollCallAbsent(q, ctx.orgId, past.id);
       expect((await designate(past)).status).toBe(200);
       await vi.waitFor(async () => expect((await notesOf(past.id)).length).toBeGreaterThan(0));
       expect((await notesOf(past.id)).filter((n) => n.title.endsWith('不用來'))).toEqual([]);

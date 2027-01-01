@@ -117,9 +117,9 @@ export interface SessionMakeupLink {
 export interface MakeupAttendee {
   studentId: string;
   name: string;
-  /** 預設排不排；改名單時＝現在在不在名單上 */
+  /** 在不在名單上：存過的照名單，還沒存過的由後端判誰要補 */
   checked: boolean;
-  /** 那堂已經出席，不能取消 */
+  /** 那堂已經出席，不能拿掉 */
   attended: boolean;
   /** 那堂請假了 */
   onLeave: boolean;
@@ -130,11 +130,24 @@ export interface MakeupAttendee {
   meal: 'cancel' | 'today' | 'billed' | null;
   /** 換補這堂之後，原本補的那堂回停課清單，財務再退就多退一堂 */
   refundTwice: boolean;
+  /** 上完了、第一次指定，他還沒點名：點完才能指定 */
+  unmarked: boolean;
+  /** 財務對停課那堂選過「不退」；排進補課就取消 */
+  decision: 'keep' | null;
+  /** 有家長收得到通知；學生本人有帳號不算 */
+  parentReachable: boolean;
+}
+
+export interface MakeupAttendees {
+  data: MakeupAttendee[];
+  /** 補課那天停權、排不進來的人（姓名） */
+  suspended: string[];
 }
 
 export type MakeupNote =
   | 'refunded'
   | 'not_enrolled_then'
+  | 'suspended_then'
   | 'no_sessions_left'
   | 'class_end_unbilled'
   | 'suspended_unbilled';
@@ -502,7 +515,7 @@ export class SessionsService {
   listMakeupAttendees(
     cancelledId: string,
     query: MakeupAttendeesQuery,
-  ): Observable<{ data: MakeupAttendee[] }> {
+  ): Observable<MakeupAttendees> {
     let params = new HttpParams();
     if (query.sessionId !== undefined) {
       params = params.set('sessionId', query.sessionId);
@@ -511,15 +524,14 @@ export class SessionsService {
       params = params.set('startTime', query.startTime);
       params = params.set('endTime', query.endTime);
     }
-    return this.http.get<{ data: MakeupAttendee[] }>(
-      `${this.endpoint}/${cancelledId}/makeup-attendees`,
-      { params },
-    );
+    return this.http.get<MakeupAttendees>(`${this.endpoint}/${cancelledId}/makeup-attendees`, {
+      params,
+    });
   }
 
-  /** 這堂現在的補課名單，勾著的是在名單上的；沒有名單的課回空的（#3471） */
-  listAttendees(sessionId: string): Observable<{ data: MakeupAttendee[] }> {
-    return this.http.get<{ data: MakeupAttendee[] }>(`${this.endpoint}/${sessionId}/attendees`);
+  /** 這堂現在的補課名單，`checked` 是在名單上的；沒有名單的課回空的（#3471） */
+  listAttendees(sessionId: string): Observable<MakeupAttendees> {
+    return this.http.get<MakeupAttendees>(`${this.endpoint}/${sessionId}/attendees`);
   }
 
   /** 改補課名單，傳整份。`notified: false`＝名單存了，通知沒發出去 */

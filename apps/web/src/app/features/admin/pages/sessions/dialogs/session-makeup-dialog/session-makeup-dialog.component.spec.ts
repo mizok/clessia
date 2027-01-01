@@ -42,6 +42,9 @@ describe('SessionMakeupDialogComponent', () => {
     sessionsLeft: null,
     meal: null,
     refundTwice: false,
+    unmarked: false,
+    decision: null,
+    parentReachable: true,
     ...over,
   });
 
@@ -67,9 +70,10 @@ describe('SessionMakeupDialogComponent', () => {
     rosterSpy = vi.fn().mockReturnValue(
       of({
         data: [kid('hua', '小華'), kid('ming', '小明', { checked: false, meal: 'cancel' })],
+        suspended: [],
       }),
     );
-    currentSpy = vi.fn().mockReturnValue(of({ data: current }));
+    currentSpy = vi.fn().mockReturnValue(of({ data: current, suspended: [] }));
     updateSpy = vi.fn().mockReturnValue(of({ data: { added: 0, removed: 1, notified: true } }));
     close = vi.fn();
     add = vi.fn();
@@ -135,10 +139,40 @@ describe('SessionMakeupDialogComponent', () => {
     [...(f.nativeElement as HTMLElement).querySelectorAll('[data-testid="roster-effects"] li')].map(
       (li) => li.textContent!.trim(),
     );
-  const box = (f: { nativeElement: unknown }, name: string) =>
-    [...(f.nativeElement as HTMLElement).querySelectorAll('[data-testid="roster-person"]')]
-      .find((row) => row.textContent!.includes(name))!
-      .querySelector('input')!;
+  /** 名單上的人 */
+  const listed = (f: { nativeElement: unknown }) =>
+    [...(f.nativeElement as HTMLElement).querySelectorAll('[data-testid="roster-person"]')].map(
+      (row) => row.querySelector('span')!.textContent!.trim(),
+    );
+  const row = (f: { nativeElement: unknown }, name: string) =>
+    [
+      ...(f.nativeElement as HTMLElement).querySelectorAll(
+        '[data-testid="roster-person"], [data-testid="roster-other"]',
+      ),
+    ].find((r) => r.querySelector('span')!.textContent!.trim() === name);
+  /** 在名單上就拿掉，不在就加進來 */
+  const move = (
+    f: { nativeElement: unknown; detectChanges: () => void },
+    ...people: readonly string[]
+  ) => {
+    const el = f.nativeElement as HTMLElement;
+    const find = (name: string) =>
+      el.querySelector<HTMLButtonElement>(
+        `[aria-label="拿掉${name}"], [aria-label="把${name}加進來"]`,
+      );
+    for (const name of people) {
+      if (!find(name)) el.querySelector<HTMLButtonElement>('[data-testid="roster-more"]')!.click();
+      f.detectChanges();
+      find(name)!.click();
+      f.detectChanges();
+    }
+  };
+  const why = (f: { nativeElement: unknown }) =>
+    [
+      ...(f.nativeElement as HTMLElement).querySelectorAll(
+        '[data-testid="roster-why-not"] li span',
+      ),
+    ].map((x) => x.textContent!.trim());
   const button = (f: { nativeElement: unknown }) =>
     (f.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[data-testid="op-submit"]')!;
   const act = (f: { componentInstance: unknown }) =>
@@ -151,15 +185,13 @@ describe('SessionMakeupDialogComponent', () => {
     act(f).select('c1');
     f.detectChanges();
     expect(lines(f)).toEqual([
-      '勾的 1 位，家長會收到補課通知。',
+      '名單上有 1 位的家長會收到補課通知。',
       '小明的家長會收到「不用來」的通知。',
       '小明 9/20 的餐會取消。',
     ]);
-    box(f, '小明').click();
-    box(f, '小華').click();
-    f.detectChanges();
+    move(f, '小明', '小華');
     expect(lines(f)).toEqual([
-      '勾的 1 位，家長會收到補課通知。',
+      '名單上有 1 位的家長會收到補課通知。',
       '小華的家長會收到「不用來」的通知。',
     ]);
     act(f).submit();
@@ -167,14 +199,85 @@ describe('SessionMakeupDialogComponent', () => {
     expect(updateSpy).not.toHaveBeenCalled();
   });
 
-  it('一位都沒勾：說明、不能送', () => {
+  it('一位都不剩：說明、不能送', () => {
     const f = create();
     act(f).select('c1');
     f.detectChanges();
-    box(f, '小華').click();
-    f.detectChanges();
-    expect(lines(f)).toContain('至少要勾一位。沒有人要來的話，請把這堂停課。');
+    move(f, '小華');
+    expect(f.nativeElement.querySelector('[data-testid="roster-empty"]').textContent.trim()).toBe(
+      '名單上至少要有一位，才能儲存。',
+    );
     expect(button(f).disabled).toBe(true);
+  });
+
+  describe('上完才第一次指定', () => {
+    const after = '2026-09-21T12:00:00+08:00';
+    const open = (data: MakeupAttendee[], now = after) => {
+      const f = create({ session }, [], now);
+      rosterSpy.mockReturnValue(of({ data, suspended: [] }));
+      act(f).select('c1');
+      f.detectChanges();
+      return f;
+    };
+    const came = { checked: true, attended: true };
+    const absent = { checked: false };
+
+    it('名單只有出席的；沒來的寫會回到停課清單，漏點的可以加進來', () => {
+      const f = open([kid('hua', '小華', came), kid('ming', '小明', absent)]);
+      expect(listed(f)).toEqual(['小華']);
+      expect(why(f)).toEqual(['小明沒有來，會回到停課清單。']);
+      move(f, '小明');
+      expect([listed(f), why(f)]).toEqual([['小華', '小明'], []]);
+      button(f).click();
+      expect(setSpy).toHaveBeenCalledWith('s1', 'c1', ['hua', 'ming']);
+    });
+
+    it.each([
+      [
+        '整堂',
+        [kid('hua', '小華', { ...absent, unmarked: true }), kid('m', '小明', { unmarked: true })],
+        '這堂課還沒有點名。請先點名，再指定成補課。',
+      ],
+      [
+        '一部分',
+        [kid('hua', '小華', came), kid('ming', '小明', { ...absent, unmarked: true })],
+        '小明還沒有點名。請先點完，再指定成補課。',
+      ],
+    ])('%s還沒點名：說明、不列名單、不能存', (_n, data, text) => {
+      const f = open(data);
+      const problem = f.nativeElement.querySelector('[data-testid="roster-problem"]');
+      expect(problem.textContent.trim()).toBe(text);
+      expect(listed(f)).toEqual([]);
+      expect(button(f).disabled).toBe(true);
+    });
+
+    it('沒有人來：說明、仍可加人', () => {
+      const f = open([kid('hua', '小華', absent)]);
+      expect(f.nativeElement.textContent).toContain('這堂課沒有人來。');
+      expect(button(f).disabled).toBe(true);
+      move(f, '小華');
+      expect(button(f).disabled).toBe(false);
+    });
+  });
+
+  it('家長沒有帳號：不算在收到通知的人數裡，存檔前寫打電話，存好再提醒一次', () => {
+    const f = create();
+    rosterSpy.mockReturnValue(
+      of({
+        data: [
+          kid('hua', '小華'),
+          kid('an', '小安', { parentReachable: false }),
+          kid('ming', '小明', { checked: false, parentReachable: false }),
+        ],
+        suspended: [],
+      }),
+    );
+    act(f).select('c1');
+    f.detectChanges();
+    const call = '小安、小明的家長沒有帳號，收不到通知，請打電話告訴他們。';
+    expect(lines(f)).toEqual(['名單上有 1 位的家長會收到補課通知。', call]);
+    button(f).click();
+    expect(add).toHaveBeenLastCalledWith(expect.objectContaining({ detail: call }));
   });
 
   describe('改名單', () => {
@@ -192,54 +295,29 @@ describe('SessionMakeupDialogComponent', () => {
       const f = create({ session: linked }, now);
       expect(currentSpy).toHaveBeenCalledWith('s1');
       expect(rosterSpy).not.toHaveBeenCalled();
-      expect([box(f, '小安').checked, box(f, '小華').checked, box(f, '小明').checked]).toEqual([
-        true,
-        true,
-        false,
-      ]);
+      expect(listed(f)).toEqual(['小安', '小華']);
+      expect(why(f)).toEqual(['小明不用補，這堂已經退錢了。']);
       expect(lines(f)).toEqual(['名單還沒有改。']);
       expect(button(f).disabled).toBe(true);
     });
 
-    it('已出席的不能取消；堂數負的只寫用完、不印數字', () => {
+    it('已出席的沒有「拿掉」；堂數負的只寫用完、不印數字', () => {
       const f = create({ session: linked }, now);
-      expect(box(f, '小安').disabled).toBe(true);
-      const ming = box(f, '小明').closest('label')!.textContent!;
-      expect(ming).toContain('已經退過錢・堂數用完');
+      expect(row(f, '小安')!.querySelector('button')).toBeNull();
+      move(f, '小明');
+      const ming = row(f, '小明')!.textContent!;
+      expect(ming).toContain('這堂已經退過錢，來補課不會自動收回・堂數用完');
       expect(ming).not.toMatch(/\d/);
-    });
-
-    it('全選、全部取消：已出席的照樣勾著；全勾只剩全部取消、全沒勾只剩全選', () => {
-      const f = create({ session: linked }, now);
-      const link = (label: string) =>
-        [...(f.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('button')].find(
-          (b) => b.textContent!.trim() === label,
-        );
-      const checked = () => ['小安', '小華', '小明'].map((name) => box(f, name).checked);
-      expect([!!link('全選'), !!link('全部取消')]).toEqual([true, true]);
-      link('全選')!.click();
-      f.detectChanges();
-      expect(checked()).toEqual([true, true, true]);
-      expect([!!link('全選'), !!link('全部取消')]).toEqual([false, true]);
-      link('全部取消')!.click();
-      f.detectChanges();
-      expect(checked()).toEqual([true, false, false]);
-      expect([!!link('全選'), !!link('全部取消')]).toEqual([true, false]);
-      button(f).click();
-      expect(updateSpy).toHaveBeenCalledWith('s1', ['an']);
     });
 
     it('只寫有變的人；存檔走改名單，不重新指定', () => {
       const f = create({ session: linked }, now);
-      box(f, '小華').click();
-      box(f, '小明').click();
-      f.detectChanges();
+      move(f, '小華', '小明');
       expect(lines(f)).toEqual([
         '小明的家長會收到補課通知。',
         '小明那天要吃飯的話，餐要另外訂。',
         '小華的家長會收到「不用來」的通知。',
         '小華 9/20 的餐已經開進帳單，不會取消；要退請到帳單按「退費」。',
-        '小明已經退過錢，來補課不會自動收回。',
       ]);
       button(f).click();
       expect(updateSpy).toHaveBeenCalledWith('s1', ['an', 'ming']);
@@ -250,17 +328,15 @@ describe('SessionMakeupDialogComponent', () => {
     it('名單存了、通知沒發出去：要說', () => {
       const f = create({ session: linked }, now);
       updateSpy.mockReturnValue(of({ data: { added: 0, removed: 1, notified: false } }));
-      box(f, '小華').click();
-      f.detectChanges();
+      move(f, '小華');
       button(f).click();
       expect(add).toHaveBeenLastCalledWith(expect.objectContaining({ summary: '通知沒有發出去' }));
     });
 
-    it('換補另一堂：重新勾，走指定補課', () => {
+    it('換補另一堂：名單重讀，走指定補課', () => {
       const f = create({ session: linked }, now);
-      // 在原本名單上改過的勾，換一堂就不算了
-      box(f, '小華').click();
-      box(f, '小明').click();
+      // 在原本名單上改過的，換一堂就不算了
+      move(f, '小華', '小明');
       act(f).select('c1');
       f.detectChanges();
       expect(rosterSpy).toHaveBeenCalledWith('c1', { sessionId: 's1' });
@@ -286,17 +362,14 @@ describe('SessionMakeupDialogComponent', () => {
 
     it('解除過連結、名單還在：照樣能改', () => {
       const f = create({ session }, now);
-      box(f, '小明').click();
-      f.detectChanges();
+      move(f, '小明');
       button(f).click();
       expect(updateSpy).toHaveBeenCalledWith('s1', ['an', 'hua', 'ming']);
     });
 
     it('已經上完：仍可加人，不寫「不用來」與訂餐；不能解除', () => {
       const f = create({ session: linked }, now, '2026-09-21T12:00:00+08:00');
-      box(f, '小明').click();
-      box(f, '小華').click();
-      f.detectChanges();
+      move(f, '小明', '小華');
       expect(lines(f)).toContain('小明的家長會收到補課通知。');
       expect(lines(f).join()).not.toMatch(/不用來|另外訂/);
       expect(f.nativeElement.textContent).not.toContain('解除連結');
@@ -312,8 +385,7 @@ describe('SessionMakeupDialogComponent', () => {
         kid('e', '戊'),
       ] as MakeupAttendee[];
       const f = create({ session: linked }, today, '2026-09-20T12:00:00+08:00');
-      for (const name of ['甲', '乙', '丙', '丁']) box(f, name).click();
-      f.detectChanges();
+      move(f, '甲', '乙', '丙', '丁');
       expect(lines(f)).toEqual([
         '甲、乙等 4 位的家長會收到「不用來」的通知。',
         '甲今天的餐照收。',
@@ -329,8 +401,7 @@ describe('SessionMakeupDialogComponent', () => {
       const people = [...kids, kid('z', '壬')] as MakeupAttendee[];
       const shown = (at: string) => {
         const f = create({ session: linked }, people, at);
-        for (const { name } of kids) box(f, name).click();
-        f.detectChanges();
+        move(f, ...kids.map((k) => k.name));
         return lines(f);
       };
       expect(shown('2026-09-20T12:00:00+08:00')).toEqual([
@@ -357,6 +428,7 @@ describe('SessionMakeupDialogComponent', () => {
             kid('c', '丙', { notes: ['refunded'] }),
             kid('d', '丁', { notes: ['refunded'], refundTwice: true, checked: false }),
           ],
+          suspended: [],
         }),
       );
       act(f).select('c1');
@@ -367,7 +439,6 @@ describe('SessionMakeupDialogComponent', () => {
           '換過去後，8/28 變回沒有補課，會回到停課清單。',
           `甲 ${to} 已經退過錢。換過去後，8/28 會回到停課清單，那堂請選「不退」，不然會退兩堂。`,
           `乙 ${to} 那堂沒收過錢。換過去後，8/28 會回到停課清單，那堂請選「不退」，不然等於兩堂都沒收。`,
-          '丙已經退過錢，來補課不會自動收回。',
         ]),
       );
       expect(el.textContent).toContain('停權，那堂沒收費');
@@ -415,7 +486,7 @@ describe('SessionMakeupDialogComponent', () => {
     c.select('c1');
     f.detectChanges();
     const el = f.nativeElement as HTMLElement;
-    expect(el.textContent).toContain('這堂補課沒有學生可以排。');
+    expect(el.textContent).toContain('沒有學生需要補這堂課。');
     expect(el.querySelector<HTMLButtonElement>('[data-testid="op-submit"]')!.disabled).toBe(true);
     c.submit();
     expect(setSpy).not.toHaveBeenCalled();
