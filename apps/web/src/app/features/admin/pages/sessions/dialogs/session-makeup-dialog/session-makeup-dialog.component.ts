@@ -14,7 +14,6 @@ import { format, parseISO } from 'date-fns';
 import { type Observable, map } from 'rxjs';
 
 import {
-  type MakeupAttendee,
   type MakeupAttendees,
   type MakeupCandidate,
   type Session,
