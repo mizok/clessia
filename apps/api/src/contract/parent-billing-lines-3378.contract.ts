@@ -177,6 +177,7 @@ run('家長繳費頁上方摘要分行（R40，#3378）', () => {
       'delete from session_waivers where org_id = $1',
       'delete from refund_actions where org_id = $1',
       'delete from schedule_changes where org_id = $1',
+      'delete from meal_records where org_id = $1',
       'delete from payment_records where org_id = $1',
       'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
       'delete from invoices where org_id = $1',
@@ -385,6 +386,22 @@ run('家長繳費頁上方摘要分行（R40，#3378）', () => {
     it('退過 1,000 又撤回、錢已經給了：當成只繳 6,000，照比例', async () => {
       await pay('refund', 1000);
       expect([await parentPaid(), await previewPaid()]).toEqual([[2571], [2571, 2571]]);
+    });
+
+    it('一筆餐費包到結束日之前的餐：預覽只算之後那幾天的', async () => {
+      const mealItem = await one(
+        "insert into invoice_items (invoice_id, type, amount, period_month) values ($1, 'meal', 160, $2)",
+        [invoice, THIS],
+      );
+      await pay('payment', 160);
+      for (const date of [THIS, nextDay(THIS, 4)]) {
+        await q(
+          `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id)
+           values ($1, $2, $3, $4, 80, $5)`,
+          [ctx.orgId, fx.campus, kid, date, mealItem],
+        );
+      }
+      expect((await previewPaid()).sort()).toEqual([3000, 3000, 80].sort());
     });
 
     it('整張少收到 0 元：家長頁寫 0，預覽照開、不列', async () => {

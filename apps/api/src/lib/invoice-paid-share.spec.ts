@@ -121,6 +121,21 @@ describe('paidByItem：一張帳單的錢，各項算繳了多少（#3754 定案
       expect(paid(5250, items, waived)).toEqual({ '02': 3000, '03': 2250 });
     });
 
+    it('兩班都少收：各扣各的', () => {
+      const feb = { from: '2027-02-01', to: '2027-02-28' };
+      const items = [
+        ...two,
+        item('b', 'tuition', 3000, { enrollmentId: 'B', ...feb }),
+        waive(750),
+        waive(600, 'B'),
+      ];
+      const waived = [
+        { enrollmentId: 'A', date: '2027-03-10', amount: 750 },
+        { enrollmentId: 'B', date: '2027-02-10', amount: 600 },
+      ];
+      expect(paid(7650, items, waived)).toEqual({ '02': 3000, '03': 2250, b: 2400 });
+    });
+
     it('別班同一天的少收不會扣到這班', () => {
       const items = [
         month('02', '28'),
