@@ -193,7 +193,7 @@ run('#3762 新增前先問', () => {
     await student('otherLi', '李四', { org: fx.otherOrg });
 
     // 家長要有 ba_user（只讀借兩位既有的，c2 不寫）；(user_id, org_id) 唯一，兩位家長用不同人
-    const users = await q<{ id: string }>('select id from ba_user order by created_at limit 2');
+    const users = await q<{ id: string }>('select id from ba_user order by id limit 2');
     fx.parent = await one("insert into parents (org_id, user_id, name) values ($1, $2, '陳美玲')", [
       ctx.orgId,
       users[0]!.id,

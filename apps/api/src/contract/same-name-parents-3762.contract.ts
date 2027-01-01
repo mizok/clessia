@@ -382,9 +382,15 @@ run('新增家長／匯入時同名學生要先問（#3762）', () => {
       expect(r.body['sameName']).toHaveLength(1);
       expect(r.body['sameName'][0].rowIndex).toBe(0);
       expect(r.body['sameName'][0].existingChildId).toBeNull();
+      // 前面「是另一位，照樣新增」那則又建了一位王小明：名單＝這個機構所有的王小明
+      const all = await q<{ id: string }>(
+        "select id from students where org_id = $1 and replace(name, ' ', '') = '王小明'",
+        [ctx.orgId],
+      );
       expect(
         r.body['sameName'][0].students.map((s: { studentId: string }) => s.studentId).sort(),
-      ).toEqual([fx.wangA, fx.wangB].sort());
+      ).toEqual(all.map((s) => s.id).sort());
+      expect(all.map((s) => s.id)).toEqual(expect.arrayContaining([fx.wangA, fx.wangB]));
     });
 
     it('有同名沒選：整批 409，帳號都沒建', async () => {

@@ -4,7 +4,7 @@ import { authorizeActingAs } from './login-links/authorize';
 import { chunkByUrlLength, inChunks } from '../lib/in-chunks';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Context } from 'hono';
-import type { PoolClient } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { getAuth } from '../lib/get-auth';
 import { mintLoginLinkForRequest } from './login-links/mint';
 import { requireAdminMiddleware } from '../middleware/auth';
@@ -53,6 +53,7 @@ import {
   sameNameConflict,
   type SameNameResult,
 } from '../lib/same-name-students';
+import { studentNameKey } from '../lib/same-name';
 import {
   BatchAbort,
   batchEnrollInTx,
@@ -2008,6 +2009,29 @@ app.openapi(
  * 電話／Email 已經是系統裡**不同名**家長的列。預檢與匯入共用（#3301：原本只有預檢擋，直接打匯入 API
  * 會把孩子掛到別人名下）。讀不到回 null —— 不能當成沒有衝突。
  */
+/** 這幾位學生裡，有沒有人已經是「電話或 Email 跟這列一樣的家長」的孩子（#3762：重匯同一份檔不用再問） */
+async function isChildOfContact(
+  pool: Pool,
+  orgId: string,
+  studentIds: string[],
+  row: { parentPhone?: string; parentEmail?: string },
+): Promise<boolean> {
+  const phone = (row.parentPhone ?? '').trim();
+  const email = (row.parentEmail ?? '').trim().toLowerCase();
+  if (!studentIds.length || (!phone && !email)) return false;
+  const { rows } = await pool.query(
+    `select 1 from public.parent_student_relations psr
+       join public.parents p on p.id = psr.parent_id and p.org_id = $1
+       join public.ba_user u on u.id = p.user_id
+      where psr.student_id = any($2::uuid[])
+        and (($3::text <> '' and (u.phone = $3 or u.username = $3))
+          or ($4::text <> '' and lower(u.email) = $4))
+      limit 1`,
+    [orgId, studentIds, phone, email],
+  );
+  return rows.length > 0;
+}
+
 async function contactConflicts(
   supabase: AppEnv['Variables']['supabase'],
   orgId: string,
@@ -2336,7 +2360,17 @@ app.openapi(
     for (const [i, row] of rows.entries()) {
       if (duplicateOf.has(i) || !pool) continue;
       const found = await findSameNameStudents(pool, orgId, row.studentName, scope);
-      if (needsAsk(found, row.sameName)) unanswered.push({ rowIndex: i, ...found });
+      // 這列的電話／Email 對到的家長本來就有這位孩子：不用問，下面 Step 3 照舊略過（重匯同一份檔）
+      if (
+        needsAsk(found, row.sameName) &&
+        !(await isChildOfContact(
+          pool,
+          orgId,
+          found.students.map((st) => st.studentId),
+          row,
+        ))
+      )
+        unanswered.push({ rowIndex: i, ...found });
       else if (row.sameName !== undefined && row.sameName !== 'new') {
         const chosen = chosenStudent(found, row.sameName);
         if (chosen) chosenByRow.set(i, chosen.studentId);
@@ -2804,9 +2838,10 @@ app.openapi(
             .eq('org_id', orgId)
             .in('id', existingStudentIds);
 
+          // 比法同新增前先問（#3762）：去掉所有空白、不分大小寫
           const duplicate = (existingStudentData ?? []).find(
             (s: { id: string; name: string }) =>
-              s.name.trim().toLowerCase() === row.studentName.trim().toLowerCase(),
+              studentNameKey(s.name) === studentNameKey(row.studentName),
           );
 
           if (duplicate) {
