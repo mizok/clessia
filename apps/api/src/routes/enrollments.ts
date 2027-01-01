@@ -3097,7 +3097,7 @@ app.openapi(
       try {
         const { rows } = await pool.query<RosterCandidate>(
           `select s.id, s.name, s.grade::text as grade, s.school_id as "schoolId",
-                  coalesce(sc.name, '') as school, s.birthday::text as birthday,
+                  coalesce(nullif(sc.short_name, ''), sc.name, '') as school, s.birthday::text as birthday,
                   s.is_active as "isActive",
                   array(select p.name from public.parent_student_relations r
                           join public.parents p on p.id = r.parent_id and p.org_id = s.org_id

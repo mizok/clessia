@@ -187,7 +187,7 @@
 
               @if (item.result?.status === 'ambiguous') {
                 <p-select
-                  class="col-start-2 col-span-3 min-w-0 text-sm wrap-anywhere"
+                  class="col-start-2 col-span-3 min-w-0 text-sm wrap-anywhere [&_.p-select-label]:whitespace-normal"
                   [options]="candidateOptions(item)"
                   optionDisabled="disabled"
                   [ngModel]="ambiguousChoice()[item.row.index]"
@@ -207,11 +207,10 @@
           }
         </div>
 
-        <p class="m-0 text-sm text-zinc-700">
-          可匯入 <strong>{{ selectedStudentIds().length }}</strong> 人
-          @if (skippedCount() > 0) {
-            ，這次不加 {{ skippedCount() }} 人
-          }
+        <p class="m-0 text-sm text-zinc-700" data-testid="roster-import-count">
+          可匯入 <strong>{{ selectedStudentIds().length }}</strong> 人<span>{{
+            skippedCount() > 0 ? '，這次不加 ' + skippedCount() + ' 人' : ''
+          }}</span>
         </p>
 
         @if (conflicts().length > 0) {

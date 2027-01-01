@@ -198,7 +198,7 @@ export class ParentFormDialogComponent {
   /** 搜尋結果與選好的寫出是誰：「國二 · 景美國中 · 家長 王國峰」；表單的儲存就是確認（#3762 定案六） */
   protected studentMeta(student: Student): string {
     return [
-      gradeSchoolText(student.grade, student.school?.name),
+      gradeSchoolText(student.grade, student.school?.shortName || student.school?.name),
       student.parentNames?.length ? `家長 ${student.parentNames.join('、')}` : '',
     ]
       .filter(Boolean)

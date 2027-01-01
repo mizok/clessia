@@ -107,7 +107,7 @@ export class ParentDetailDialogComponent implements OnInit {
   /** 搜尋結果與確認句寫出是誰：「國二 · 景美國中 · 家長 王國峰」，沒有的欄位不寫 */
   protected studentMeta(student: Student): string {
     return [
-      gradeSchoolText(student.grade, student.school?.name),
+      gradeSchoolText(student.grade, student.school?.shortName || student.school?.name),
       student.parentNames?.length ? `家長 ${student.parentNames.join('、')}` : '',
     ]
       .filter(Boolean)
