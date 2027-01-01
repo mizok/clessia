@@ -210,20 +210,102 @@ describe('ToastComponent（#1615）', () => {
     expect(live()).not.toBeNull();
   });
 
-  // A6 a6.js:298：手機底部有動作列時浮在它上面 12px
-  it('頁面有底部動作列（data-toast-dock）：浮在它上面 12px；沒有就離底 16px', () => {
-    add({ severity: 'success', summary: 'a' });
-    expect(pop().style.bottom).toBe('16px');
+  // A6 a6.js:298：底部有列時浮在它上面 12px
+  describe('底部的列（data-toast-dock）', () => {
+    let resized: () => void;
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    const made: HTMLElement[] = [];
+    /** `height` 0＝收起來（電腦寬的底部選單、鍵盤升起時） */
+    const dock = (height: number) => {
+      const d = document.createElement('div');
+      d.setAttribute('data-toast-dock', '');
+      const at = { height };
+      vi.spyOn(d, 'getClientRects').mockImplementation(
+        () => (at.height ? [{}] : []) as unknown as DOMRectList,
+      );
+      vi.spyOn(d, 'getBoundingClientRect').mockImplementation(
+        () => ({ top: at.height ? window.innerHeight - at.height : 0 }) as DOMRect,
+      );
+      document.body.append(d);
+      made.push(d);
+      return Object.assign(at, { el: d });
+    };
+    const bottom = () => pop().style.bottom;
+    const settle = () => Promise.resolve();
 
-    const dock = document.createElement('div');
-    dock.setAttribute('data-toast-dock', '');
-    document.body.append(dock);
-    vi.spyOn(dock, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
-    vi.spyOn(dock, 'getBoundingClientRect').mockReturnValue({
-      top: window.innerHeight - 64,
-    } as DOMRect);
-    add({ severity: 'success', summary: 'b' });
-    expect(pop().style.bottom).toBe('76px');
-    dock.remove();
+    beforeEach(() => {
+      observe.mockClear();
+      disconnect.mockClear();
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(cb: () => void) {
+            resized = cb;
+          }
+          observe = observe;
+          unobserve = vi.fn();
+          disconnect = disconnect;
+        },
+      );
+      fixture.destroy();
+      fixture = TestBed.createComponent(ToastComponent);
+      fixture.detectChanges();
+    });
+    afterEach(() => {
+      fixture.destroy();
+      made.splice(0).forEach((d) => d.remove());
+    });
+
+    it('浮在它上面 12px；沒有就離底 16px', () => {
+      add({ severity: 'success', summary: 'a' });
+      expect(bottom()).toBe('16px');
+      dock(64);
+      add({ severity: 'success', summary: 'b' });
+      expect(bottom()).toBe('76px');
+    });
+
+    it('收起來的不算：電腦寬的底部選單在、但不顯示，位置不變', () => {
+      dock(0);
+      add({ severity: 'success', summary: 'a' });
+      expect(bottom()).toBe('16px');
+    });
+
+    it('提示還留著時列才出現、換成別的、拿掉（換頁）：跟著重量', async () => {
+      add({ severity: 'info', summary: 'a', sticky: true });
+      const nav = dock(57);
+      await settle();
+      expect(bottom()).toBe('69px');
+      dock(120);
+      await settle();
+      expect(bottom()).toBe('132px');
+      made.forEach((d) => d.remove());
+      await settle();
+      expect(bottom()).toBe('16px');
+      expect(observe).toHaveBeenCalledTimes(2);
+      expect(observe).toHaveBeenCalledWith(nav.el);
+    });
+
+    it('列收起來、再出現（鍵盤升起又收）：跟著重量', () => {
+      const nav = dock(57);
+      add({ severity: 'info', summary: 'a', sticky: true });
+      nav.height = 0;
+      resized();
+      expect(bottom()).toBe('16px');
+      nav.height = 57;
+      resized();
+      expect(bottom()).toBe('69px');
+    });
+
+    it('提示都關了就不再看', () => {
+      add({ severity: 'success', summary: 'a' });
+      add({ severity: 'info', summary: 'b', sticky: true });
+      vi.advanceTimersByTime(4000 + 200);
+      expect(disconnect).not.toHaveBeenCalled();
+      fixture.detectChanges();
+      toasts()[0].querySelector('button')!.click();
+      vi.advanceTimersByTime(200);
+      expect(disconnect).toHaveBeenCalled();
+    });
   });
 });
