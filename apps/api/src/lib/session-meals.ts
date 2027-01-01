@@ -152,37 +152,44 @@ export async function planSessionMeals(
   );
 }
 
-/** 某個人哪幾天在哪一校少了課：試聽拿掉時用（#3765），那時名單上已經沒有他 */
-export interface LostDay {
-  readonly studentId: string;
+/** 試聽的某一天：在哪一校、哪一班 */
+export interface TrialDay {
+  readonly student_id: string;
   readonly date: string;
-  readonly campusId: string;
-  readonly classId: string;
+  readonly campus_id: string;
+  readonly class_id: string;
 }
 
 const TRIAL_PEOPLE = `
   people as (
-    select j.student_id, j.day, j.campus_id, true as trial_only, (array_agg(j.class_id))[1] as class_id
-      from jsonb_to_recordset($2::jsonb) as j(student_id uuid, day date, campus_id uuid, class_id uuid)
-     group by j.student_id, j.day, j.campus_id
+    select j.student_id, j.date as day, j.campus_id, true as trial_only, (array_agg(j.class_id))[1] as class_id
+      from jsonb_to_recordset($2::jsonb) as j(student_id uuid, date date, campus_id uuid, class_id uuid)
+     group by j.student_id, j.date, j.campus_id
   )`;
 
-/** 試聽拿掉之後、同一筆交易裡叫：那幾天在那校沒有課了的便當 */
-export function planLostTrialMeals(
+/**
+ * 試聽取消、改日期（#3765）：改完之後、同一筆交易裡叫。給改之前、改之後排在哪幾天 ——
+ * 那時課堂的名單上已經查不到他原本的堂。同一天只換時間的不算少了、也不算多了。
+ */
+export function planTrialMeals(
   db: Queryable,
   input: {
     readonly orgId: string;
     readonly today: string;
-    readonly lost: readonly LostDay[];
+    readonly before: readonly TrialDay[];
+    readonly after: readonly TrialDay[];
   },
 ): Promise<SessionMealPlan> {
-  const lost = input.lost.map((d) => ({
-    student_id: d.studentId,
-    day: d.date,
-    campus_id: d.campusId,
-    class_id: d.classId,
-  }));
-  return planMeals(db, input, { people: TRIAL_PEOPLE, lost: JSON.stringify(lost), gained: '[]' });
+  const key = (d: TrialDay) => `${d.date}|${d.campus_id}`;
+  const only = (days: readonly TrialDay[], other: readonly TrialDay[]) => {
+    const kept = new Set(other.map(key));
+    return JSON.stringify(days.filter((d) => !kept.has(key(d))));
+  };
+  return planMeals(db, input, {
+    people: TRIAL_PEOPLE,
+    lost: only(input.before, input.after),
+    gained: only(input.after, input.before),
+  });
 }
 
 async function planMeals(
