@@ -90,9 +90,9 @@ describe('SelectedIndicatorDirective（#1641、#3773）', () => {
 
   it('數字後來才到：自己變寬、或前面那顆變寬把它推開，都重量而且直接到位', () => {
     const t = setup();
+    expect([...t.observed].map((e) => e.id)).toEqual(['', 'a', 'b']); // 沒選中的也看
     t.fixture.componentInstance.tab.set('b');
     t.fixture.detectChanges();
-    expect([...t.observed].map((e) => e.id)).toEqual(['', 'a', 'b']);
 
     t.box['b'] = [76, 0, 104, 44];
     t.resize();
