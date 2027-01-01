@@ -17,7 +17,10 @@ export interface RosterCandidate {
   readonly birthday: string | null;
   readonly parentNames: string[];
   readonly isActive: boolean;
-  /** 在不在行政看得到的分校範圍裡；範圍外的只用來判「別的分校有同名」，不回給畫面 */
+  /**
+   * 在不在行政看得到的分校範圍裡（有報名在範圍內的分校；一筆報名都沒有的＝範圍外）。
+   * 範圍外的只用來判「別的分校有同名」，不回給畫面
+   */
   readonly inScope: boolean;
   /** 已經在這個班（沒退班、沒作廢） */
   readonly enrolled: boolean;
@@ -56,8 +59,7 @@ export type RosterMatch =
       readonly elsewhere: boolean;
     };
 
-const keyOf = (name: string, schoolId: string) =>
-  `${studentNameKey(name).toLowerCase()}|${schoolId}`;
+const keyOf = (name: string, schoolId: string) => `${studentNameKey(name)}|${schoolId}`;
 
 const show = ({ schoolId: _s, inScope: _i, ...rest }: RosterCandidate): ShownCandidate => rest;
 

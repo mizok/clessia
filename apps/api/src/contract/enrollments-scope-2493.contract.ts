@@ -435,4 +435,72 @@ run('#2493 報名改／改狀態／刪／批次比對看分校範圍', () => {
     // 不受限：看得到全部，不帶 elsewhere
     expect((await list('all', '張別校')).meta.elsewhere).toBeUndefined();
   });
+
+  it('（#3762 計畫席 1/1）一筆報名都沒有的學生：batch-match 與 students 搜尋都算「別的分校也有」；英文不分大小寫', async () => {
+    const [{ id: school }] = await q<{ id: string }>(
+      "select id from schools where org_id = $1 and name = 'S 國中'",
+      [ctx.orgId],
+    );
+    const add = (name: string) =>
+      one("insert into students (org_id, name, grade, school_id) values ($1, $2, 'J2', $3)", [
+        ctx.orgId,
+        name,
+        school,
+      ]);
+    const enroll = (studentId: string) =>
+      q(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+         values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01')`,
+        [ctx.orgId, fx.a, studentId],
+      );
+    const noClass = await add('林無班'); // 剛建檔、還沒報名
+    const match = async (name: string) =>
+      (
+        (await (
+          await call('c1', 'POST', '/batch-match', {
+            classId: fx.b,
+            items: [{ name, school: 'S 國中' }],
+          })
+        ).json()) as { results: Array<Record<string, unknown>> }
+      ).results[0];
+    const search = async (text: string) => {
+      ctx.campusScope = [fx.c1];
+      try {
+        return (await (
+          await app.request(
+            `/api/students?search=${encodeURIComponent(text)}&withToday=false`,
+            {},
+            env,
+          )
+        ).json()) as { data: Array<{ id: string }>; meta: { elsewhere?: boolean } };
+      } finally {
+        ctx.campusScope = null;
+      }
+    };
+
+    // 只有他一位：受限者看不到他 → out_of_scope；搜尋全名 → elsewhere
+    expect(await match('林無班')).toEqual({ index: 0, status: 'out_of_scope' });
+    expect((await search('林無班')).meta.elsewhere).toBe(true);
+
+    // 範圍內也有一位同名：不自動配，只列範圍內那位，說別的分校也有
+    const inA = await add('林無班');
+    await enroll(inA);
+    expect(await match('林無班')).toMatchObject({
+      status: 'ambiguous',
+      candidates: [expect.objectContaining({ id: inA })],
+      elsewhere: true,
+    });
+    expect(JSON.stringify(await match('林無班'))).not.toContain(noClass);
+    const both = await search('林無班');
+    expect(both.meta.elsewhere).toBe(true);
+    expect(both.data.map((s) => s.id)).toEqual([inA]);
+
+    // 英文不分大小寫、空白不算（SQL 與 TS 同一把鑰匙）
+    const amy = await add('Amy Lin');
+    await enroll(amy);
+    expect(await match('amy  lin')).toMatchObject({
+      status: 'matched',
+      student: expect.objectContaining({ id: amy }),
+    });
+  });
 });

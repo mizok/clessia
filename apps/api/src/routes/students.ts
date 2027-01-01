@@ -725,16 +725,15 @@ app.openapi(
       };
     });
 
-    // #3762：全名一樣才說別的分校有（範圍外＝沒有任何報名在範圍內的分校，但有報名在別的分校）
+    // #3762：全名一樣才說別的分校有。範圍外＝沒有任何報名在範圍內的分校，一筆報名都沒有的也算
+    // （受限者本來就看不到他；跟 batch-match 的 inScope 同一個判法，計畫席 1/1）
     let elsewhere: boolean | undefined;
-    const searchKey = search ? studentNameKey(search).toLowerCase() : '';
+    const searchKey = search ? studentNameKey(search) : '';
     if (searchKey && campusScope && !taughtStudentIds && pool) {
       const { rows } = await pool.query<{ found: boolean }>(
         `select exists (
            select 1 from public.students s
-            where s.org_id = $1::uuid and lower(${STUDENT_NAME_KEY_SQL('s.name')}) = $2
-              and exists (select 1 from public.enrollments e join public.classes cl on cl.id = e.class_id
-                           where e.student_id = s.id and e.org_id = s.org_id)
+            where s.org_id = $1::uuid and ${STUDENT_NAME_KEY_SQL('s.name')} = $2
               and not exists (select 1 from public.enrollments e join public.classes cl on cl.id = e.class_id
                                where e.student_id = s.id and e.org_id = s.org_id
                                  and cl.campus_id = any($3::uuid[]))

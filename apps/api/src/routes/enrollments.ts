@@ -3091,7 +3091,7 @@ app.openapi(
     // 同名同校的全部撈（含停用、範圍外、已在班），由 matchRoster 判；範圍外的只用來說「別的分校有」（#3762）。
     // 範圍同 studentInScope：有任何一筆報名在範圍內的分校
     const schoolIds = [...new Set(items.flatMap((i) => (i.schoolId ? [i.schoolId] : [])))];
-    const nameKeys = [...new Set(items.map((i) => studentNameKey(i.name).toLowerCase()))];
+    const nameKeys = [...new Set(items.map((i) => studentNameKey(i.name)))];
     let candidates: RosterCandidate[] = [];
     if (schoolIds.length > 0) {
       try {
@@ -3113,7 +3113,7 @@ app.openapi(
              from public.students s
              left join public.schools sc on sc.id = s.school_id
             where s.org_id = $1::uuid and s.school_id = any($2::uuid[])
-              and lower(${STUDENT_NAME_KEY_SQL('s.name')}) = any($3::text[])
+              and ${STUDENT_NAME_KEY_SQL('s.name')} = any($3::text[])
             order by s.is_active desc, s.grade, s.id`,
           [orgId, schoolIds, nameKeys, scope, body.classId],
         );
