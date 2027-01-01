@@ -27,6 +27,13 @@ import { fetchAllPages } from '../lib/fetch-all-pages';
 import { hasPermission } from '../lib/permissions';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { CLASS_INACTIVE_ERROR, classEndedError } from '../lib/session-roster';
+import {
+  MealsChangedError,
+  mealAuditDetails,
+  type SessionMealChoice,
+  type SessionMealPlan,
+} from '../lib/session-meals';
+import { SessionMealChoiceSchema, SessionMealPlanSchema } from '../lib/session-meals-schema';
 import { scheduleTrial, unscheduleTrial } from '../lib/trial-schedule';
 import { checkEnrollmentPreconditions } from './enrollments/validation';
 
@@ -49,6 +56,8 @@ import { checkEnrollmentPreconditions } from './enrollments/validation';
  *   `POST /trial/{id}/schedule`（`lib/trial-schedule.ts`，一個交易）；已安排再送一次＝改安排（作廢舊單、開新單）。
  *   PATCH 只管完成（手動標）、取消、退回待處理；取消與退回待處理同一個交易作廢試聽單。
  *   試聽單收過錢就不動（409），到帳單頁處理。
+ * - **試聽拿掉、改日期那天的便當**（#3765）：兩支都可以 `dryRun` 先列，送出帶 `meals`；對不上 409 `MEALS_CHANGED`，
+ *   試聽與便當都不動。能取消試聽的人就能選，不寫金額。
  */
 
 const TRIAL_STATUSES = ['pending', 'scheduled', 'completed', 'cancelled'] as const;
@@ -262,6 +271,16 @@ const TRIAL_PAID = {
   code: 'TRIAL_INVOICE_PAID',
 } as const;
 
+const mealsChanged = (err: MealsChangedError) =>
+  ({ error: err.message, code: 'MEALS_CHANGED' }) as const;
+
+/** 有選到便當才記 */
+const trialMealAudit = (
+  batchId: string,
+  plan: SessionMealPlan,
+  choice: SessionMealChoice | undefined,
+) => (choice ? { meals: mealAuditDetails(batchId, plan, choice) } : {});
+
 /** DB 的 time 是 `HH:MM:SS`，回 `HH:MM`（同 routes/parent/trial-requests.ts） */
 const hhmm = (t: unknown) => (typeof t === 'string' ? t.slice(0, 5) : null);
 
@@ -362,6 +381,9 @@ app.openapi(
               rejectReason: z.string().trim().max(500).optional(),
               /** 續課異動結案時的備註（選填，#1122） */
               resolutionNote: z.string().trim().max(200).optional(),
+              /** 取消試聽、退回待處理：只列那幾天的便當，什麼都不寫（#3765） */
+              dryRun: z.boolean().optional(),
+              meals: SessionMealChoiceSchema.optional(),
             }),
           },
         },
@@ -376,6 +398,8 @@ app.openapi(
               data: RequestSchema,
               /** 取消、退回待處理的試聽：他已經報名那班，學費要不要改請到帳單處理（#3489） */
               enrolled: z.boolean(),
+              /** 取消試聽、退回待處理才有 */
+              meals: SessionMealPlanSchema.optional(),
             }),
           },
         },
@@ -389,7 +413,8 @@ app.openapi(
         content: { 'application/json': { schema: ErrorSchema } },
       },
       409: {
-        description: '已核准待繳費，不能拒絕；試聽單收過錢，不能取消',
+        description:
+          '已核准待繳費，不能拒絕；試聽單收過錢，不能取消；便當跟列出來的不一樣（MEALS_CHANGED）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
@@ -401,6 +426,10 @@ app.openapi(
     const { kind, id } = c.req.valid('param');
     const body = c.req.valid('json');
     const invalid = (error: string) => c.json({ error, code: 'INVALID_STATUS' }, 400);
+
+    const unschedules =
+      kind === 'trial' && (body.status === 'pending' || body.status === 'cancelled');
+    if (body.dryRun && !unschedules) return invalid('這個動作不能先預覽');
 
     // 先驗內容、再查列：不合法的請求不必碰 DB
     const patch: Record<string, unknown> = { status: body.status };
@@ -438,6 +467,8 @@ app.openapi(
     let after: Row = { ...prev, ...patch };
     let voidedInvoiceId: string | null = null;
     let enrolled = false;
+    let meals: SessionMealPlan | undefined;
+    const batchId = crypto.randomUUID();
     if (kind === 'trial' && (body.status === 'pending' || body.status === 'cancelled')) {
       // 取消／退回待處理：作廢試聽單＋清掉試聽的堂，一個交易（計畫席 12-08）
       const pool = getAuth(c).pool;
@@ -450,8 +481,12 @@ app.openapi(
           requestId: id,
           scope: getCampusScope(c),
           status: body.status,
+          preview: body.dryRun,
+          batchId,
+          mealChoice: body.meals,
         });
       } catch (err) {
+        if (err instanceof MealsChangedError) return c.json(mealsChanged(err), 409);
         console.error('[parent-requests] unschedule trial failed', err);
         return c.json({ error: '更新失敗', code: 'UPDATE_FAILED' }, 500);
       }
@@ -461,6 +496,8 @@ app.openapi(
       if (r.status === 'paid') return c.json(TRIAL_PAID, 409);
       voidedInvoiceId = r.voidedInvoiceId;
       enrolled = r.enrolled;
+      meals = r.meals;
+      if (body.dryRun) return c.json({ data: toResponse(kind, prev, orgId), enrolled, meals }, 200);
       const { data: fresh } = await supabase
         .from(TABLE.trial)
         .select(SELECT.trial)
@@ -518,12 +555,13 @@ app.openapi(
             ...trialAuditOf(kind, after),
           },
           ...(voidedInvoiceId ? { voidedInvoiceId } : {}),
+          ...(meals ? trialMealAudit(batchId, meals, body.meals) : {}),
         },
       },
       waitUntilFrom(c),
     );
 
-    return c.json({ data: toResponse(kind, after, orgId), enrolled }, 200);
+    return c.json({ data: toResponse(kind, after, orgId), enrolled, ...(meals && { meals }) }, 200);
   },
 );
 
@@ -796,6 +834,9 @@ const ScheduleTrialSchema = z.object({
   sessionIds: z.array(DbUuidSchema).min(1).max(20),
   /** 試聽費；不給或 0 = 免費試聽（照樣開一張 0 元的試聽單）。要收錢需要財務權限 */
   fee: z.number().int().min(0).max(1_000_000).optional(),
+  /** 只列便當，什麼都不寫（#3765） */
+  dryRun: z.boolean().optional(),
+  meals: SessionMealChoiceSchema.optional(),
 });
 
 app.openapi(
@@ -823,6 +864,7 @@ app.openapi(
                 dueDate: z.string(),
                 /** 改安排：他已經報名原本那班，學費要不要改請到帳單處理（#3489） */
                 enrolled: z.boolean(),
+                meals: SessionMealPlanSchema,
               }),
             }),
           },
@@ -841,7 +883,8 @@ app.openapi(
         content: { 'application/json': { schema: ErrorSchema } },
       },
       409: {
-        description: '已完成或已取消；他那天已經在這班；改安排時舊的試聽單收過錢',
+        description:
+          '已完成或已取消；他那天已經在這班；改安排時舊的試聽單收過錢；便當跟列出來的不一樣（MEALS_CHANGED）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
@@ -862,6 +905,7 @@ app.openapi(
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: '安排失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
 
+    const batchId = crypto.randomUUID();
     let r: Awaited<ReturnType<typeof scheduleTrial>>;
     try {
       r = await scheduleTrial(pool, {
@@ -873,8 +917,12 @@ app.openapi(
         sessionIds: body.sessionIds,
         fee,
         today: getCurrentTaipeiDateString(),
+        preview: body.dryRun,
+        batchId,
+        mealChoice: body.meals,
       });
     } catch (err) {
+      if (err instanceof MealsChangedError) return c.json(mealsChanged(err), 409);
       console.error('[parent-requests] schedule trial failed', err);
       return c.json({ error: '安排失敗', code: 'SERVER_ERROR' }, 500);
     }
@@ -913,6 +961,18 @@ app.openapi(
         );
     }
 
+    const data = {
+      className: r.className,
+      sessions: [...r.sessions],
+      invoiceId: r.invoiceId,
+      invoiceNo: r.invoiceNo,
+      amount: r.amount,
+      dueDate: r.dueDate,
+      enrolled: r.enrolled,
+      meals: r.meals,
+    };
+    if (body.dryRun) return c.json({ data }, 200);
+
     logAudit(
       supabase,
       {
@@ -932,25 +992,13 @@ app.openapi(
           invoice_no: r.invoiceNo,
           amount: r.amount,
           ...(r.voidedInvoiceId ? { voidedInvoiceId: r.voidedInvoiceId } : {}),
+          ...trialMealAudit(batchId, r.meals, body.meals),
         },
       },
       waitUntilFrom(c),
     );
 
-    return c.json(
-      {
-        data: {
-          className: r.className,
-          sessions: [...r.sessions],
-          invoiceId: r.invoiceId,
-          invoiceNo: r.invoiceNo,
-          amount: r.amount,
-          dueDate: r.dueDate,
-          enrolled: r.enrolled,
-        },
-      },
-      200,
-    );
+    return c.json({ data }, 200);
   },
 );
 

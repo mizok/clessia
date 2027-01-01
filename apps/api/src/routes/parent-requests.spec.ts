@@ -1,3 +1,4 @@
+import { MealsChangedError } from '../lib/session-meals';
 import { Hono } from 'hono';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -110,6 +111,26 @@ const renewal = (n: number, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+const MEALS = {
+  cancellable: [
+    {
+      mealId: '00000000-0000-0000-0000-0000000000f1',
+      studentId: 'stu-1',
+      studentName: '林小華',
+      date: '2026-12-09',
+      today: false,
+      classId: 'cls-9',
+      trialOnly: true,
+      campusName: '信義分校',
+      elsewhere: [],
+    },
+  ],
+  billed: [],
+  restorable: [],
+};
+const CHOICE = { cancel: [MEALS.cancellable[0]!.mealId], keep: [], restore: [], drop: [] };
+const CHOSEN = { studentId: 'stu-1', date: '2026-12-09', classId: 'cls-9' };
+
 beforeEach(() => {
   trialLib.unschedule
     .mockReset()
@@ -123,6 +144,8 @@ beforeEach(() => {
         status: 'done',
         previousStatus: before['status'],
         voidedInvoiceId: before['invoice_id'] ?? null,
+        enrolled: false,
+        meals: MEALS,
       };
     });
 });
@@ -497,6 +520,7 @@ describe('PATCH /api/parent-requests/:kind/:id', () => {
           requestId: id(7),
           scope: [CAMPUS_B],
           status,
+          batchId: expect.any(String),
         });
         expect(((await res.json()) as any).data.status).toBe(status);
         expect(db.rows('audit_logs')[0]!['details']).toMatchObject({
@@ -510,6 +534,48 @@ describe('PATCH /api/parent-requests/:kind/:id', () => {
         });
       },
     );
+
+    it('先預覽：只回要問的便當，不記稽核；送出帶選擇，稽核記在這筆試聽、不寫金額（#3765）', async () => {
+      const db = seed();
+      trialLib.unschedule.mockResolvedValueOnce({
+        status: 'done',
+        voidedInvoiceId: 'inv-7',
+        enrolled: false,
+        meals: MEALS,
+      });
+      const dry = await patch(db, `/trial/${id(7)}`, { status: 'cancelled', dryRun: true });
+      expect(dry.status).toBe(200);
+      expect(await dry.json()).toMatchObject({ data: { status: 'scheduled' }, meals: MEALS });
+      expect(trialLib.unschedule.mock.calls[0]![0]).toMatchObject({ preview: true });
+      expect(db.rows('audit_logs')).toHaveLength(0);
+
+      await patch(db, `/trial/${id(7)}`, { status: 'cancelled', meals: CHOICE });
+      const sent = trialLib.unschedule.mock.calls[1]![0];
+      expect(sent).toMatchObject({ mealChoice: CHOICE });
+      expect(db.rows('audit_logs')[0]).toMatchObject({
+        resource_type: 'trial_request',
+        resource_id: id(7),
+      });
+      expect((db.rows('audit_logs')[0]!['details'] as any).meals).toEqual({
+        batchId: sent.batchId,
+        cancelled: [CHOSEN],
+        kept: [],
+        restored: [],
+        notRestored: [],
+      });
+    });
+
+    it('便當跟列出來的不一樣：409 MEALS_CHANGED，不記稽核；別的動作不能預覽', async () => {
+      const db = seed();
+      trialLib.unschedule.mockRejectedValueOnce(new MealsChangedError());
+      const res = await patch(db, `/trial/${id(7)}`, { status: 'cancelled', meals: CHOICE });
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as any).code).toBe('MEALS_CHANGED');
+      const done = await patch(db, `/trial/${id(7)}`, { status: 'completed', dryRun: true });
+      expect(done.status).toBe(400);
+      expect(row(db, 'trial_requests', 7)['status']).toBe('scheduled');
+      expect(db.rows('audit_logs')).toHaveLength(0);
+    });
 
     it('試聽單收過錢：409 TRIAL_INVOICE_PAID，講人話，不記稽核', async () => {
       const db = seed();

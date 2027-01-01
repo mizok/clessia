@@ -46,6 +46,7 @@ import {
   type SessionMealChoice,
   type SessionMealPlan,
 } from '../lib/session-meals';
+import { SessionMealChoiceSchema, SessionMealPlanSchema } from '../lib/session-meals-schema';
 import { noticeWaivedAttended } from '../lib/waived-attended';
 import {
   backText,
@@ -350,40 +351,6 @@ const SessionChangesResponseSchema = z
     data: z.array(SessionChangeItemSchema),
   })
   .openapi('SessionChangesResponse');
-
-/** 停課、調課、恢復上課那天的餐（#3479）：預覽列出來的每一份都要選到，少一份多一份都回 409 */
-const MealIdsSchema = z.array(DbUuidSchema).max(10000).default([]);
-const SessionMealChoiceSchema = z
-  .object({
-    cancel: MealIdsSchema,
-    keep: MealIdsSchema,
-    restore: MealIdsSchema,
-    drop: MealIdsSchema,
-  })
-  .openapi('SessionMealChoice');
-
-const SessionMealSchema = z.object({
-  mealId: z.string(),
-  studentId: z.string(),
-  studentName: z.string(),
-  date: DateSchema,
-  today: z.boolean(),
-  classId: z.string(),
-  /** 只來試聽的：不會收到課務通知，要請行政自己通知 */
-  trialOnly: z.boolean(),
-  /** 餐訂在哪一校（＝那班的分校；別校的不列，#3764） */
-  campusName: z.string(),
-});
-const SessionMealPlanSchema = z
-  .object({
-    /** 那天沒課了、可以取消的；`elsewhere`＝那天還有課的別校 */
-    cancellable: z.array(SessionMealSchema.extend({ elsewhere: z.array(z.string()) })),
-    /** 已經開進帳單，這裡不動 */
-    billed: z.array(SessionMealSchema),
-    /** 之前因為沒課取消、現在又有課的 */
-    restorable: z.array(SessionMealSchema.extend({ onLeave: z.boolean() })),
-  })
-  .openapi('SessionMealPlan');
 
 /** 單堂停課、調課：`dryRun` 只列那天的餐，什麼都不寫 */
 const MealFields = {
