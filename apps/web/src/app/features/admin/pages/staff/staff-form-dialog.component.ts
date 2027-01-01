@@ -408,6 +408,9 @@ export class StaffFormDialogComponent {
     if (followedAll && !this.followsAll()) {
       this.campusesTouched = false;
       this.formData.update((f) => ({ ...f, campusIds: this.savedCampusIds }));
+    } else if (!followedAll && this.followsAll()) {
+      // 看全部、不當老師了：畫面每間都打勾，存的要跟著清空，名單才會寫「全部分校」
+      this.campusesTouched = true;
     }
   }
 

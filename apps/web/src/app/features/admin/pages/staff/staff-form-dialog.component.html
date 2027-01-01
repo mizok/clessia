@@ -227,7 +227,7 @@
       </div>
       <ul
         class="m-0 list-none overflow-hidden rounded-md border border-solid border-zinc-300 p-0"
-        [class.border-error-700]="!!errors()['campusIds']"
+        [class.border-error-700!]="!!errors()['campusIds']"
       >
         @if (showsAllRow()) {
           <li>

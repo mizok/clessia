@@ -514,6 +514,35 @@ describe('StaffFormDialogComponent —— 編輯', () => {
       expect(sent()).not.toHaveProperty('permissions');
     });
 
+    it.each([
+      ['本來就兼老師、看全部', { roles: TEACHING, permissions: ALL }, [] as const],
+      ['先勾全部、加老師又拿掉', { roles: ['admin'] }, ['all', 'teacher'] as const],
+    ])('拿掉老師、看全部的管理員（%s）：每間都打勾，送出去的分校是空的', (_, target, first) => {
+      const r = setup({}, { ...target, campusIds: ['wenshan'], subjectIds: ['s'] });
+      if (first.length) {
+        click(r.fixture, allBox(r.fixture));
+        r.c.toggleRole('teacher', true);
+        r.fixture.detectChanges();
+        expect(picked(r.fixture)).toEqual(['wenshan']);
+      }
+      r.c.toggleRole('teacher', false);
+      r.fixture.detectChanges();
+      expect(picked(r.fixture)).toEqual(['wenshan', 'jingmei', 'xindian']);
+      save(r);
+      expect(sent()!['campusIds']).toEqual([]);
+    });
+
+    it('擁有者拿掉老師：照舊不送分校', () => {
+      const r = setup(
+        { id: 'user-boss' },
+        { owner: true, roles: TEACHING, campusIds: ['wenshan'], subjectIds: ['s'] },
+      );
+      r.c.toggleRole('teacher', false);
+      save(r);
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(sent()).not.toHaveProperty('campusIds');
+    });
+
     it('管理員兼老師沒看全部：寫看得到的也是這幾間；「全部勾選」只勾下面', () => {
       const r = setup({}, { roles: TEACHING, campusIds: ['wenshan'], subjectIds: ['s'] });
       expect(block(r.fixture)).toContain('看得到的資料，也是這幾間。');
