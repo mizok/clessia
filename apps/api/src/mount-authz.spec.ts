@@ -552,6 +552,7 @@ const BASIC_CANNOT_READ = [
   'GET /api/invoices/summary',
   'GET /api/invoices/overpaid-queue',
   'GET /api/invoices/:id/meal-records',
+  'GET /api/invoices/:id/receipt',
   'GET /api/invoices/:id',
   'GET /api/invoices/:id/void-preview',
   'GET /api/invoices/:id/refund-options',
