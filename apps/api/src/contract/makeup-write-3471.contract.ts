@@ -666,6 +666,21 @@ run('#3471 ② 排補課的共用寫入', () => {
         expect(await codeOf(designate(w, all, [hua, ming]))).toBe('OK');
       }));
 
+    it('上完、那天有人停權、其他人都點了：指定得了，不會卡在停權的人沒點名', () =>
+      world(async (w) => {
+        const { hua, xin, left } = w.student;
+        await w.insert('enrollment_pauses', {
+          org_id: w.org,
+          enrollment_id: w.enrollment.ming,
+          kind: 'suspended',
+          started_at: day(-6),
+          ended_at: null,
+        });
+        const id = await added(w, day(-4), [hua], [xin, left]);
+        expect(Object.keys(await who(w, id, day(-4)))).not.toContain('小明');
+        expect(await codeOf(designate(w, id, [hua]))).toBe('OK');
+      }));
+
     it('刷卡分校：那天有人刷過卡，沒紀錄就是沒來；整間沒人刷要先點名', () =>
       world(async (w) => {
         const [cls] = await w.q<{ campus_id: string }>(
