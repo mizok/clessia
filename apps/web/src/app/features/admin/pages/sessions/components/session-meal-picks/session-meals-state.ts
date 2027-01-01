@@ -59,7 +59,7 @@ export class SessionMealsState {
       next: (result) => this.show(result.meals),
       error: (err: unknown) => {
         this.plan.set(EMPTY);
-        this.failure.set(operationErrorMessage(err, '讀那天的餐'));
+        this.failure.set(operationErrorMessage(err, '讀那天的便當'));
         this.status.set('failed');
       },
     });

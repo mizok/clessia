@@ -9,7 +9,7 @@
   <p class="m-0 text-base leading-relaxed text-zinc-700" data-part="dialog-lead">
     恢復 {{ session.className }} {{ when }} {{ session.startTime }} 上課？家長會收到恢復通知。
   </p>
-  <app-session-meal-picks [meals]="meals" (retry)="loadMeals()" />
+  <app-session-meal-picks action="恢復上課" [meals]="meals" (retry)="loadMeals()" />
 
   <ng-container dialogFoot>
     <button

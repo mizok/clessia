@@ -50,7 +50,10 @@ const line = (text: string, feature = '', end = ''): Line => ({ text, feature, e
 const toRow = (m: SessionMeal, ...notes: Line[]): Row => ({
   id: m.mealId,
   name: m.studentName,
-  notes: [...notes, line(m.trialOnly ? '試聽，請自己通知家長' : '')].filter((n) => n.text),
+  notes: [
+    ...notes,
+    line(m.trialOnly ? '他是來試聽的，系統不會通知他的家長，請您打個電話說一聲。' : ''),
+  ].filter((n) => n.text),
 });
 
 /** 要有人去做事的（去哪重訂、通知家長）收起來等於沒寫，所以只收沒有提醒的 */
@@ -69,15 +72,11 @@ const fold = (rows: readonly Row[]): Pick<Group, 'rows' | 'shown' | 'folded'> =>
   host: { class: 'contents' },
   template: `
     @if (meals().changed()) {
-      <app-inline-notice
-        severity="warning"
-        [dismissible]="false"
-        detail="訂餐剛剛有變動，請再看一次。課還沒有改。"
-      />
+      <app-inline-notice severity="warning" [dismissible]="false" [detail]="changedText()" />
     }
     @switch (meals().status()) {
       @case ('loading') {
-        <p class="m-0 text-sm text-zinc-600" role="status">正在看那天的餐…</p>
+        <p class="m-0 text-sm text-zinc-600" role="status">正在看那天的便當…</p>
       }
       @case ('failed') {
         <div class="flex flex-col items-start gap-1" role="alert">
@@ -188,9 +187,13 @@ export class SessionMealPicksComponent {
   private readonly auth = inject(AuthService);
   private readonly refData = inject(ReferenceDataService);
   readonly meals = input.required<SessionMealsState>();
-  /** 停課還是調課，標題用 */
-  readonly action = input<'停課' | '調課'>('停課');
-  /** 調課：改過去那天的餐不會自動訂，有人的餐受影響才寫 */
+  /** 按下去會做的事，標題與「課還沒有…」用 */
+  readonly action = input<'停課' | '調課' | '恢復上課'>('停課');
+  protected readonly changedText = computed(
+    () =>
+      `剛剛有人改了便當，請您再看一次。課還沒有${{ 停課: '停', 調課: '改', 恢復上課: '恢復' }[this.action()]}。`,
+  );
+  /** 調課：改過去是哪一天。那天的便當不會自動訂，有人的便當受影響才寫 */
   readonly reorder = input('');
   /** 沒讀到，按了「再試一次」 */
   readonly retry = output<void>();
@@ -199,8 +202,8 @@ export class SessionMealPicksComponent {
   private readonly canOrderMeals = computed(() => this.auth.hasPermission('manage_finance'));
   protected readonly reorderLine = computed(() =>
     this.canOrderMeals()
-      ? line(`${this.reorder()}，到「`, '餐費管理', '」訂')
-      : line(`${this.reorder()}，請有「財務管理」權限的人訂`),
+      ? line(`${this.reorder()}要吃便當的話，請到「`, '餐費管理', '」另外訂。')
+      : line(`${this.reorder()}要吃便當的話，請有財務管理權限的人另外訂。`),
   );
 
   protected readonly picked = computed(() => this.meals().picked());
@@ -209,9 +212,9 @@ export class SessionMealPicksComponent {
   protected readonly groups = computed<readonly Group[]>(() => [
     ...groupBy(this.meals().plan().cancellable, (m) => m.date).map(([first, list]) => ({
       key: `cancel-${first.date}`,
-      title: `${md(first.date)} 有 ${list.length} 位訂餐，${this.action()}後要取消嗎？`,
-      hint: first.today ? '今天的餐可能已經訂出去了' : '',
-      result: '勾著的會取消，不收費。沒勾的照訂、照收費。',
+      title: `${md(first.date)} 有 ${list.length} 位學生訂了便當。${this.action()}以後，要取消嗎？`,
+      hint: first.today ? '今天的便當可能已經訂出去了' : '',
+      result: '打勾的會取消，不收錢。沒有打勾的照樣訂、照樣收錢。',
       all: '全部取消',
       on: '會取消',
       off: '照訂、照收費',
@@ -219,9 +222,9 @@ export class SessionMealPicksComponent {
     })),
     ...groupBy(this.meals().plan().restorable, (m) => m.date).map(([first, list]) => ({
       key: `restore-${first.date}`,
-      title: `${md(first.date)} 有 ${list.length} 位的餐之前取消了，要訂回嗎？`,
-      hint: first.today ? '今天的餐請先確認還訂得到' : '',
-      result: '勾著的會訂回，照原本收費。',
+      title: `${md(first.date)} 有 ${list.length} 位學生的便當之前取消了，要訂回來嗎？`,
+      hint: first.today ? '今天的便當請先確認還訂得到' : '',
+      result: '打勾的會訂回來，照原本的價錢收。',
       all: '全部訂回',
       on: '會訂回',
       off: '不訂',
@@ -233,8 +236,12 @@ export class SessionMealPicksComponent {
     groupBy(this.meals().plan().billed, (m) => m.date).map(([first, list]) => {
       const names = list.map((m) => m.studentName).join('、');
       return first.today
-        ? line(`${names}今天的餐已經開進帳單，照收。`)
-        : line(`${names} ${md(first.date)} 的餐已經開進帳單，要退，到帳單按「`, '退費', '」。');
+        ? line(`${names}今天的便當已經算在帳單裡，照樣收錢。`)
+        : line(
+            `${names} ${md(first.date)} 的便當已經算在帳單裡，這裡不會取消。要退錢的話，請到帳單按「`,
+            '退費',
+            '」。',
+          );
     }),
   );
 
@@ -243,19 +250,18 @@ export class SessionMealPicksComponent {
    * 而且要管餐費（`/api/meals` 收 manage_finance）、管得到那一校；做不到的人就寫請那校訂
    */
   private elsewhereNote({
-    campusName,
     date,
     elsewhere,
   }: SessionMeal & { readonly elsewhere: readonly string[] }): Line {
     if (elsewhere.length === 0) return line('');
     // 寫日期：調課視窗上面剛寫完新日期，「那天」會看成那一天
-    const text = `便當訂在${campusName}。${md(date)} ${elsewhere.join('、')}還有課，要吃的話，取消後`;
+    const text = `他 ${md(date)} 在${elsewhere.join('、')}還有課。還要吃的話，請取消這份，再`;
     // 清單由課表頁載入；還沒到時先寫請那校訂，到了會換
     const mine = this.canOrderMeals() ? this.refData.campuses().map((c) => c.name) : [];
     const canOrder = elsewhere.filter((name) => mine.includes(name));
     return canOrder.length > 0
-      ? line(`${text}到「`, '餐費管理', `」選${canOrder.join('或')}重訂`)
-      : line(`${text}請${elsewhere.join('或')}重訂`);
+      ? line(`${text}到「`, '餐費管理', `」幫他在${canOrder.join('或')}訂一份。`)
+      : line(`${text}請${elsewhere.join('或')}幫他訂一份。`);
   }
 
   protected count(g: Group): number {

@@ -170,8 +170,8 @@
     @if (batchPreview()) {
       <app-session-meal-picks
         [meals]="meals"
-        [action]="batchMode() === 'move' ? '調課' : '停課'"
-        [reorder]="batchMode() === 'move' ? '改過去那天的餐要另外訂' : ''"
+        [action]="mealAction()"
+        [reorder]="batchMode() === 'move' ? '改過去那天' : ''"
       />
     }
 

@@ -82,7 +82,7 @@ describe('SessionUncancelDialogComponent', () => {
 
   it('列出之前取消的餐，照勾的送，帶結果關窗', () => {
     const { el, submit, close, uncancelSingle } = setup(() => of({ meals }));
-    expect(el.textContent).toContain('12/1 有 1 位的餐之前取消了，要訂回嗎？');
+    expect(el.textContent).toContain('12/1 有 1 位學生的便當之前取消了，要訂回來嗎？');
     submit();
     expect(uncancelSingle).toHaveBeenCalledWith('s1', {
       cancel: [],
@@ -110,7 +110,7 @@ describe('SessionUncancelDialogComponent', () => {
     );
     submit();
     expect(previewUncancelSingle).toHaveBeenCalledTimes(2);
-    expect(el.textContent).toContain('訂餐剛剛有變動，請再看一次。課還沒有改。');
+    expect(el.textContent).toContain('剛剛有人改了便當，請您再看一次。課還沒有恢復。');
     expect(close).not.toHaveBeenCalled();
   });
 

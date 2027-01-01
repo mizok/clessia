@@ -79,6 +79,11 @@ export class MobileBatchDialogComponent implements OnInit {
   protected readonly shownSessions = computed(() => this.sessions().slice(0, ROW_LIMIT));
 
   protected readonly batchMode = signal<MobileBatchMode | null>(null);
+  /** 便當那塊的字：要取消嗎、課還沒有停／改／恢復 */
+  protected readonly mealAction = computed(() => {
+    const mode = this.batchMode();
+    return mode === 'move' ? '調課' : mode === 'uncancel' ? '恢復上課' : '停課';
+  });
   protected readonly batchTeacherId = signal<string | null>(null);
   protected readonly batchStartTime = signal('09:00');
   protected readonly batchEndTime = signal('11:00');

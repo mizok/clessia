@@ -83,23 +83,23 @@ function render(
 describe('SessionMealPicksComponent（#3479）', () => {
   it('停之後的課：標題問要不要取消，預設都勾，每位後面寫會怎樣；拿掉一位就照收', () => {
     const ui = render({ cancellable: [lost('a', '小明'), lost('b', '小美', {}, ['B 校'])] });
-    expect(ui.text()).toContain('1/27 有 2 位訂餐，停課後要取消嗎？');
-    expect(ui.text()).toContain('勾著的會取消，不收費。沒勾的照訂、照收費。');
-    expect(ui.text()).not.toContain('今天的餐');
+    expect(ui.text()).toContain('1/27 有 2 位學生訂了便當。停課以後，要取消嗎？');
+    expect(ui.text()).toContain('打勾的會取消，不收錢。沒有打勾的照樣訂、照樣收錢。');
+    expect(ui.text()).not.toContain('今天的便當');
     expect(ui.rowText('小明')).toBe('小明 會取消');
     expect(ui.rowText('小美')).toBe(
-      '小美 便當訂在A 校。1/27 B 校還有課，要吃的話，取消後到「餐費管理」選B 校重訂會取消',
+      '小美 他 1/27 在B 校還有課。還要吃的話，請取消這份，再到「餐費管理」幫他在B 校訂一份。會取消',
     );
     ui.click('小美');
     expect(ui.rowText('小美')).toBe(
-      '小美 便當訂在A 校。1/27 B 校還有課，要吃的話，取消後到「餐費管理」選B 校重訂照訂、照收費',
+      '小美 他 1/27 在B 校還有課。還要吃的話，請取消這份，再到「餐費管理」幫他在B 校訂一份。照訂、照收費',
     );
     expect(ui.meals.choice()).toEqual({ cancel: ['a'], keep: ['b'], restore: [], drop: [] });
   });
 
   it('停今天的課：先提醒，預設都不勾', () => {
     const ui = render({ cancellable: [lost('a', '小明', { today: true })] });
-    expect(ui.text()).toContain('今天的餐可能已經訂出去了');
+    expect(ui.text()).toContain('今天的便當可能已經訂出去了');
     expect(ui.box('小明').checked).toBe(false);
     expect(ui.meals.choice()).toEqual({ cancel: [], keep: ['a'], restore: [], drop: [] });
   });
@@ -109,8 +109,10 @@ describe('SessionMealPicksComponent（#3479）', () => {
       { cancellable: [lost('a', '小試', { trialOnly: true })] },
       { action: '調課' },
     );
-    expect(ui.text()).toContain('調課後要取消嗎？');
-    expect(ui.rowText('小試')).toContain('試聽，請自己通知家長');
+    expect(ui.text()).toContain('調課以後，要取消嗎？');
+    expect(ui.rowText('小試')).toContain(
+      '他是來試聽的，系統不會通知他的家長，請您打個電話說一聲。',
+    );
   });
 
   it('已開進帳單的只列名字、不能勾：今天照收，之後的到帳單退', () => {
@@ -122,8 +124,8 @@ describe('SessionMealPicksComponent（#3479）', () => {
       p.textContent!.trim(),
     );
     expect(lines).toEqual([
-      '小安今天的餐已經開進帳單，照收。',
-      '小安、小華 1/27 的餐已經開進帳單，要退，到帳單按「退費」。',
+      '小安今天的便當已經算在帳單裡，照樣收錢。',
+      '小安、小華 1/27 的便當已經算在帳單裡，這裡不會取消。要退錢的話，請到帳單按「退費」。',
     ]);
     // 功能名稱粗體（擁有者 12-31）
     expect([...ui.host.querySelectorAll('strong')].map((b) => b.textContent).join('')).toBe('退費');
@@ -133,15 +135,15 @@ describe('SessionMealPicksComponent（#3479）', () => {
 
   it('恢復上課：預設都訂回，那天請假的不勾、送「不要」', () => {
     const ui = render({ restorable: [back('a', '小明'), back('b', '小華', {}, true)] });
-    expect(ui.text()).toContain('1/27 有 2 位的餐之前取消了，要訂回嗎？');
-    expect(ui.text()).toContain('勾著的會訂回，照原本收費。');
+    expect(ui.text()).toContain('1/27 有 2 位學生的便當之前取消了，要訂回來嗎？');
+    expect(ui.text()).toContain('打勾的會訂回來，照原本的價錢收。');
     expect(ui.rowText('小華')).toBe('小華 那天請假不訂');
     expect(ui.meals.choice()).toEqual({ cancel: [], keep: [], restore: ['a'], drop: ['b'] });
   });
 
   it('恢復今天的課：提醒先確認，預設照樣勾', () => {
     const ui = render({ restorable: [back('a', '小明', { today: true })] });
-    expect(ui.text()).toContain('今天的餐請先確認還訂得到');
+    expect(ui.text()).toContain('今天的便當請先確認還訂得到');
     expect(ui.box('小明').checked).toBe(true);
   });
 
@@ -163,14 +165,14 @@ describe('SessionMealPicksComponent（#3479）', () => {
   });
 
   it.each([
-    [{ finance: false }, ['B 校'], '請B 校重訂'],
-    [{ campuses: ['A 校'] }, ['B 校'], '請B 校重訂'],
-    [{ campuses: ['A 校', 'C 校'] }, ['B 校', 'C 校'], '到「餐費管理」選C 校重訂'],
-    [{}, ['B 校', 'C 校'], '到「餐費管理」選B 校或C 校重訂'],
+    [{ finance: false }, ['B 校'], '請B 校幫他訂一份。'],
+    [{ campuses: ['A 校'] }, ['B 校'], '請B 校幫他訂一份。'],
+    [{ campuses: ['A 校', 'C 校'] }, ['B 校', 'C 校'], '到「餐費管理」幫他在C 校訂一份。'],
+    [{}, ['B 校', 'C 校'], '到「餐費管理」幫他在B 校或C 校訂一份。'],
   ])('人在別校、操作的人 %o：寫他做得到的那一步', (who, elsewhere, step) => {
     const ui = render({ cancellable: [lost('a', '小美', {}, elsewhere)] }, {}, who);
     expect(ui.rowText('小美')).toContain(
-      `1/27 ${elsewhere.join('、')}還有課，要吃的話，取消後${step}`,
+      `他 1/27 在${elsewhere.join('、')}還有課。還要吃的話，請取消這份，再${step}`,
     );
   });
 
@@ -209,8 +211,8 @@ describe('SessionMealPicksComponent（#3479）', () => {
     const outside = [...ui.host.querySelectorAll('label')].filter((l) => !details.contains(l));
     expect(outside.map((l) => l.textContent!.replace(/\s+/g, ' ').trim())).toEqual([
       '全部取消',
-      '小文 試聽，請自己通知家長會取消',
-      '小美 便當訂在A 校。1/27 B 校還有課，要吃的話，取消後到「餐費管理」選B 校重訂會取消',
+      '小文 他是來試聽的，系統不會通知他的家長，請您打個電話說一聲。會取消',
+      '小美 他 1/27 在B 校還有課。還要吃的話，請取消這份，再到「餐費管理」幫他在B 校訂一份。會取消',
     ]);
     expect(ui.meals.choice()!.cancel).toHaveLength(12);
   });
@@ -231,14 +233,16 @@ describe('SessionMealPicksComponent（#3479）', () => {
       '其他人：會取消 9 位，看名單',
     );
     expect(second!.querySelector('details')!.textContent).not.toContain('小文');
-    expect(second!.textContent).toContain('試聽，請自己通知家長');
+    expect(second!.textContent).toContain(
+      '他是來試聽的，系統不會通知他的家長，請您打個電話說一聲。',
+    );
   });
 
   it('分校清單晚到：先寫請那校重訂，載到後換成去餐費管理', () => {
     const ui = render({ cancellable: [lost('a', '小美', {}, ['B 校'])] }, {}, { campuses: [] });
-    expect(ui.rowText('小美')).toContain('取消後請B 校重訂');
+    expect(ui.rowText('小美')).toContain('再請B 校幫他訂一份。');
     ui.loadCampuses(['A 校', 'B 校']);
-    expect(ui.rowText('小美')).toContain('取消後到「餐費管理」選B 校重訂');
+    expect(ui.rowText('小美')).toContain('再到「餐費管理」幫他在B 校訂一份。');
     expect(ui.rowText('小美')).not.toContain('請B 校');
   });
 
@@ -246,23 +250,23 @@ describe('SessionMealPicksComponent（#3479）', () => {
     ['有要取消的', { cancellable: [lost('a', '小明')] }],
     ['只有開進帳單的', { billed: [meal('a', '小安')] }],
   ])('另外訂那句寫去哪裡訂；沒有財務管理權限的寫請誰（%s）', (_, plan) => {
-    const reorder = { reorder: '2/3 的餐要另外訂' };
+    const reorder = { reorder: '2/3 ' };
     const lineOf = (who: Partial<typeof as>) =>
       render(plan, reorder, who).host.querySelector('[data-testid="session-meals-reorder"]')!;
     const mine = lineOf({});
-    expect(mine.textContent!.trim()).toBe('2/3 的餐要另外訂，到「餐費管理」訂');
+    expect(mine.textContent!.trim()).toBe('2/3 要吃便當的話，請到「餐費管理」另外訂。');
     expect(mine.querySelector('strong')!.textContent).toBe('餐費管理');
     expect(lineOf({ finance: false }).textContent!.trim()).toBe(
-      '2/3 的餐要另外訂，請有「財務管理」權限的人訂',
+      '2/3 要吃便當的話，請有財務管理權限的人另外訂。',
     );
   });
 
   it('調課：有人那天的餐受影響才寫新日期要另外訂', () => {
-    const reorder = { reorder: '2/3 的餐要另外訂' };
+    const reorder = { reorder: '2/3 ' };
     expect(render({ cancellable: [lost('a', '小明')] }, reorder).text()).toContain(
-      '2/3 的餐要另外訂',
+      '2/3 要吃便當的話',
     );
-    expect(render({ billed: [meal('a', '小安')] }, reorder).text()).toContain('2/3 的餐要另外訂');
+    expect(render({ billed: [meal('a', '小安')] }, reorder).text()).toContain('2/3 要吃便當的話');
     expect(render({ restorable: [back('a', '小明')] }, reorder).text()).not.toContain('另外訂');
     // 標題下面、名單上面，不會被底部的鈕切掉；兩天也只寫一次
     const two = render(
@@ -285,7 +289,7 @@ describe('SessionMealPicksComponent（#3479）', () => {
     ui.meals.load(NEVER);
     ui.fixture.detectChanges();
     expect(ui.meals.ready()).toBe(false);
-    expect(ui.text()).toContain('正在看那天的餐…');
+    expect(ui.text()).toContain('正在看那天的便當…');
 
     ui.meals.load(throwError(() => ({ status: 409, error: { error: '老師那時段有課' } })));
     ui.fixture.detectChanges();

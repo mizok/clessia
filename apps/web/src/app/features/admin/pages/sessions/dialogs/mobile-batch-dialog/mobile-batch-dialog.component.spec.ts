@@ -170,7 +170,7 @@ describe('MobileBatchDialogComponent', () => {
       const ui = setup(undefined, undefined, 'cancel', { meals: plan('m1') });
       expect(ui.el.textContent).not.toContain('學生m1');
       run(ui, 'runPreview');
-      expect(ui.el.textContent).toContain('停課後要取消嗎？');
+      expect(ui.el.textContent).toContain('停課以後，要取消嗎？');
       run(ui, 'apply');
       expect(ui.applyBatch).toHaveBeenCalledWith(
         expect.objectContaining({ meals: { cancel: ['m1'], keep: [], restore: [], drop: [] } }),
@@ -180,8 +180,8 @@ describe('MobileBatchDialogComponent', () => {
     it('改到別天：標題寫調課，另外寫新日期要另外訂', () => {
       const ui = setup(undefined, undefined, 'move', { meals: plan('m1') });
       run(ui, 'runPreview');
-      expect(ui.el.textContent).toContain('調課後要取消嗎？');
-      expect(ui.el.textContent).toContain('改過去那天的餐要另外訂');
+      expect(ui.el.textContent).toContain('調課以後，要取消嗎？');
+      expect(ui.el.textContent).toContain('改過去那天要吃便當的話');
     });
 
     it('預覽後又改時間：預覽與餐都清掉，要重新按「預覽」', () => {
@@ -207,13 +207,17 @@ describe('MobileBatchDialogComponent', () => {
       ).toBe(false);
     });
 
-    it('送出時名單變了：不關窗，重新預覽並請他再看', () => {
-      const ui = setup(undefined, undefined, 'cancel', { meals: plan('m1') });
+    it.each([
+      ['cancel', '停'],
+      ['move', '改'],
+      ['uncancel', '恢復'],
+    ] as const)('送出時名單變了（%s）：不關窗，重新預覽，寫課還沒有%s', (mode, verb) => {
+      const ui = setup(undefined, undefined, mode, { meals: plan('m1') });
       run(ui, 'runPreview');
       ui.applyBatch.mockReturnValue(throwError(() => CHANGED));
       run(ui, 'apply');
       expect(ui.previewBatch).toHaveBeenCalledTimes(2);
-      expect(ui.el.textContent).toContain('訂餐剛剛有變動，請再看一次。課還沒有改。');
+      expect(ui.el.textContent).toContain(`剛剛有人改了便當，請您再看一次。課還沒有${verb}。`);
       expect(ui.close).not.toHaveBeenCalled();
     });
   });

@@ -157,7 +157,7 @@ describe('SessionCancelDialogComponent', () => {
       submit(el).click();
       fixture.detectChanges();
       expect(previewCancel).toHaveBeenCalledTimes(2);
-      expect(el.textContent).toContain('訂餐剛剛有變動，請再看一次。課還沒有改。');
+      expect(el.textContent).toContain('剛剛有人改了便當，請您再看一次。課還沒有停。');
       expect(submit(el).disabled).toBe(false);
       expect(close).not.toHaveBeenCalled();
     });

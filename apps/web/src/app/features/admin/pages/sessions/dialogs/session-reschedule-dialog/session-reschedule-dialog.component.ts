@@ -137,7 +137,7 @@ export class SessionRescheduleDialogComponent implements OnInit {
       this.meals.clear();
       return;
     }
-    this.reorder.set(`${format(newSessionDate!, 'M/d')} 的餐要另外訂`);
+    this.reorder.set(`${format(newSessionDate!, 'M/d')} `);
     this.meals.load(
       timer(300).pipe(
         switchMap(() => this.sessionsService.previewReschedule(s.id, date, start, end)),
