@@ -52,7 +52,7 @@ import {
   needsAsk,
   sameNameConflict,
   type SameNameResult,
-} from '../lib/same-name-students';
+} from '../lib/same-name-ask';
 import { studentNameKey } from '../lib/same-name';
 import {
   BatchAbort,

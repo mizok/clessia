@@ -34,7 +34,7 @@ import {
   needsAsk,
   SAME_NAME_CHOICE_DOC,
   sameNameConflict,
-} from '../lib/same-name-students';
+} from '../lib/same-name-ask';
 import { cardBlockedReason } from '../lib/checkin-cards';
 import { hasPermission } from '../lib/permissions';
 import { TRIAL_ROSTER_STATUSES } from '../lib/trial-roster';

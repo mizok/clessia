@@ -10,7 +10,7 @@ import { STUDENT_NAME_KEY_SQL } from './same-name';
  * - 三個新增入口共用：沒帶選擇 → 409 `SAME_NAME_STUDENTS`＋這份名單；帶了「就是這位」
  *   要在這份名單裡（＝同機構、看得到、同名，一次驗完）。
  */
-export interface SameNameStudent {
+export interface SameNameCandidate {
   readonly studentId: string;
   readonly name: string;
   readonly grade: string;
@@ -21,7 +21,7 @@ export interface SameNameStudent {
 }
 
 export interface SameNameResult {
-  readonly students: readonly SameNameStudent[];
+  readonly students: readonly SameNameCandidate[];
   readonly hiddenElsewhere: boolean;
 }
 
@@ -87,7 +87,7 @@ export const needsAsk = (found: SameNameResult, choice: SameNameChoice | undefin
 export function chosenStudent(
   found: SameNameResult,
   choice: SameNameChoice | undefined,
-): SameNameStudent | null {
+): SameNameCandidate | null {
   if (choice === undefined || choice === 'new') return null;
   return found.students.find((s) => s.studentId === choice.studentId) ?? null;
 }

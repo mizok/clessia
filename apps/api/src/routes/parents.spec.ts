@@ -123,8 +123,8 @@ vi.mock('../lib/enrollment-first-invoice', async (importOriginal) => {
 });
 
 // #3762 新增前先問：同名查詢另外有契約（same-name-*-3762）；這裡的替身排好了查詢順序，當作沒有同名
-vi.mock('../lib/same-name-students', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../lib/same-name-students')>()),
+vi.mock('../lib/same-name-ask', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/same-name-ask')>()),
   findSameNameStudents: async () => ({ students: [], hiddenElsewhere: false }),
 }));
 

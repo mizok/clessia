@@ -336,7 +336,7 @@ tags: [rules, enrollment-rules]
 
 **新增前先問同名**（2027-01-01，#3762 第 2 張，討論席 a–f 定案）：新增學生（`POST /api/students`，含家長頁新增孩子）、
 家長表單與申請轉入（`POST /api/parents` 的 `newStudent`）、匯入（`batch-import`）要建新學生時，系統裡有同名的（比法見第 13 節，
-含已停用，受限的人只列他看得到的）就先回 409 `SAME_NAME_STUDENTS` 帶名單（`lib/same-name-students.ts`），請人選：
+含已停用，受限的人只列他看得到的）就先回 409 `SAME_NAME_STUDENTS` 帶名單（`lib/same-name-ask.ts`），請人選：
 
 - `sameName: "new"`（是另一位，照樣新增）→ 照建。
 - `sameName: { studentId }`（就是這位）→ 不建新學生。後端重新驗：同機構、看得到、在**這次的**同名名單裡，不是就 400 `SAME_NAME_CHOICE_INVALID`。
