@@ -67,6 +67,38 @@ describe('ParentFormDialogComponent', () => {
     fixture.detectChanges();
   });
 
+  it('選好的孩子寫出是誰（表單的儲存就是確認，#3762）；別的分校有同名全名才寫那句', async () => {
+    const c = component as unknown as { selectedStudents: { set: (s: unknown[]) => void } };
+    c.selectedStudents.set([
+      {
+        id: 'st-1',
+        name: '周子芸',
+        grade: 'J2',
+        school: { id: 's1', name: '景美國中', shortName: null },
+        parentNames: ['吳志偉'],
+      },
+    ]);
+    fixture.detectChanges();
+    await fixture.whenStable(); // ngModel 下一輪才寫進元件
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('[data-part="kid-chip"]')?.textContent?.trim()).toBe(
+      '周子芸（國二 · 景美國中 · 家長 吳志偉）',
+    );
+
+    vi.useFakeTimers();
+    studentsServiceMock.list.mockReturnValueOnce(
+      of({ data: [], meta: { elsewhere: true } }) as never,
+    );
+    await typeSearch(fixture, '#parent-kids', '張別校');
+    expect(el.querySelector('[data-part="student-elsewhere"]')?.textContent?.trim()).toBe(
+      '別的分校也有同名的學生，請先請總管理者確認是不是同一位。',
+    );
+    vi.useRealTimers();
+    fixture.destroy();
+    vi.unstubAllGlobals();
+  });
+
   it('報名生效日是台灣的今天，不看裝置日期（R34，#3371）', () => {
     Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
       value: signal('2031-08-01'),

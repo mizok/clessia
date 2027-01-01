@@ -19,6 +19,8 @@ type XLSXModule = typeof import('xlsx');
 
 import {
   EnrollmentsService,
+  type BatchCreateResultItem,
+  type BatchMatchCandidate,
   type BatchMatchResultItem,
   type BatchPlan,
   type ScheduleConflictWarning,
@@ -39,6 +41,8 @@ import {
   type SchoolOption,
 } from './roster-import.util';
 import { SystemClockService } from '@core/system-clock.service';
+import { GRADE_LEVEL_LABELS, type GradeLevel } from '@core/students.service';
+import { whoTexts } from '@shared/utils/student-identity.util';
 import { shortDate } from '@shared/utils/schedule-effective.util';
 
 type Step = 'upload' | 'schools' | 'review' | 'done';
@@ -47,6 +51,27 @@ interface ReviewRow {
   readonly row: RosterRow;
   readonly result: BatchMatchResultItem | null;
 }
+
+/** 「都不是，這位還沒建檔」（#3762）：選了這列就略過 */
+const NOT_YET = 'not-yet';
+const OTHER_CAMPUS = '別的分校也有同名的學生，請先請總管理者確認是不是同一位。';
+const ADD_FIRST = '請先到學生頁新增，再匯入一次。';
+
+interface CandidateOption {
+  readonly label: string;
+  readonly value: string;
+  readonly disabled: boolean;
+}
+
+interface SkippedRow {
+  readonly index: number;
+  readonly name: string;
+  readonly reason: string;
+}
+
+/** 寫出是誰（年級 · 學校 · 主要家長 · 生日；同名分不開再加編號，`whoTexts`） */
+const whoText = (c: BatchMatchCandidate): string =>
+  whoTexts([{ ...c, grade: c.grade as GradeLevel }])[0];
 
 /** 不會被匯入的列：查無、已在班上、或同名的人只在範圍外分校（#2493，不提供新建） */
 function isBlocked(result: BatchMatchResultItem | null): boolean {
@@ -113,8 +138,10 @@ export class RosterImportDialogComponent {
   protected readonly schoolChoice = signal<Record<string, string | null>>({});
 
   protected readonly matchResults = signal<BatchMatchResultItem[]>([]);
-  /** 同名同校時使用者選定的學生 id，key 是列的 index */
+  /** 要逐列選的列選了誰（學生 id 或 NOT_YET），key 是列的 index */
   protected readonly ambiguousChoice = signal<Record<number, string>>({});
+  /** 按過「這些都對（N 位）」（#3762）：沒按之前配上的也不算可匯入 */
+  protected readonly matchedConfirmed = signal(false);
 
   protected readonly effectiveFrom = signal<Date>(
     parseISO(inject(SystemClockService).todayTaipei()),
@@ -126,7 +153,8 @@ export class RosterImportDialogComponent {
   protected readonly invoicedTotal = signal(0);
   protected readonly conflicts = signal<ScheduleConflictWarning[]>([]);
   protected readonly enrolledCount = signal(0);
-  protected readonly skippedCount = signal(0);
+  /** 匯入完列出略過了誰、為什麼（#3762） */
+  protected readonly skippedRows = signal<SkippedRow[]>([]);
 
   private schools: SchoolOption[] = [];
 
@@ -139,20 +167,36 @@ export class RosterImportDialogComponent {
     return this.rows().map((row, i) => ({ row, result: results[i] ?? null }));
   });
 
-  /** 送得出去的學生：比對成功的，加上同名同校但已經選定的 */
+  protected readonly matchedCount = computed(
+    () => this.matchResults().filter((r) => r.status === 'matched').length,
+  );
+
+  /** 送得出去的學生：按過「這些都對」的，加上逐列選了、不在班上的 */
   protected readonly selectedStudentIds = computed(() => {
-    const chosen = this.ambiguousChoice();
     const ids: string[] = [];
     for (const { row, result } of this.reviewRows()) {
-      if (!result) continue;
-      if (result.status === 'matched' && result.studentId) ids.push(result.studentId);
-      else if (result.status === 'ambiguous' && chosen[row.index]) ids.push(chosen[row.index]);
+      if (result?.status === 'matched' && result.student && this.matchedConfirmed()) {
+        ids.push(result.student.id);
+      }
+      const picked = this.pickedCandidate(row.index, result);
+      if (picked && !picked.enrolled) ids.push(picked.id);
     }
     return ids;
   });
 
-  protected readonly blockedCount = computed(
-    () => this.reviewRows().filter(({ result }) => isBlocked(result)).length,
+  /** 還沒處理的列：配上了還沒按「這些都對」、要選的還沒選。有就不能匯入（#3762 討論席 1/1） */
+  protected readonly pendingCount = computed(
+    () =>
+      this.reviewRows().filter(
+        ({ row, result }) =>
+          (result?.status === 'matched' && !this.matchedConfirmed()) ||
+          (result?.status === 'ambiguous' && !this.ambiguousChoice()[row.index]),
+      ).length,
+  );
+
+  /** 確定這次不加的：查無、已在班、別校、選了「都不是」或已在班的那位 */
+  protected readonly skippedCount = computed(
+    () => this.rows().length - this.selectedStudentIds().length - this.pendingCount(),
   );
 
   // ── 步驟一：讀檔 ──────────────────────────────────────────────────────
@@ -299,6 +343,7 @@ export class RosterImportDialogComponent {
 
     const items = this.rows().map((row) => ({
       name: row.name,
+      grade: row.grade,
       // 送正規化後的全名 —— 後端是拿 schools.name 完全相符去查的
       school: nameById.get(choice[row.school] ?? '') ?? row.school,
     }));
@@ -312,6 +357,7 @@ export class RosterImportDialogComponent {
         next: (res) => {
           this.matchResults.set(res.results);
           this.ambiguousChoice.set({});
+          this.matchedConfirmed.set(false);
           this.step.set('review');
           this.busy.set(false);
         },
@@ -326,33 +372,150 @@ export class RosterImportDialogComponent {
       });
   }
 
-  protected candidateOptions(
-    result: BatchMatchResultItem,
-  ): Array<{ label: string; value: string }> {
-    return (result.candidates ?? []).map((candidate) => ({
-      label: `${candidate.name}（${candidate.grade}${candidate.birthday ? `・${candidate.birthday}` : ''}）`,
-      value: candidate.id,
-    }));
+  private pickedCandidate(
+    index: number,
+    result: BatchMatchResultItem | null,
+  ): BatchMatchCandidate | null {
+    if (result?.status !== 'ambiguous') return null;
+    const id = this.ambiguousChoice()[index];
+    return result.candidates?.find((c) => c.id === id) ?? null;
   }
 
+  /** 一位只能選一次：別列選了（或別列配上了）的人在這列不能選 */
+  protected candidateOptions(item: ReviewRow): CandidateOption[] {
+    const takenBy = new Map<string, number>();
+    for (const { row, result } of this.reviewRows()) {
+      if (row.index === item.row.index) continue;
+      const id =
+        result?.status === 'matched' ? result.student?.id : this.ambiguousChoice()[row.index];
+      if (id && id !== NOT_YET) takenBy.set(id, row.index);
+    }
+    const candidates = item.result?.candidates ?? [];
+    // 同名的幾位一起比：到生日還分不開就加編號（一位有家長、一位沒有不算分開）
+    const texts = whoTexts(candidates.map((c) => ({ ...c, grade: c.grade as GradeLevel })));
+    const options = candidates.map((c, i): CandidateOption => {
+      const base = texts[i] ? `${c.name}（${texts[i]}）` : c.name;
+      const taken = takenBy.get(c.id);
+      if (!c.isActive) {
+        return {
+          label: `${base}：已停用。是這位的話，請先到學生頁恢復。`,
+          value: c.id,
+          disabled: true,
+        };
+      }
+      if (taken !== undefined) {
+        return { label: `${base}：已經選在第 ${taken} 列`, value: c.id, disabled: true };
+      }
+      if (c.enrolled) {
+        return { label: `就是這位，已經在班上，不用再加：${base}`, value: c.id, disabled: false };
+      }
+      return { label: base, value: c.id, disabled: false };
+    });
+    return [...options, { label: '都不是，這位還沒建檔', value: NOT_YET, disabled: false }];
+  }
+
+  /** 每列下面的說明：配到誰、為什麼要選、選了以後會怎樣 */
+  protected rowNotes(item: ReviewRow): string[] {
+    const { row, result } = item;
+    const notes: string[] = [];
+    if (row.gradeUnreadable) notes.push('檔案上的年級看不懂，請看下面的資料是不是同一位。');
+    switch (result?.status) {
+      case 'matched':
+      case 'already_enrolled':
+        if (result.student)
+          notes.push(`系統裡的這位：${whoText(result.student) || result.student.name}`);
+        break;
+      case 'not_found':
+        notes.push(`系統裡沒有這位。${ADD_FIRST}`);
+        break;
+      case 'out_of_scope':
+        notes.push(OTHER_CAMPUS);
+        break;
+      case 'ambiguous': {
+        const reasons = result.reasons ?? [];
+        const candidates = result.candidates ?? [];
+        if (reasons.includes('duplicate_rows')) {
+          notes.push('檔案裡不只一列是這個名字，每一列請選不同的人。');
+        } else if (candidates.length > 1) {
+          notes.push('同一間學校不只一位叫這個名字，請選是哪一位。');
+        }
+        if (reasons.includes('grade_mismatch') && row.grade && candidates[0]) {
+          notes.push(
+            `檔案寫${GRADE_LEVEL_LABELS[row.grade]}，系統裡這位是${GRADE_LEVEL_LABELS[candidates[0].grade as GradeLevel] ?? candidates[0].grade}，請確認是不是同一位。`,
+          );
+        }
+        if (result.elsewhere) notes.push(OTHER_CAMPUS);
+        if (this.ambiguousChoice()[row.index] === NOT_YET) notes.push(ADD_FIRST);
+        break;
+      }
+    }
+    return notes;
+  }
+
+  /** 這列這次不加的原因；會加就是 null */
+  private skipReason(item: ReviewRow): string | null {
+    const { row, result } = item;
+    if (row.error) return row.error;
+    switch (result?.status) {
+      case 'matched':
+        return this.matchedConfirmed() ? null : '沒有按「這些都對」，這次沒有加。';
+      case 'already_enrolled':
+        return '已經在班上，不用再加。';
+      case 'not_found':
+        return `系統裡沒有這位。${ADD_FIRST}`;
+      case 'out_of_scope':
+        return OTHER_CAMPUS;
+      case 'ambiguous': {
+        const choice = this.ambiguousChoice()[row.index];
+        if (choice === NOT_YET) return `還沒建檔。${ADD_FIRST}`;
+        const picked = this.pickedCandidate(row.index, result);
+        if (!picked) return '同名的人還沒選是哪一位，這次沒有加。';
+        return picked.enrolled ? '已經在班上，不用再加。' : null;
+      }
+      default:
+        return '比對不到，這次沒有加。';
+    }
+  }
+
+  /** 換了人就重查衝堂：舊的提醒是上一批人的，留著會帶 skipConflictCheck 把新選的人送出去（reviewer3） */
   protected onCandidateChoice(index: number, studentId: string): void {
     this.ambiguousChoice.set({ ...this.ambiguousChoice(), [index]: studentId });
+    this.conflicts.set([]);
+  }
+
+  /** 開始日換了，衝堂要重查（舊提醒是照舊日期查的，reviewer3） */
+  protected onEffectiveFromChange(date: Date): void {
+    this.effectiveFrom.set(date);
+    this.conflicts.set([]);
+  }
+
+  protected setMatchedConfirmed(confirmed: boolean): void {
+    this.matchedConfirmed.set(confirmed);
+    this.conflicts.set([]);
   }
 
   protected readonly isBlocked = isBlocked;
+  protected gradeLabel(grade: GradeLevel): string {
+    return GRADE_LEVEL_LABELS[grade];
+  }
 
-  protected statusLabel(result: BatchMatchResultItem | null): string {
+  /** 每列右邊的標籤：選好了就跟著變，不然會以為沒選成功（#3762 討論席 1/1） */
+  protected statusLabel(item: ReviewRow): string {
+    const { row, result } = item;
     switch (result?.status) {
       case 'matched':
-        return '可匯入';
-      case 'ambiguous':
-        return '需要指定';
+        return this.matchedConfirmed() ? '可匯入' : '請確認';
+      case 'ambiguous': {
+        const choice = this.ambiguousChoice()[row.index];
+        if (!choice) return '請選一位';
+        return this.pickedCandidate(row.index, result)?.enrolled === false ? '可匯入' : '這次不加';
+      }
       case 'already_enrolled':
         return '已在班上';
       case 'not_found':
-        return '查無此學生';
+        return '系統裡沒有';
       case 'out_of_scope':
-        return '此學生已存在於其他分校，請由總管理員處理';
+        return '別的分校有同名';
       default:
         return '—';
     }
@@ -362,7 +525,7 @@ export class RosterImportDialogComponent {
   protected submit(force = false): void {
     const studentIds = this.selectedStudentIds();
     const plan = this.plan();
-    if (studentIds.length === 0 || !plan) return;
+    if (studentIds.length === 0 || !plan || this.pendingCount() > 0) return;
 
     this.busy.set(true);
     this.submitError.set(null);
@@ -381,7 +544,7 @@ export class RosterImportDialogComponent {
         next: (res) => {
           this.busy.set(false);
           this.enrolledCount.set(res.results.filter((r) => r.status === 'enrolled').length);
-          this.skippedCount.set(res.results.filter((r) => r.status !== 'enrolled').length);
+          this.skippedRows.set(this.collectSkipped(res.results));
           this.invoicedTotal.set(res.results.reduce((sum, r) => sum + (r.invoice?.amount ?? 0), 0));
           this.step.set('done');
         },
@@ -390,6 +553,27 @@ export class RosterImportDialogComponent {
           this.handleSubmitError(err);
         },
       });
+  }
+
+  private collectSkipped(created: BatchCreateResultItem[]): SkippedRow[] {
+    const failed = new Map(
+      created.filter((r) => r.status !== 'enrolled').map((r) => [r.studentId, r]),
+    );
+    return this.reviewRows().flatMap((item): SkippedRow[] => {
+      const id =
+        item.result?.status === 'matched'
+          ? item.result.student?.id
+          : this.pickedCandidate(item.row.index, item.result)?.id;
+      const fail = id ? failed.get(id) : undefined;
+      const reason =
+        this.skipReason(item) ??
+        (fail
+          ? fail.status === 'already_exists'
+            ? '已經在班上，不用再加。'
+            : (fail.message ?? '加入失敗，請再試一次。')
+          : null);
+      return reason ? [{ index: item.row.index, name: item.row.name, reason }] : [];
+    });
   }
 
   protected submitForce(): void {
@@ -439,11 +623,14 @@ export class RosterImportDialogComponent {
     return ['一', '二', '三', '四', '五', '六', '日'][weekday - 1] ?? String(weekday);
   }
 
+  /** 衝堂清單寫「第 3 列 陳品睿」：檔案裡同名兩列才分得出是哪一列 */
   protected studentNameOf(studentId: string): string {
     for (const { row, result } of this.reviewRows()) {
-      if (result?.studentId === studentId) return row.name;
-      if (result?.status === 'ambiguous' && this.ambiguousChoice()[row.index] === studentId) {
-        return row.name;
+      if (
+        result?.student?.id === studentId ||
+        (result?.status === 'ambiguous' && this.ambiguousChoice()[row.index] === studentId)
+      ) {
+        return `第 ${row.index} 列 ${row.name}`;
       }
     }
     return '該學生';

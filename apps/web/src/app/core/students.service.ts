@@ -85,7 +85,14 @@ export interface StudentListResponse {
     /** 分校 chip 的人數（報名所在分校；在籍、不受其他篩選影響）。老師端是 null */
     campusCounts: CampusCounts | null;
   };
-  meta: { total: number; page: number; pageSize: number; totalPages: number };
+  meta: {
+    total: number;
+    page: number;
+    pageSize: number;
+    totalPages: number;
+    /** 受限分校打的字跟別的分校某位學生全名一樣（#3762）：只說有、不說是誰 */
+    elsewhere?: boolean;
+  };
 }
 
 /**

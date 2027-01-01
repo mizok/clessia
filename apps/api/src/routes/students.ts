@@ -25,6 +25,7 @@ import {
   UuidListQuerySchema,
 } from '../lib/validation';
 import { campusSelection, getCampusScope } from '../lib/campus-scope';
+import { STUDENT_NAME_KEY_SQL, studentNameKey } from '../lib/same-name';
 import { getAuth } from '../lib/get-auth';
 import { isParentWithinScope } from '../lib/parent-campus-scope';
 import { withTx } from '../lib/pg-tx';
@@ -191,6 +192,11 @@ const StudentListResponseSchema = z
       page: z.number(),
       pageSize: z.number(),
       totalPages: z.number(),
+      /**
+       * 受限分校的管理員打的字跟別的分校某位學生的全名一樣（去掉空白、英文不分大小寫）（#3762）。
+       * 只說「有」，不說是誰；只打一個姓或一半名字不會是 true，免得被拿來查別校有誰
+       */
+      elsewhere: z.boolean().optional(),
     }),
   })
   .openapi('StudentListResponse');
@@ -730,6 +736,24 @@ app.openapi(
       };
     });
 
+    // #3762：全名一樣才說別的分校有。範圍外＝沒有任何報名在範圍內的分校，一筆報名都沒有的也算
+    // （受限者本來就看不到他；跟 batch-match 的 inScope 同一個判法，計畫席 1/1）
+    let elsewhere: boolean | undefined;
+    const searchKey = search ? studentNameKey(search) : '';
+    if (searchKey && campusScope && !taughtStudentIds && pool) {
+      const { rows } = await pool.query<{ found: boolean }>(
+        `select exists (
+           select 1 from public.students s
+            where s.org_id = $1::uuid and ${STUDENT_NAME_KEY_SQL('s.name')} = $2
+              and not exists (select 1 from public.enrollments e join public.classes cl on cl.id = e.class_id
+                               where e.student_id = s.id and e.org_id = s.org_id
+                                 and cl.campus_id = any($3::uuid[]))
+         ) as found`,
+        [orgId, searchKey, campusScope],
+      );
+      elsewhere = rows[0]?.found ?? false;
+    }
+
     return c.json(
       {
         data: students,
@@ -745,6 +769,7 @@ app.openapi(
           page,
           pageSize,
           totalPages: Math.ceil(total / pageSize),
+          ...(elsewhere === undefined ? {} : { elsewhere }),
         },
       },
       200,
