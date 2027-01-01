@@ -71,6 +71,7 @@ import {
   previewRefundTwice,
   replaceAttendeesInTx,
   type MakeupCandidate,
+  suspendedOnDay,
   type ReplacedRoster,
   type RosterSideEffects,
   lockForMakeupInTx,
@@ -223,9 +224,9 @@ const MakeupAttendeeSchema = z
   .object({
     studentId: DbUuidSchema,
     name: z.string(),
-    /** 預設勾不勾 */
+    /** 在不在名單上 */
     checked: z.boolean(),
-    /** 那堂已經出席，不能取消勾 */
+    /** 那堂已經出席，不能拿掉 */
     attended: z.boolean(),
     /** 那堂請假了 */
     onLeave: z.boolean(),
@@ -233,6 +234,7 @@ const MakeupAttendeeSchema = z
       z.enum([
         'refunded',
         'not_enrolled_then',
+        'suspended_then',
         'no_sessions_left',
         'class_end_unbilled',
         'suspended_unbilled',
@@ -244,8 +246,20 @@ const MakeupAttendeeSchema = z
     meal: z.enum(['cancel', 'today', 'billed']).nullable(),
     /** 換補這堂之後，原本補的那堂回停課清單會多退一次 */
     refundTwice: z.boolean(),
+    /** 上完了、第一次指定，他還沒點名：點完才能指定 */
+    unmarked: z.boolean(),
+    /** 財務對停課那堂選過「不退」；排進補課就取消 */
+    decision: z.enum(['keep']).nullable(),
+    /** 有家長收得到通知；學生本人有帳號不算 */
+    parentReachable: z.boolean(),
   })
   .openapi('MakeupAttendee');
+
+const AttendeesResponseSchema = z.object({
+  data: z.array(MakeupAttendeeSchema),
+  /** 補課那天停權、排不進來的人（姓名） */
+  suspended: z.array(z.string()),
+});
 
 const SessionListItemSchema = z
   .object({
@@ -2658,7 +2672,7 @@ const makeupAttendeesRoute = createRoute({
   // 排補課的人才看得到誰退過費、剩幾堂；mount 只擋寫，這支讀也要（#3705）
   middleware: [requireAdminPermission('manage_courses')] as const,
   tags: ['Sessions'],
-  summary: '這堂停課的補課可以勾哪些學生、預設勾誰',
+  summary: '這堂停課的補課要排哪些學生、還可以加誰',
   request: {
     /** 停課的那堂 */
     params: z.object({ id: DbUuidSchema }),
@@ -2675,7 +2689,7 @@ const makeupAttendeesRoute = createRoute({
       description: '補課那堂在這班上的學生',
       content: {
         'application/json': {
-          schema: z.object({ data: z.array(MakeupAttendeeSchema) }),
+          schema: AttendeesResponseSchema,
         },
       },
     },
@@ -2756,6 +2770,7 @@ app.openapi(makeupAttendeesRoute, async (c) => {
           ...toMakeupAttendee(p),
           refundTwice: twice.has(p.studentId),
         })),
+        suspended: await suspendedOnDay(pool, { orgId, ...slot, sessionId: id }),
       },
       200,
     );
@@ -2768,8 +2783,6 @@ app.openapi(makeupAttendeesRoute, async (c) => {
 // ============================================================
 // GET／PUT /api/sessions/:id/attendees —— 補課名單（#3471）
 // ============================================================
-const AttendeesResponseSchema = z.object({ data: z.array(MakeupAttendeeSchema) });
-
 /** 路由共用：這堂在不在本機構、在不在他管的分校 */
 async function sessionWriteScope(
   c: Context<AppEnv>,
@@ -2809,7 +2822,7 @@ app.openapi(
     // 同 makeup-attendees：名單會寫誰退過費、剩幾堂（#3705）
     middleware: [requireAdminPermission('manage_courses')] as const,
     tags: ['Sessions'],
-    summary: '改補課名單用：可以勾的學生，勾著的是現在名單上的',
+    summary: '改補課名單用：這班的學生，checked 是現在名單上的',
     request: { params: z.object({ id: DbUuidSchema }) },
     responses: {
       200: {
@@ -2844,7 +2857,7 @@ app.openapi(
       );
       const session = rows[0];
       // 一般課沒有補課名單
-      if (!session?.attendee_ids) return c.json({ data: [] }, 200);
+      if (!session?.attendee_ids) return c.json({ data: [], suspended: [] }, 200);
       const [people] = await makeupCandidates(pool, {
         orgId,
         items: [
@@ -2861,6 +2874,13 @@ app.openapi(
       return c.json(
         {
           data: people!.map((p) => ({ ...toMakeupAttendee(p), checked: onList.has(p.studentId) })),
+          suspended: await suspendedOnDay(pool, {
+            orgId,
+            sessionId: id,
+            date: session.date,
+            startTime: session.start_time,
+            endTime: session.end_time,
+          }),
         },
         200,
       );

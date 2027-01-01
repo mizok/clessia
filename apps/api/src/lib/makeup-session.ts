@@ -1,14 +1,21 @@
-import { SESSION_ENDED_SQL } from './card-days';
+import { DAILY_SESSION_SQL } from './attendance-mode';
+import { CARD_ON_DAY_SQL, SESSION_ENDED_SQL } from './card-days';
 import { clearKeepsInTx, undecidedSessions, type KeepUndoAudit } from './cancelled-unmade';
 import type { Queryable } from './identity-sql';
-import { CLASS_END_RUN_ID_SQL, SINGLY_ADDED_SQL } from './period-sessions';
+import { CLASS_END_RUN_ID_SQL, JOINED_AFTER_CANCEL_SQL, SINGLY_ADDED_SQL } from './period-sessions';
 import { makeupLeaves } from './makeup-leave';
 import { hasOtherClassSql } from './meal-other-class-sql';
 import { missedByMakeups, type MissedMakeup } from './missed-bill-notice';
 import { recalcLeaveAttendance } from './session-move-attendance';
 import { OCCUPYING_SESSION_STATUSES } from './session-occupancy';
 import { packsLeft } from './session-pack-sql';
-import { ENROLLED_ON_SESSION_SQL } from './session-roster';
+import {
+  COVERS_SESSION_SQL,
+  ENROLLED_ON_SESSION_SQL,
+  ENROLLED_STATUS_SQL,
+  pausedOnSessionSql,
+  SUSPENSIONS_SQL,
+} from './session-roster';
 import { getCurrentTaipeiDateString } from './taipei-date';
 
 /**
@@ -31,6 +38,7 @@ export type MakeupErrorCode =
   | 'ATTENDEES_REQUIRED'
   | 'ATTENDEE_NOT_ELIGIBLE'
   | 'ATTENDEE_ALREADY_CAME'
+  | 'ATTENDANCE_NOT_TAKEN'
   | 'SESSION_NOT_FOUND'
   | 'SESSION_CANCELLED'
   | 'NOT_SINGLY_ADDED'
@@ -46,9 +54,10 @@ const MESSAGES: Record<MakeupErrorCode, string> = {
   CLASS_NOT_REOPENED: '這堂是班級結束時取消的，要先恢復開班才能補',
   AFTER_CLASS_END: '補課日期晚於班級結束日，請改日期或先改班級結束日',
   INVALID_TIME_RANGE: '開始時間需早於結束時間',
-  ATTENDEES_REQUIRED: '請勾選要來補課的學生',
+  ATTENDEES_REQUIRED: '補課名單裡沒有學生，請先加人',
   ATTENDEE_NOT_ELIGIBLE: '名單裡有人補課那天不在這班，請重新整理後再選',
-  ATTENDEE_ALREADY_CAME: '這堂已經有人出席，有出席的學生不能取消勾選',
+  ATTENDEE_ALREADY_CAME: '這堂已經有人出席，有出席的學生不能拿掉',
+  ATTENDANCE_NOT_TAKEN: '這堂課還沒有點名。請先點名，再指定成補課。',
   SESSION_NOT_FOUND: '課堂不存在',
   SESSION_CANCELLED: '這堂課已經停課，不能當補課',
   NOT_SINGLY_ADDED: '這是平常排定的課，不能當補課。請到停課那堂按「加開補課」。',
@@ -94,10 +103,11 @@ export async function lockForMakeupInTx(
   }
 }
 
-/** 為什麼預設不勾、或要標什麼。沒收過錢的兩種（`…_unbilled`）照樣預設勾 */
+/** 為什麼不用補、或要標什麼。沒收過錢的兩種（`…_unbilled`）照樣要補 */
 export type MakeupNote =
   | 'refunded'
   | 'not_enrolled_then'
+  | 'suspended_then'
   | 'no_sessions_left'
   | 'class_end_unbilled'
   | 'suspended_unbilled';
@@ -119,10 +129,10 @@ export interface MakeupCandidate {
   readonly studentId: string;
   readonly enrollmentId: string;
   readonly name: string;
-  /** 預設勾不勾 */
+  /** 在不在名單上：存過名單的照名單，還沒存過的由後端判 */
   readonly checked: boolean;
   readonly notes: readonly MakeupNote[];
-  /** 要指定的那堂他已經出席：一定要勾，不能取消 */
+  /** 那堂他已經出席：一定在名單上，不能拿掉 */
   readonly attended: boolean;
   /** 那堂請假了；留在名單上，刪假單就自己恢復 */
   readonly onLeave: boolean;
@@ -130,7 +140,21 @@ export interface MakeupCandidate {
   readonly sessionsLeft: number | null;
   /** 不勾他時那天的餐：`cancel` 會取消、`today` 今天的照收、`billed` 已開進帳單；沒有餐、那天還有別的課＝null */
   readonly meal: 'cancel' | 'today' | 'billed' | null;
+  /** 上完了、第一次指定，他還沒點名：點完才能指定（不然分不出誰來過） */
+  readonly unmarked: boolean;
+  /** 財務對停課那堂選過「不退」；排進補課就取消 */
+  readonly decision: 'keep' | null;
+  /** 有家長收得到通知（同 `notifyParents`）；學生本人有帳號不算 */
+  readonly parentReachable: boolean;
 }
+
+/** 停課那堂（`t`）這位學生（`st`）算不算在班上，跟學費同一條；繳費前那段照收，所以照算 */
+const onCancelledSql = (suspended: boolean) => `exists (
+  select 1 from public.sessions s
+    join public.enrollments e on e.class_id = s.class_id and e.student_id = st.id
+   where s.id = t.id and ${ENROLLED_STATUS_SQL} and ${COVERS_SESSION_SQL}
+     and not (${JOINED_AFTER_CANCEL_SQL})
+     and ${suspended ? '' : 'not '}${pausedOnSessionSql(SUSPENSIONS_SQL)})`;
 
 /** 離開 `sessionParam` 那堂之後，那天還有沒有別的課。`m`＝餐、`xc`＝那堂的班 */
 const staysForMealSql = (sessionParam: string) =>
@@ -141,9 +165,9 @@ const staysForMealSql = (sessionParam: string) =>
   });
 
 /**
- * 每一堂停課可以勾誰來補（補課那堂在這班上的人）。順序同 `items`。
+ * 每一堂停課可以排誰來補（補課那堂在這班上的人），`checked` 是要補的。順序同 `items`。
  * 停課那堂傳補課自己＝連結已經解除、只改名單：沒有對應的停課，不標退費以外的事。
- * `sessionId`＝拿已經加開的那堂來補：有出席的一定勾；已經上完的，有名單照名單、沒有名單除了退過錢的都勾。
+ * `sessionId`＝拿已經加開的那堂來補：存過名單的照名單，不重新算；還沒存過而且上完了，只有出席的算（擁有者 1/1）。
  */
 export async function makeupCandidates(
   db: Queryable,
@@ -164,9 +188,8 @@ export async function makeupCandidates(
     const { rows } = await db.query(
       `select distinct on (st.name, st.id)
               e.id as enrollment_id, st.id as student_id, st.name, e.billing_mode::text as billing_mode,
-              t.id = $6::uuid or exists (select 1 from public.sessions s join public.enrollments e
-                          on e.class_id = s.class_id and e.student_id = st.id
-                       where s.id = t.id and ${ENROLLED_ON_SESSION_SQL}) as was_in,
+              t.id = $6::uuid or ${onCancelledSql(false)} as was_in,
+              ${onCancelledSql(true)} as suspended_then,
               ${REFUNDED_SQL} as refunded,
               ${CLASS_END_UNBILLED_SQL} as class_end_unbilled,
               ${SUSPENDED_UNBILLED_SQL} as suspended_unbilled,
@@ -177,6 +200,23 @@ export async function makeupCandidates(
                 where d.id = $6::uuid and d.org_id = t.org_id and ar.student_id = st.id) as att,
               exists (select 1 from public.sessions s
                        where s.id = $6::uuid and s.org_id = t.org_id and ${SESSION_ENDED_SQL}) as ended,
+              -- 刷卡分校那天有人刷過卡，沒紀錄就是沒來，不算還沒點
+              exists (select 1 from public.sessions s
+                        join public.classes c on c.id = s.class_id
+                        join public.campuses ca on ca.id = c.campus_id
+                       where s.id = $6::uuid and s.org_id = t.org_id and s.attendee_ids is null
+                         and ${SESSION_ENDED_SQL} and not (${DAILY_SESSION_SQL} and ${CARD_ON_DAY_SQL})
+                         and not exists (select 1 from public.attendance_records ar
+                                          where ar.event_id = s.event_id and ar.student_id = st.id)
+                     ) as unmarked,
+              exists (select 1 from public.session_waivers w
+                        join public.enrollments e on e.id = w.enrollment_id
+                       where w.session_id = t.id and e.student_id = st.id
+                         and w.source = 'class_cancel' and w.keep_reason is not null) as kept,
+              exists (select 1 from public.parent_student_relations r
+                        join public.parents p on p.id = r.parent_id
+                       where r.student_id = st.id and p.org_id = t.org_id
+                         and p.status = 'active') as parent_reachable,
               (select case when m.invoice_item_id is not null then 'billed'
                            when m.meal_date > $7::date then 'cancel' else 'today' end
                  from public.sessions x
@@ -208,6 +248,7 @@ export async function makeupCandidates(
       name: string;
       billing_mode: string;
       was_in: boolean;
+      suspended_then: boolean;
       refunded: boolean;
       class_end_unbilled: boolean;
       suspended_unbilled: boolean;
@@ -215,6 +256,9 @@ export async function makeupCandidates(
       listed: boolean | null;
       att: string | null;
       ended: boolean;
+      unmarked: boolean;
+      kept: boolean;
+      parent_reachable: boolean;
       meal: MakeupCandidate['meal'];
     }>;
     // ponytail: 有堂數的人逐位查出勤；整批清單慢了再改成一次查多人
@@ -228,17 +272,17 @@ export async function makeupCandidates(
         const left = lefts.get(p.enrollment_id) ?? (p.billing_mode === 'session_pack' ? 0 : null);
         const off: MakeupNote[] = [
           ...(p.refunded ? (['refunded'] as const) : []),
-          ...(p.was_in ? [] : (['not_enrolled_then'] as const)),
+          ...(p.was_in
+            ? []
+            : ([p.suspended_then ? 'suspended_then' : 'not_enrolled_then'] as const)),
           ...(left !== null && left <= 0 ? (['no_sessions_left'] as const) : []),
         ];
         return {
           studentId: p.student_id,
           enrollmentId: p.enrollment_id,
           name: p.name,
-          checked:
-            p.att === 'present' ||
-            // 上完才換補另一堂：名單照原本的，不然沒來的人會變成補到（#3471）
-            (p.ended ? (p.listed ?? !p.refunded) : off.length === 0),
+          // 換補另一堂也照存過的名單：重新算的話，上完沒來的人會變成補到（#3471）
+          checked: p.att === 'present' || (p.listed ?? (!p.ended && off.length === 0)),
           attended: p.att === 'present',
           onLeave: p.att === 'on_leave',
           notes: [
@@ -248,11 +292,42 @@ export async function makeupCandidates(
           ],
           sessionsLeft: left,
           meal: p.meal,
+          unmarked: p.unmarked,
+          decision: p.kept ? 'keep' : null,
+          parentReachable: p.parent_reachable,
         };
       }),
     );
   }
   return out;
+}
+
+/** 補課那天停權的人：排不進名單，只告訴行政為什麼沒有他。`sessionId`＝這班的任一堂 */
+export async function suspendedOnDay(
+  db: Queryable,
+  p: {
+    readonly orgId: string;
+    readonly sessionId: string;
+    readonly date: string;
+    readonly startTime: string;
+    readonly endTime: string;
+  },
+): Promise<string[]> {
+  const { rows } = await db.query(
+    `select st.name
+       from public.sessions t
+       cross join lateral (select t.class_id, $3::date as session_date, $4::time as start_time,
+                                  $5::time as end_time, null::uuid[] as attendee_ids) s
+       join public.enrollments e on e.class_id = t.class_id and e.org_id = t.org_id
+       join public.students st on st.id = e.student_id
+      where t.org_id = $1::uuid and t.id = $2::uuid and ${ENROLLED_STATUS_SQL}
+        and ${COVERS_SESSION_SQL}
+      group by st.id, st.name
+     having bool_and(${pausedOnSessionSql(SUSPENSIONS_SQL)})
+      order by st.name, st.id`,
+    [p.orgId, p.sessionId, p.date, p.startTime, p.endTime],
+  );
+  return (rows as Array<{ name: string }>).map((r) => r.name);
 }
 
 export interface CreateMakeupInput {
@@ -478,6 +553,15 @@ export async function designateMakeupInTx(
   if (attendeeIds.some((id) => !eligible.has(id))) throw fail('ATTENDEE_NOT_ELIGIBLE');
   if (candidates!.some((x) => x.attended && !attendeeIds.includes(x.studentId))) {
     throw fail('ATTENDEE_ALREADY_CAME');
+  }
+  const unmarked = candidates!.filter((x) => x.unmarked);
+  if (unmarked.length > 0) {
+    throw fail(
+      'ATTENDANCE_NOT_TAKEN',
+      unmarked.length < candidates!.length
+        ? `${unmarked.map((x) => x.name).join('、')}還沒有點名。請先點完，再指定成補課。`
+        : undefined,
+    );
   }
 
   const roster = rosterDiff(session.attendee_ids ?? [...eligible], attendeeIds, eligible);

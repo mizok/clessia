@@ -10,6 +10,7 @@ import {
   makeupCandidates,
   MakeupError,
   previewRefundTwice,
+  suspendedOnDay,
   type CreateMakeupInput,
 } from '../lib/makeup-session';
 import { packsLeft } from '../lib/session-pack-sql';
@@ -262,6 +263,69 @@ run('#3471 ② 排補課的共用寫入', () => {
       expect(picked.sort()).toEqual(['小明', '小華'].sort());
     }));
 
+  it('停課那天停權的、補課那天停權的都不算要補；還沒繳費但照收學費的照算', () =>
+    world(async (w) => {
+      const pause = (who: 'hua' | 'ming', over: Record<string, unknown>) =>
+        w.insert('enrollment_pauses', {
+          org_id: w.org,
+          enrollment_id: w.enrollment[who],
+          kind: 'suspended',
+          ...over,
+        });
+      await pause('hua', { started_at: day(-20), ended_at: day(-8) });
+      await pause('ming', { kind: 'unpaid', started_at: null, ended_at: day(-8) });
+      expect(await w.candidates()).toMatchObject({
+        小華: [false, ['suspended_then']],
+        小明: [true, []],
+      });
+      const onDay = () =>
+        suspendedOnDay(w.db, {
+          orgId: w.org,
+          sessionId: w.cancelled,
+          date: MAKEUP,
+          startTime: '18:00',
+          endTime: '19:00',
+        });
+      expect(await onDay()).toEqual([]);
+      await pause('ming', { started_at: day(-1), ended_at: null });
+      expect(await onDay()).toEqual(['小明']);
+      expect(Object.keys(await w.candidates())).not.toContain('小明');
+    }));
+
+  it('家長沒有帳號、停用的標得出來，學生本人有帳號不算；財務選過「不退」的也標', () =>
+    world(async (w) => {
+      const marks = async () => {
+        const [rows] = await makeupCandidates(w.db, {
+          orgId: w.org,
+          items: [
+            { cancelledSessionId: w.cancelled, date: MAKEUP, startTime: '18:00', endTime: '19:00' },
+          ],
+        });
+        const hua = rows!.find((r) => r.name === '小華')!;
+        return [hua.parentReachable, hua.decision];
+      };
+      expect(await marks()).toEqual([false, null]);
+      await w.q('update students set user_id = $2 where id = $1', [w.student.hua, w.user]);
+      expect(await marks()).toEqual([false, null]);
+      const parent = await w.insert('parents', { org_id: w.org, name: '華媽', user_id: w.user });
+      await w.insert('parent_student_relations', {
+        parent_id: parent,
+        student_id: w.student.hua,
+      });
+      expect(await marks()).toEqual([true, null]);
+      await w.q("update parents set status = 'inactive' where id = $1", [parent]);
+      await w.insert('session_waivers', {
+        org_id: w.org,
+        enrollment_id: w.enrollment.hua,
+        session_id: w.cancelled,
+        source: 'class_cancel',
+        amount: 0,
+        keep_reason: '已補講義',
+        decided_at: new Date(),
+      });
+      expect(await marks()).toEqual([false, 'keep']);
+    }));
+
   it('堂數制：還有剩的照勾，用完或還沒登記的預設不勾、仍列出', () =>
     world(async (w) => {
       await w.q("update enrollments set billing_mode = 'session_pack' where id = any($1::uuid[])", [
@@ -414,8 +478,8 @@ run('#3471 ② 排補課的共用寫入', () => {
   };
 
   describe('把單獨加開的課指定成補課', () => {
-    /** 加開一堂；`came` 給了就建點名 */
-    const added = async (w: World, date: string, came: string[] = []) => {
+    /** 加開一堂；`came` 有來、`absent` 點了沒來，都沒給就是還沒點名 */
+    const added = async (w: World, date: string, came: string[] = [], absent: string[] = []) => {
       const event = await w.insert('events', {
         org_id: w.org,
         event_type: 'session',
@@ -430,12 +494,12 @@ run('#3471 ② 排補課的共用寫入', () => {
         session_id: id,
         change_type: 'creation',
       });
-      for (const student of came) {
+      for (const student of [...came, ...absent]) {
         await w.insert('attendance_records', {
           org_id: w.org,
           event_id: event,
           student_id: student,
-          status: 'present',
+          status: came.includes(student) ? 'present' : 'absent',
           recorded_by_role: 'admin',
         });
       }
@@ -553,22 +617,105 @@ run('#3471 ② 排補課的共用寫入', () => {
         );
       }));
 
-    it('已經上完的：退過錢的有出席才勾，其他人全勾；有出席的不能取消勾', () =>
+    it('已經上完的：名單只有出席的（退過錢的也算），沒來的回停課清單；有出席的不能拿掉', () =>
       world(async (w) => {
-        const id = await added(w, day(-2), [w.student.hua]);
+        const { hua, ming, xin } = w.student;
+        const id = await added(w, day(-2), [hua, xin], [ming]);
         await refund(w, 'hua');
-        await refund(w, 'ming');
         expect(await who(w, id, day(-2))).toEqual({
           小華: [true, true],
           小明: [false, false],
-          小新: [true, false],
+          小新: [true, true],
         });
-        expect(await codeOf(designate(w, id, [w.student.ming]))).toBe('ATTENDEE_ALREADY_CAME');
-        expect(await codeOf(designate(w, id, [w.student.hua]))).toBe('OK');
+        expect(await codeOf(designate(w, id, [ming]))).toBe('ATTENDEE_ALREADY_CAME');
+        expect(await codeOf(designate(w, id, [hua, xin]))).toBe('OK');
+        const asked = await undecidedSessions(w.db, { orgId: w.org, sessionIds: [w.cancelled] });
+        expect(asked.map((u) => u.studentId)).toEqual([ming]);
         // 清的只有「不退」，退過的錢還在
         expect(
           await w.q('select amount from session_waivers where org_id = $1', [w.org]),
-        ).toHaveLength(2);
+        ).toHaveLength(1);
+      }));
+
+    it('上完還沒點名的不能指定：整堂沒點、只點一部分各寫各的；點完就可以，沒來的也能加進來', () =>
+      world(async (w) => {
+        const { hua, ming, xin } = w.student;
+        const none = await added(w, day(-2));
+        await expect(designate(w, none, [hua])).rejects.toMatchObject({
+          code: 'ATTENDANCE_NOT_TAKEN',
+          message: '這堂課還沒有點名。請先點名，再指定成補課。',
+        });
+        const some = await added(w, day(-1), [hua]);
+        await expect(designate(w, some, [hua])).rejects.toMatchObject({
+          code: 'ATTENDANCE_NOT_TAKEN',
+          message: expect.stringMatching(
+            /^小[明新]、小[明新]還沒有點名。請先點完，再指定成補課。$/,
+          ),
+        });
+        const all = await added(w, day(-4), [hua], [ming, xin, w.student.left]);
+        expect(await codeOf(designate(w, all, [hua, ming]))).toBe('OK');
+      }));
+
+    it('刷卡分校：那天有人刷過卡，沒紀錄就是沒來；整間沒人刷要先點名', () =>
+      world(async (w) => {
+        const [cls] = await w.q<{ campus_id: string }>(
+          'select campus_id from classes where id = $1',
+          [w.classId],
+        );
+        await w.q('update campuses set card_periods = $2 where id = $1', [
+          cls!.campus_id,
+          cardPeriodsOf('daily_checkin'),
+        ]);
+        const id = await added(w, day(-2), [w.student.hua]);
+        expect(await codeOf(designate(w, id, [w.student.hua]))).toBe('ATTENDANCE_NOT_TAKEN');
+        await w.insert('daily_checkins', {
+          org_id: w.org,
+          campus_id: cls!.campus_id,
+          student_id: w.student.hua,
+          checkin_date: day(-2),
+          source: 'scan',
+        });
+        expect(await who(w, id, day(-2))).toMatchObject({
+          小華: [true, true],
+          小明: [false, false],
+        });
+        expect(await codeOf(designate(w, id, [w.student.hua]))).toBe('OK');
+      }));
+
+    it('改名單：後來退了錢的還在名單上，再加別人存得了；後來才報名的沒有被加進去', () =>
+      world(async (w) => {
+        const { hua, ming } = w.student;
+        const id = await added(w, MAKEUP);
+        await designate(w, id, [hua]);
+        await refund(w, 'hua');
+        expect(await who(w, id, MAKEUP)).toEqual({
+          小華: [true, false],
+          小明: [false, false],
+          小新: [false, false],
+        });
+        const made = await replaceAttendeesInTx(w.db, {
+          orgId: w.org,
+          sessionId: id,
+          attendeeIds: [hua, ming],
+          userId: w.user,
+          actorName: '行政',
+        });
+        expect([made.added, made.removed]).toEqual([[ming], []]);
+        expect(await w.q('select attendee_ids as a from sessions where id = $1', [id])).toEqual([
+          { a: [hua, ming] },
+        ]);
+      }));
+
+    it('還沒上、換補另一堂：也照存過的名單，不重新算', () =>
+      world(async (w) => {
+        const other = await w.session(day(-12), { status: 'cancelled' });
+        const id = await added(w, MAKEUP);
+        await designate(w, id, [w.student.ming], other);
+        expect(await who(w, id, MAKEUP)).toEqual({
+          小華: [false, false],
+          小明: [true, false],
+          小新: [false, false],
+        });
       }));
 
     /**
@@ -584,7 +731,13 @@ run('#3471 ② 排補課的共用寫入', () => {
         before: (other: string, id: string) => Promise<unknown> = async () => undefined,
       ) => {
         const other = await w.session(day(-12), { status: 'cancelled' });
-        const id = await added(w, HELD, came);
+        const everyone = [w.student.hua, w.student.ming, w.student.xin];
+        const id = await added(
+          w,
+          HELD,
+          came,
+          everyone.filter((x) => !came.includes(x)),
+        );
         await designate(w, id, roster);
         await before(other, id);
         const [people] = await makeupCandidates(w.db, {
@@ -865,7 +1018,7 @@ run('#3471 ② 排補課的共用寫入', () => {
 
       it('只改名單、第一次指定：沒有換補，不提醒', () =>
         world(async (w) => {
-          const id = await added(w, HELD, [w.student.hua]);
+          const id = await added(w, HELD, [w.student.hua], [w.student.ming, w.student.xin]);
           await refund(w, 'hua');
           const to = w.cancelled;
           const preview = () =>
@@ -1116,6 +1269,37 @@ run('#3471 ② 排補課的共用寫入', () => {
         expect((await replace(w, m.id, [hua, ming])).clearedKeeps).toEqual([
           { enrollmentId: w.enrollment.ming, sessionId: w.cancelled },
         ]);
+      }));
+
+    it('下課後才登記請假：拿掉以後回停課清單，堂數不扣', () =>
+      world(async (w) => {
+        const { hua, ming } = w.student;
+        await w.q("update enrollments set billing_mode = 'session_pack' where id = $1", [
+          w.enrollment.ming,
+        ]);
+        await w.insert('session_packs', {
+          org_id: w.org,
+          enrollment_id: w.enrollment.ming,
+          purchased_count: 8,
+          purchased_at: START,
+        });
+        const left = async () =>
+          (await packsLeft(w.db, { orgId: w.org, enrollmentIds: [w.enrollment.ming], today })).get(
+            w.enrollment.ming,
+          );
+        const asked = async () =>
+          (await undecidedSessions(w.db, { orgId: w.org, sessionIds: [w.cancelled] })).map(
+            (u) => u.studentId,
+          );
+        const before = await left();
+        const m = await makeupOn(w, day(-2), [hua, ming]);
+        await m.mark(hua, 'present');
+        await leave(w, ming, day(-2));
+        await m.mark(ming, 'on_leave');
+        expect(await asked()).not.toContain(ming);
+        expect(await codeOf(replace(w, m.id, [hua]))).toBe('OK');
+        expect(await asked()).toContain(ming);
+        expect(await left()).toBe(before);
       }));
 
     it('班已經結束：結束前上完的補課仍可加人、拿掉沒來的人', () =>

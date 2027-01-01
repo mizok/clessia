@@ -621,17 +621,22 @@ async function notifyParents(
       }
     }
     counts.set(classId, children.size + studentUsers.size);
-    // 補課還沒上完的，請家長不能來要說（擁有者 12-26）；家長與學生本人才有這句
-    const ask =
-      changeType === 'makeup' && g.slots.some((s) => !hasSessionEndedByNow(s, now))
-        ? '，不能來請告訴我們'
-        : '';
+    // 補課還沒上完的，請家長不能來要請假（擁有者 1/1）；家長與學生本人才有這句
+    const ask = changeType === 'makeup' && g.slots.some((s) => !hasSessionEndedByNow(s, now));
+    // 只有一堂、時段齊全才帶得進請假表單（`attendance.page.ts` 的 `leavePreset`）
+    const [slot] = g.slots;
+    const leaveQuery =
+      ask && g.slots.length === 1 && slot?.startTime && slot.endTime
+        ? `leave=1&date=${slot.date}&start=${slot.startTime}&end=${slot.endTime}&`
+        : null;
     const first = shortDate([...g.dates].sort()[0]!);
     const count = g.dates.length > 1 ? ` 等 ${g.dates.length} 堂` : '';
     const off = changeType === 'makeup_removed';
-    const what = off ? `${first} 這堂補課不用來` : `${g.name} ${first}${count} ${label}${ask}`;
+    const what = off ? `${first} 這堂補課不用來` : `${g.name} ${first}${count} ${label}`;
     for (const [userId, kids] of children) {
       const names = [...kids.values()];
+      const leave = kids.size === 1 ? leaveQuery : null;
+      const how = leave ? '請在上課前請假' : '請在上課前到「請假」登記';
       rows.push({
         org_id: orgId,
         user_id: userId,
@@ -640,10 +645,12 @@ async function notifyParents(
         dedupe_key: `schedule_change:parent:${eventKey}:${classId}`,
         payload: {
           title: scheduleChangeTitle(g, label),
-          body: `${names.sort().join('、')} ${what}${mealLine(kids, cancelledMeals?.get(classId), !off)}`,
+          body: `${names.sort().join('、')} ${what}${mealLine(kids, cancelledMeals?.get(classId), !off)}${ask ? `。不能來的話，${how}。沒有請假又沒來，這堂課還是算上過。` : ''}`,
           // 只有一個孩子就帶他：點進去先切到這個孩子（#2497）；兩個以上不知道該切誰，維持目前選的
           url:
-            kids.size === 1 ? `/parent/schedule?child=${[...kids.keys()][0]}` : '/parent/schedule',
+            kids.size === 1
+              ? `${leave ? `/parent/attendance?${leave}` : '/parent/schedule?'}child=${[...kids.keys()][0]}`
+              : '/parent/schedule',
           sessionIds: g.sessionIds,
           ...(push.night ? { nightPush: true } : {}),
         },
@@ -660,7 +667,7 @@ async function notifyParents(
         dedupe_key: `schedule_change:student:${eventKey}:${classId}`,
         payload: {
           title: scheduleChangeTitle(g, label),
-          body: what,
+          body: `${what}${ask ? '。不能來的話，請家長在上課前請假。' : ''}`,
           url: '/parent/schedule',
           sessionIds: g.sessionIds,
           ...(push.night ? { nightPush: true } : {}),

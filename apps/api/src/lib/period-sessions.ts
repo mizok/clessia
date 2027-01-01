@@ -79,6 +79,17 @@ interface Row {
   trials: OwnTrial[] | null;
 }
 
+/** 停課的那堂（`s`）什麼時候停的 */
+export const CANCELLED_AT_SQL = `coalesce(
+  (select max(sc.created_at) from public.schedule_changes sc
+    where sc.session_id = s.id and sc.change_type = 'cancellation'),
+  case when s.class_end_run_id is not null then s.created_at end,
+  s.updated_at)`;
+
+/** 停掉（`s`）以後才報名（`e`）：那堂不收他的學費，也不用補。JS 版是 `payableSessions` 的 `started` */
+export const JOINED_AFTER_CANCEL_SQL = `${CANCELLED_AT_SQL}
+  < least(e.created_at, e.effective_from::timestamp at time zone 'Asia/Taipei')`;
+
 /**
  * 這堂是哪一次收班取消的（SQL，`s`＝sessions；回 `class_end_runs.id`，不是收班取消＝null）。
  * 收班時補建的看 `class_end_run_id`（沒有課務異動紀錄；復課時觸發器清掉）；其餘看最近一次停課是不是收班那批，
@@ -123,11 +134,7 @@ export async function periodSessions(
               where sc.session_id = s.id and sc.change_type = 'reschedule'
                 and sc.original_session_date is not null
               order by sc.created_at, sc.id limit 1) as first_original,
-            case when s.status = 'cancelled' then coalesce(
-              (select max(sc.created_at) from public.schedule_changes sc
-                where sc.session_id = s.id and sc.change_type = 'cancellation'),
-              case when s.class_end_run_id is not null then s.created_at end,
-              s.updated_at) end as cancelled_at,
+            case when s.status = 'cancelled' then ${CANCELLED_AT_SQL} end as cancelled_at,
             c.end_date::text as class_end_date,
             (${CLASS_END_RUN_ID_SQL}) is not null as class_end_cancelled,
             m.id as makeup_id, m.session_date::text as makeup_date,
