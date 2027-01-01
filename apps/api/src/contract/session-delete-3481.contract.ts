@@ -396,6 +396,24 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
     ).toHaveLength(1);
   });
 
+  it('餐記在別的分校：刪這班的課不動、不列，那天別處有沒有課都一樣（#3764 便當只由訂的那校決定）', async () => {
+    const c = await klass();
+    const e = await enroll(c.id);
+    const elsewhere = await one("insert into campuses (org_id, name) values ($1, '別校')", [
+      ctx.orgId,
+    ]);
+    await q(
+      `insert into meal_records (org_id, student_id, meal_date, ordered, campus_id, unit_price)
+       values ($1, $2, '2027-03-11', true, $3, 80)`,
+      [ctx.orgId, e.studentId, elsewhere],
+    );
+    expect((await check(c.sessions[1]!)).fix.meals).toEqual([]);
+    expect(await del(c.sessions[1]!, NOTHING)).toMatchObject({ status: 'done' });
+    expect(
+      await q('select 1 from meal_records where student_id = $1 and ordered', [e.studentId]),
+    ).toHaveLength(1);
+  });
+
   it('停課的不看時間：已經過了時間的停課課堂可以刪', async () => {
     const c = await klass(['2026-12-03']);
     await q("update sessions set status = 'cancelled' where id = $1", [c.sessions[0]]);

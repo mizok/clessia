@@ -357,7 +357,8 @@ async function planMeals(db: Queryable, orgId: string, s: FixSession): Promise<F
                        and not ${settledAfterLastDaySql('en', '$2::date', '$5::time')})
         -- 過去的餐（停課的課可以刪過去的）已經吃過，不列（reviewer3 二讀 3）
         and m.meal_date >= (now() at time zone 'Asia/Taipei')::date
-        -- 那天還有沒有別的課：共用那一份（補課沒排他、停權不算有課；試聽、待繳費算；看餐訂在哪校）
+        -- 那天還有沒有別的課：共用那一份（補課沒排他、停權不算有課；試聽、待繳費算）。
+        -- 餐記在別的分校一律不動，由那校決定（#3764）
         and not ${hasOtherClassSql({
           leaving: 's.id = $4::uuid',
           leavingStillComes: 'false',
