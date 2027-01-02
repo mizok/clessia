@@ -29,6 +29,7 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     meals: [{ enrollmentId: 'e1', name: '王子睿', count: 3 }],
     todayMeals: [],
     elsewhereMeals: [],
+    trialMeals: [],
     trials: [],
     requests: [],
     requestCount: 0,
@@ -314,6 +315,59 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     expect(text('end-requests')).toContain('請有「學生管理」權限的人到「公開申請」處理');
   });
 
+  // #3765：來試聽的人的便當，之後的預設勾、今天的不勾、開進帳單的只列
+  const trialMeal = (mealId: string, name: string, date: string, more: object = {}) => ({
+    mealId,
+    name,
+    date,
+    today: false,
+    campusName: '本校',
+    campusNames: [] as string[],
+    billed: false,
+    ...more,
+  });
+  const trialMeals = [
+    trialMeal('m0', '小安', '2027-01-15', { today: true }),
+    trialMeal('m1', '小美', '2027-01-18', { campusNames: ['中山校'] }),
+    trialMeal('m2', '小文', '2027-01-19', { billed: true }),
+  ];
+
+  it('來試聽的人的便當（#3765）：列出來給人勾、請他打電話；開進帳單的只說一聲', () => {
+    const { el, submit, end, text } = setup(
+      { ...base, meals: [], trialMeals, trials: [{ requestId: 'r1', name: '小美', dates: [] }] },
+      false,
+      ['manage_students', 'manage_finance'],
+    );
+    // 先說誰的試聽受影響，再問他的便當
+    const parts = [...el.querySelectorAll('section')].map((x) => x.dataset['testid']);
+    expect(parts.indexOf('end-trial-meals')).toBe(parts.indexOf('end-trials') + 1);
+    const said = text('end-trial-meals')!;
+    expect(said).toContain('來試聽的同學訂了 2 份便當，要取消哪幾份？');
+    expect(said).toContain('來試聽的同學不會收到通知，請打電話告訴家長。');
+    expect(said).toMatch(/小安 1\/15（五）\s*今天的便當可能已經訂出去了/);
+    expect(said).toMatch(/小美 1\/18（一）\s*本校沒課了，中山校還有課/);
+    expect(text('end-trial-billed')).toBe(
+      '來試聽的小文 1/19（二）的便當已經算在帳單裡，這裡不會取消。要退錢的話，請到帳單按「退費」。',
+    );
+    expect(text('end-meals')).toBeUndefined();
+    const boxes = [
+      ...el.querySelectorAll<HTMLInputElement>('[data-testid="end-trial-meals"] input'),
+    ];
+    expect(boxes.map((b) => b.checked)).toEqual([false, true]);
+    boxes[0]!.click();
+    boxes[1]!.click();
+    submit();
+    expect(end.mock.calls[0]!.at(1)).toMatchObject({ cancelMealIds: ['m0'] });
+  });
+
+  it('只有開進帳單的：不問要取消哪幾份', () => {
+    const { text, submit, end } = setup({ ...base, trialMeals: [trialMeals[2]!] });
+    expect(text('end-trial-meals')).not.toContain('要取消哪幾份');
+    expect(text('end-trial-billed')).toMatch(/請找有高級權限的人幫忙。$/);
+    submit();
+    expect(end.mock.calls[0]!.at(1)).not.toHaveProperty('cancelMealIds');
+  });
+
   it('沒有今天的餐、試聽、申請：那三段不出現', () => {
     const { text } = setup();
     expect(text('end-today-meals')).toBeUndefined();
@@ -383,6 +437,7 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     meals: [{ studentId: 's1', name: '王子睿', count: 3 }],
     todayMeals: [],
     elsewhereMeals: [],
+    trialMeals: [],
   };
 
   it('多班：合計、每班一段、已繳的錢寫在那一班底下，餐只寫合計', () => {
@@ -534,6 +589,20 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     el.querySelector<HTMLInputElement>('[data-testid="end-today-meals"] input')!.click();
     submit();
     expect(batchEnd).toHaveBeenCalledWith(['k1', 'k2'], ['m2', 't1']);
+  });
+
+  it('多班：來試聽的人的便當一起送；只取消他們的，不說已通知家長（#3765）', () => {
+    const quiet = many.classes.map((c) => ({ ...c, sessionCount: 0, unscheduledCount: 0 }));
+    const { text, submit, batchEnd, add } = setup({
+      ...many,
+      classes: quiet,
+      meals: [],
+      trialMeals,
+    });
+    expect(text('end-many-meals')).toBeUndefined();
+    submit();
+    expect(batchEnd).toHaveBeenCalledWith(['k1', 'k2'], ['m1']);
+    expect(add.mock.calls[0]![0].detail).toBe('都處理完了');
   });
 
   it('多班：沒有 manage_finance 的人只看到幾位有已繳的錢，沒有姓名與金額', () => {

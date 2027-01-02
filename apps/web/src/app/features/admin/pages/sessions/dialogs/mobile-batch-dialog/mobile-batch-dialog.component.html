@@ -14,7 +14,7 @@
           [filter]="true"
           filterBy="displayName"
           [ngModel]="batchTeacherId()"
-          (ngModelChange)="batchTeacherId.set($event)"
+          (ngModelChange)="change(batchTeacherId, $event)"
           appendTo="body"
           styleClass="h-11 w-full"
         />
@@ -35,7 +35,7 @@
             pInputText
             type="time"
             [ngModel]="batchStartTime()"
-            (ngModelChange)="batchStartTime.set($event)"
+            (ngModelChange)="change(batchStartTime, $event)"
             class="h-11"
           />
         </div>
@@ -48,7 +48,7 @@
             pInputText
             type="time"
             [ngModel]="batchEndTime()"
-            (ngModelChange)="batchEndTime.set($event)"
+            (ngModelChange)="change(batchEndTime, $event)"
             class="h-11"
           />
         </div>
@@ -68,7 +68,7 @@
             optionLabel="label"
             optionValue="value"
             [ngModel]="batchWeekday()"
-            (ngModelChange)="batchWeekday.set($event)"
+            (ngModelChange)="change(batchWeekday, $event)"
             appendTo="body"
             styleClass="h-11"
           />
@@ -83,7 +83,7 @@
             type="time"
             step="900"
             [ngModel]="batchStartTime()"
-            (ngModelChange)="batchStartTime.set($event)"
+            (ngModelChange)="change(batchStartTime, $event)"
             class="h-11"
           />
         </div>
@@ -97,7 +97,7 @@
             type="time"
             step="900"
             [ngModel]="batchEndTime()"
-            (ngModelChange)="batchEndTime.set($event)"
+            (ngModelChange)="change(batchEndTime, $event)"
             class="h-11"
           />
         </div>
@@ -123,7 +123,7 @@
           [filter]="true"
           filterBy="displayName"
           [ngModel]="batchTeacherId()"
-          (ngModelChange)="batchTeacherId.set($event)"
+          (ngModelChange)="change(batchTeacherId, $event)"
           appendTo="body"
           styleClass="h-11 w-full"
         />
@@ -165,6 +165,14 @@
           [detail]="'其中 ' + clearedCount() + ' 堂已點名，改到別天會清掉點名紀錄。'"
         />
       }
+    }
+
+    @if (batchPreview()) {
+      <app-session-meal-picks
+        [meals]="meals"
+        [action]="mealAction()"
+        [reorder]="batchMode() === 'move' ? '改過去那天' : ''"
+      />
     }
 
     @if (batchMode() === 'assign' && teachers().length === 0) {

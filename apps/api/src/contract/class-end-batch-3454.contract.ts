@@ -708,6 +708,64 @@ run('批次停用班級（#3454）', () => {
     },
   );
 
+  it.each([false, true])(
+    '來試聽的人的便當（#3765，先輪到本校＝%s）：同一份只列一次，看整批停完；勾了才取消',
+    async (homeFirst) => {
+      const tag = homeFirst ? '試先' : '試後';
+      const { home, far } = await homeAndFar(homeFirst, tag);
+      const near = await klass(`本校第二班${tag}`);
+      const trial = async (kid: string, sessions: string[]) => {
+        const id = await one(
+          `insert into trial_requests (org_id, student_id, course_id, status, requested_by)
+           values ($1, $2, $3, 'scheduled', $4)`,
+          [ctx.orgId, kid, fx.course, fx.parentUser],
+        );
+        for (const s of sessions) {
+          await q('insert into trial_sessions (trial_request_id, session_id) values ($1, $2)', [
+            id,
+            s,
+          ]);
+        }
+      };
+      const meal = (kid: string, n: number, campus: string) =>
+        one(
+          `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price)
+           values ($1, $2, $3, $4, 80)`,
+          [ctx.orgId, campus, kid, plus(n)],
+        );
+      // 同校兩班、同一天都試聽；另一天在分校試聽
+      const both = await student(`試聽${tag}`);
+      await trial(both, [
+        await addSession(home, plus(6)),
+        await addSession(near, plus(6)),
+        await addSession(far, plus(7)),
+      ]);
+      const [same, other] = [await meal(both, 6, fx.campus), await meal(both, 7, fx.other)];
+      // 在一班就讀、在同校另一班試聽：照就讀的那份處理，不再列一次
+      const enrolled = await student(`讀又試${tag}`);
+      await enroll(near, enrolled);
+      await trial(enrolled, [await addSession(home, plus(8))]);
+      const auto = await meal(enrolled, 8, fx.campus);
+
+      const ids = [home, far, near];
+      const { data } = (await (await post('batch-end-preview', ids)).json()) as {
+        data: { trialMeals: Array<{ mealId: string }>; meals: unknown };
+      };
+      expect(data.trialMeals.map((m) => m.mealId).sort()).toEqual([same, other].sort());
+      expect(data.meals).toEqual([{ studentId: enrolled, name: `讀又試${tag}`, count: 1 }]);
+      expect((await post('batch-end', ids, { cancelMealIds: [same] })).status).toBe(200);
+      const rows = await q<{ id: string; ordered: boolean }>(
+        'select id, ordered from meal_records where id = any($1)',
+        [[same, other, auto]],
+      );
+      expect(Object.fromEntries(rows.map((r) => [r.id, r.ordered]))).toEqual({
+        [same]: false,
+        [other]: true,
+        [auto]: false,
+      });
+    },
+  );
+
   /** 已繳的餐：帳單與餐都在那校 */
   const paidMeal = async (kid: string, campus: string, date: string) => {
     const inv = await one(

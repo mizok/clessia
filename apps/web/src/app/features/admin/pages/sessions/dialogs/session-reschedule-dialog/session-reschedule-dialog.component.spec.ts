@@ -1,12 +1,33 @@
 import { format } from 'date-fns';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { of, Subject, throwError } from 'rxjs';
+import { NEVER, of, Subject, throwError, type Observable } from 'rxjs';
 import { vi } from 'vitest';
 
+import { AuthService } from '@core/auth.service';
+import { ReferenceDataService } from '@core/reference-data.service';
 import { SystemClockService } from '@core/system-clock.service';
-import { SessionsService } from '@core/sessions.service';
+import { SessionsService, type SessionMealPlan } from '@core/sessions.service';
 import { SessionRescheduleDialogComponent } from './session-reschedule-dialog.component';
+
+/** 小明訂了餐（#3479） */
+const plan = (...ids: string[]): SessionMealPlan => ({
+  cancellable: ids.map((mealId) => ({
+    mealId,
+    studentName: `學生${mealId}`,
+    date: '2026-03-07',
+    today: false,
+    trialOnly: false,
+    campusName: 'A 校',
+    elsewhere: [],
+  })),
+  billed: [],
+  restorable: [],
+});
+const CHANGED = {
+  status: 409,
+  error: { error: '訂餐剛剛有變動，請重新確認', code: 'MEALS_CHANGED' },
+};
 
 describe('SessionRescheduleDialogComponent', () => {
   let fixture: ComponentFixture<SessionRescheduleDialogComponent>;
@@ -57,11 +78,14 @@ describe('SessionRescheduleDialogComponent', () => {
       }),
     ),
     reschedule: vi.fn(),
+    previewReschedule: vi.fn((..._args: unknown[]): Observable<unknown> => of({})),
   };
 
   beforeEach(async () => {
     sessionsServiceMock.list.mockClear();
     sessionsServiceMock.reschedule.mockReset();
+    sessionsServiceMock.previewReschedule.mockReset().mockReturnValue(of({}));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     open.mockClear();
     confirmClosed.current = new Subject();
 
@@ -69,6 +93,8 @@ describe('SessionRescheduleDialogComponent', () => {
       imports: [SessionRescheduleDialogComponent],
       providers: [
         { provide: SessionsService, useValue: sessionsServiceMock },
+        { provide: AuthService, useValue: { hasPermission: () => true } },
+        { provide: ReferenceDataService, useValue: { campuses: () => [] } },
         { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
         {
           provide: DynamicDialogConfig,
@@ -105,6 +131,8 @@ describe('SessionRescheduleDialogComponent', () => {
     component = fixture.componentInstance;
     fixture.detectChanges();
   });
+
+  afterEach(() => vi.useRealTimers());
 
   // R34（#3371）：台北 4/15 00:30，UTC 還是 4/14
   it('台灣剛跨日：最早能選的是台灣的今天，不是裝置的昨天', () => {
@@ -168,6 +196,7 @@ describe('SessionRescheduleDialogComponent', () => {
       sessionsServiceMock.reschedule.mockReturnValue(of({ success: true }));
       component.session.update((s) => ({ ...s!, ...attendance }));
       component.form.patchValue(patch);
+      vi.advanceTimersByTime(300);
       (component as unknown as { submit: () => void }).submit();
     };
     const otherDay = { newSessionDate: new Date('2026-03-23T00:00:00') };
@@ -185,6 +214,7 @@ describe('SessionRescheduleDialogComponent', () => {
         '2026-03-23',
         '09:00',
         '11:00',
+        undefined,
         undefined,
       );
     });
@@ -212,6 +242,85 @@ describe('SessionRescheduleDialogComponent', () => {
       submitWith({ attendanceOnLeaveCount: 2 }, otherDay);
       expect(open).not.toHaveBeenCalled();
       expect(sessionsServiceMock.reschedule).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('原本那天的餐（#3479）', () => {
+    const el = () => fixture.nativeElement as HTMLElement;
+    const submitButton = () => el().querySelector<HTMLButtonElement>('[data-testid="op-submit"]')!;
+    const move = (date: string) => {
+      component.form.patchValue({ newSessionDate: new Date(`${date}T00:00:00`) });
+      vi.advanceTimersByTime(300);
+      fixture.detectChanges();
+    };
+    const preview = sessionsServiceMock.previewReschedule;
+
+    it('改到別天才查；列出來、寫新日期要另外訂，照勾的送', () => {
+      preview.mockReturnValue(of({ meals: plan('m1') }));
+      sessionsServiceMock.reschedule.mockReturnValue(of({ success: true }));
+      component.form.patchValue({ newEndTime: new Date('2026-03-16T11:30:00') });
+      vi.advanceTimersByTime(300);
+      expect(preview).not.toHaveBeenCalled();
+      move('2026-03-23');
+      expect(preview).toHaveBeenCalledExactlyOnceWith('session-1', '2026-03-23', '09:00', '11:30');
+      expect(el().textContent).toContain('調課以後，要取消嗎？');
+      expect(el().textContent).toContain('3/23 要吃便當的話');
+      component.form.patchValue({ reason: '老師出國' });
+      vi.advanceTimersByTime(300);
+      expect(preview).toHaveBeenCalledTimes(1);
+      (component as unknown as { submit: () => void }).submit();
+      expect(sessionsServiceMock.reschedule.mock.lastCall!.at(-1)).toEqual({
+        cancel: ['m1'],
+        keep: [],
+        restore: [],
+        drop: [],
+      });
+    });
+
+    it('還在查不能送；改回原本那天就不用問', () => {
+      preview.mockReturnValue(NEVER);
+      move('2026-03-23');
+      expect(submitButton().disabled).toBe(true);
+      (component as unknown as { submit: () => void }).submit();
+      expect(sessionsServiceMock.reschedule).not.toHaveBeenCalled();
+      move('2026-03-16');
+      expect(submitButton().disabled).toBe(false);
+    });
+
+    it('那天撞堂：直接寫原因，不能送；打原因不會重查，改日期、時間或再試一次才會', () => {
+      preview.mockReturnValue(throwError(() => ({ status: 409, error: { error: '老師撞堂' } })));
+      move('2026-03-23');
+      expect(el().textContent).toContain('老師撞堂');
+      expect(submitButton().disabled).toBe(true);
+      component.form.controls.reason.setValue('老師請假');
+      vi.advanceTimersByTime(300);
+      expect(preview).toHaveBeenCalledTimes(1);
+      move('2026-03-24');
+      expect(preview).toHaveBeenCalledTimes(2);
+      component.form.controls.newStartTime.setValue(new Date(2026, 2, 24, 8, 0));
+      vi.advanceTimersByTime(300);
+      expect(preview).toHaveBeenCalledTimes(3);
+      expect(preview.mock.lastCall!.slice(1, 3)).toEqual(['2026-03-24', '08:00']);
+      preview.mockReturnValue(of({}));
+      [...el().querySelectorAll('button')]
+        .find((b) => b.textContent!.includes('再試一次'))!
+        .click();
+      vi.advanceTimersByTime(300);
+      fixture.detectChanges();
+      expect(preview).toHaveBeenCalledTimes(4);
+      expect(submitButton().disabled).toBe(false);
+    });
+
+    it('送出時名單變了：重查並請他再看', () => {
+      preview.mockReturnValue(of({ meals: plan('m1') }));
+      move('2026-03-23');
+      sessionsServiceMock.reschedule.mockReturnValue(throwError(() => CHANGED));
+      (component as unknown as { submit: () => void }).submit();
+      vi.advanceTimersByTime(300);
+      fixture.detectChanges();
+      expect(preview).toHaveBeenCalledTimes(2);
+      expect(el().textContent).toContain('剛剛有人改了便當，請您再看一次。課還沒有改。');
+      expect(component.submitError()).toBeNull();
     });
   });
 });

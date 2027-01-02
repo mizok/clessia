@@ -58,6 +58,18 @@ export const ClassEndPreviewSchema = z
         campusNames: z.array(z.string()),
       }),
     ),
+    /** 來試聽的人那幾天的便當：送出時帶 `cancelMealIds` 才取消；`billed` 的只列（#3765） */
+    trialMeals: z.array(
+      z.object({
+        mealId: z.string(),
+        name: z.string(),
+        date: z.string(),
+        today: z.boolean(),
+        campusName: z.string(),
+        campusNames: z.array(z.string()),
+        billed: z.boolean(),
+      }),
+    ),
     /** 排在會取消的課上的試聽：只列、不動 */
     trials: z.array(
       z.object({ requestId: z.string(), name: z.string(), dates: z.array(z.string()) }),
@@ -249,21 +261,26 @@ export async function announceClassEnd(
   logAuditMany(
     supabase,
     { orgId, userId: c.get('userId'), resourceType: 'class', action: 'end_class' },
-    classes.map(({ classId, preview, sessionIds: cancelled, cancelledMeals }) => ({
-      resourceId: classId,
-      resourceName: preview.className,
-      details: {
-        endDate: preview.endDate,
-        fromDate: preview.fromDate,
-        deactivate,
-        cancelledSessions: cancelled.length,
-        unscheduledSessions: preview.unscheduled.count,
-        endedEnrollments: preview.ending.length,
-        cancelledMeals: [...cancelledMeals.values()].reduce((n, dates) => n + dates.length, 0),
-        paidAfter: preview.paidAfter.length,
-        batchId,
-      },
-    })),
+    classes.map(
+      ({ classId, preview, sessionIds: cancelled, cancelledMeals, trialMealsCancelled }) => ({
+        resourceId: classId,
+        resourceName: preview.className,
+        details: {
+          endDate: preview.endDate,
+          fromDate: preview.fromDate,
+          deactivate,
+          cancelledSessions: cancelled.length,
+          unscheduledSessions: preview.unscheduled.count,
+          endedEnrollments: preview.ending.length,
+          cancelledMeals: [...cancelledMeals.values()].reduce(
+            (n, dates) => n + dates.length,
+            trialMealsCancelled,
+          ),
+          paidAfter: preview.paidAfter.length,
+          batchId,
+        },
+      }),
+    ),
     waitUntilFrom(c),
   );
 }
@@ -377,6 +394,7 @@ export const BatchClassEndSchema = z
     /** 整批的今天的餐、別校還有課的餐：送出時帶 `cancelMealIds` 才取消 */
     todayMeals: ClassEndPreviewSchema.shape.todayMeals,
     elsewhereMeals: ClassEndPreviewSchema.shape.elsewhereMeals,
+    trialMeals: ClassEndPreviewSchema.shape.trialMeals,
   })
   .openapi('BatchClassEnd');
 
@@ -411,6 +429,9 @@ export const batchClassEndPublic = (
     todayMeals: classes.flatMap((x) => x.preview.todayMeals),
     elsewhereMeals: classes
       .flatMap((x) => x.preview.elsewhereMeals)
+      .map((m) => ({ ...m, campusNames: [...m.campusNames] })),
+    trialMeals: classes
+      .flatMap((x) => x.preview.trialMeals)
       .map((m) => ({ ...m, campusNames: [...m.campusNames] })),
   };
 };

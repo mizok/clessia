@@ -43,6 +43,7 @@ describe('DeactivateCourseDialogComponent', () => {
     meals: [],
     todayMeals: [],
     elsewhereMeals: [],
+    trialMeals: [],
     openClasses,
     ...over,
   });
@@ -337,6 +338,31 @@ describe('DeactivateCourseDialogComponent', () => {
     expect(boxes().map((b) => b.checked)).toEqual([false, true, true]);
     t.submit();
     expect(t.deactivate.mock.calls[0]![2]).toEqual(['m2', 'm3']);
+  });
+
+  it('來試聽的人的便當（#3765）：改日期重算，勾過、沒勾的都留著；今天的預設不勾', () => {
+    const trial = (mealId: string, today = false) => ({ ...meal(mealId), today, billed: false });
+    let trialMeals = [trial('m1', true), trial('m2')];
+    const t = setup({ openClasses: openClasses.slice(0, 2) }, () =>
+      of({
+        data: preview({
+          openClasses: openClasses.slice(0, 2),
+          classes: [cls('b', '2027-01-15', 4, 3)],
+          trialMeals,
+        }),
+      }),
+    );
+    t.pick('班繼續上到結束日');
+    const boxes = () => [...t.el.querySelectorAll<HTMLInputElement>('input[type=checkbox]')];
+    expect(boxes().map((b) => b.checked)).toEqual([false, true]);
+    boxes()[0]!.click();
+    boxes()[1]!.click();
+    t.fixture.detectChanges();
+    trialMeals = [...trialMeals, trial('m3')];
+    t.fill('b', '2027-01-12');
+    expect(boxes().map((b) => b.checked)).toEqual([true, false, true]);
+    t.submit();
+    expect(t.deactivate.mock.calls[0]![2]).toEqual(['m1', 'm3']);
   });
 
   it('超過 50 班：那個選項寫原因、不能送；改選班繼續上到結束日就可以', () => {

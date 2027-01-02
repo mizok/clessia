@@ -45,9 +45,20 @@ export function willTellParents(d: BatchClassEnd): string {
   return hasMeals(d) ? '，有取消餐的會通知那位家長' : '';
 }
 
-/** 完成提示的後半；`picked`＝行政勾了要取消的餐 */
+/** 一開始勾要取消的：別校還有課的（#3468）、來試聽的人之後的便當（#3765）；今天的不勾，可能已經送來了 */
+export const defaultPicked = (
+  d: Pick<BatchClassEnd, 'elsewhereMeals' | 'trialMeals'>,
+): readonly string[] => [
+  ...d.elsewhereMeals.map((m) => m.mealId),
+  ...d.trialMeals.filter((m) => !m.today && !m.billed).map((m) => m.mealId),
+];
+
+/** 完成提示的後半；`picked`＝行政勾了要取消的餐，來試聽的不算（不會通知他的家長） */
 export function toldParents(d: BatchClassEnd, picked: ReadonlySet<string>): string {
   const n = toldCount(d);
   if (n > 0) return n === d.classes.length ? '，已通知這些班的家長' : `，已通知 ${n} 個班的家長`;
-  return d.meals.length + picked.size > 0 ? '，已通知取消餐的家長' : '';
+  const trial = new Set(d.trialMeals.map((m) => m.mealId));
+  return d.meals.length > 0 || [...picked].some((id) => !trial.has(id))
+    ? '，已通知取消餐的家長'
+    : '';
 }

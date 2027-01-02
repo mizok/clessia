@@ -84,6 +84,84 @@ export class ClassEndMealPicksComponent {
   }
 }
 
+/** 來試聽的人的便當（#3765）：之後的預設勾、今天的不勾，已經開進帳單的只說一聲 */
+@Component({
+  selector: 'app-class-end-trial-meals',
+  host: { class: 'contents' },
+  template: `
+    @if (trialMeals().length > 0) {
+      <section class="flex flex-col gap-1" data-testid="end-trial-meals">
+        @if (trialPicks().length > 0) {
+          <h3 class="m-0 text-md font-semibold text-zinc-700">
+            來試聽的同學訂了 {{ trialPicks().length }} 份便當，要取消哪幾份？
+          </h3>
+          <p class="m-0 text-sm text-zinc-600">
+            打勾的會取消，不收錢。沒有打勾的照樣訂、照樣收錢。
+          </p>
+          <p class="m-0 text-sm text-zinc-900">來試聽的同學不會收到通知，請打電話告訴家長。</p>
+          <div class="flex flex-col">
+            @for (m of trialPicks(); track m.mealId) {
+              <label
+                class="flex min-h-11 cursor-pointer items-center gap-2 py-1 text-base text-zinc-900"
+              >
+                <input
+                  type="checkbox"
+                  class="m-0 size-4 shrink-0 accent-zinc-900"
+                  [checked]="picked().has(m.mealId)"
+                  (change)="toggle(m.mealId)"
+                />
+                <span class="flex min-w-0 flex-1 flex-col">
+                  <span>{{ m.name }} {{ day(m.date) }}</span>
+                  @if (m.today) {
+                    <span class="text-sm text-zinc-600">今天的便當可能已經訂出去了</span>
+                  }
+                  @if (m.campusNames.length > 0) {
+                    <span class="text-sm text-zinc-600"
+                      >{{ m.campusName }}沒課了，{{ m.campusNames.join('、') }}還有課</span
+                    >
+                  }
+                </span>
+              </label>
+            }
+          </div>
+        }
+        @for (m of trialBilled(); track m.mealId) {
+          <p class="m-0 text-sm text-zinc-700" data-testid="end-trial-billed">
+            @if (m.today) {
+              來試聽的{{ m.name }}今天的便當已經算在帳單裡，照樣收錢。
+            } @else if (canRefund) {
+              來試聽的{{ m.name }}
+              {{
+                day(m.date)
+              }}的便當已經算在帳單裡，這裡不會取消。要退錢的話，請到帳單按「<strong>退費</strong>」。
+            } @else {
+              來試聽的{{ m.name }}
+              {{
+                day(m.date)
+              }}的便當已經算在帳單裡，這裡不會取消。要退錢的話，請找有高級權限的人幫忙。
+            }
+          </p>
+        }
+      </section>
+    }
+  `,
+})
+export class ClassEndTrialMealsComponent {
+  readonly trialMeals = input.required<ClassEndPreview['trialMeals']>();
+  readonly picked = model.required<ReadonlySet<string>>();
+  protected readonly trialPicks = computed(() => this.trialMeals().filter((m) => !m.billed));
+  protected readonly trialBilled = computed(() => this.trialMeals().filter((m) => m.billed));
+  /** 帳單退費收這個權限 */
+  protected readonly canRefund = inject(AuthService).hasPermission('manage_finance');
+  protected readonly day = day;
+
+  protected toggle(id: string): void {
+    const next = new Set(this.picked());
+    if (!next.delete(id)) next.add(id);
+    this.picked.set(next);
+  }
+}
+
 /** 一個班底下的細項：還沒排的課、漏排的日子、試聽、申請、已繳的錢 */
 @Component({
   selector: 'app-class-end-lines',
@@ -145,7 +223,7 @@ export class ClassEndLinesComponent {
 /** 名單下面的整批合計：怎麼處理、錢、餐 */
 @Component({
   selector: 'app-class-end-totals',
-  imports: [ClassEndMealPicksComponent],
+  imports: [ClassEndMealPicksComponent, ClassEndTrialMealsComponent],
   host: { class: 'contents' },
   template: `
     <div class="flex flex-col gap-2">
@@ -173,7 +251,7 @@ export class ClassEndLinesComponent {
       </p>
     </div>
 
-    @if (data().meals.length > 0 || data().elsewhereMeals.length === 0) {
+    @if (data().meals.length > 0 || data().elsewhereMeals.length + data().trialMeals.length === 0) {
       <section class="flex flex-col gap-1" data-testid="end-many-meals">
         <h3 class="m-0 text-md font-semibold text-zinc-700">
           @if (data().meals.length > 0) {
@@ -204,6 +282,7 @@ export class ClassEndLinesComponent {
       [todayMeals]="data().todayMeals"
       [(picked)]="picked"
     />
+    <app-class-end-trial-meals [trialMeals]="data().trialMeals" [(picked)]="picked" />
   `,
 })
 export class ClassEndTotalsComponent {

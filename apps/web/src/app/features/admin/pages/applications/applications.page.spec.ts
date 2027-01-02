@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { MessageService, type MenuItem } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
-import { Subject, of, throwError } from 'rxjs';
+import { Subject, of, throwError, type Observable } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -100,6 +100,9 @@ async function setup(
     list: vi.fn().mockReturnValue(of({ data: parentData })),
     reject: vi.fn((id: string, reason: string) =>
       of({ data: req({ id, status: 'rejected', rejectReason: reason }) }),
+    ),
+    previewTrialStatus: vi.fn((id: string, status: string): Observable<object> =>
+      of({ data: req({ id, kind: 'trial', status }), enrolled: false }),
     ),
     setTrialStatus: vi.fn((id: string, status: string) =>
       of({ data: req({ id, kind: 'trial', status }), enrolled: false }),
@@ -630,6 +633,79 @@ describe('ApplicationsPage：家長 App 的申請（#1707）', () => {
     expect(parents.setTrialStatus).not.toHaveBeenCalled();
     page(fixture).setTrialStatus(trial, 'completed');
     expect(parents.setTrialStatus).toHaveBeenCalledWith('t1', 'completed');
+    expect(parents.previewTrialStatus).not.toHaveBeenCalled();
+  });
+
+  // #3765：試聽拿掉的那天有便當要說才多一個視窗
+  describe('試聽拿掉那天的便當', () => {
+    const trial = req({ id: 't1', kind: 'trial', status: 'scheduled' });
+    const none = { cancellable: [], billed: [], restorable: [] };
+    const lunch = { mealId: 'm1' };
+
+    it.each(['cancelled', 'pending'])('沒有便當要問：改成 %s 照現在直接做', async (status) => {
+      const { fixture, parents, dialog } = await setup([trial]);
+      parents.previewTrialStatus.mockReturnValueOnce(of({ meals: none }));
+      page(fixture).setTrialStatus(trial, status);
+      expect(dialog.open).not.toHaveBeenCalled();
+      expect(parents.setTrialStatus).toHaveBeenCalledWith('t1', status);
+    });
+
+    it.each(['cancellable', 'billed', 'restorable'])(
+      '有便當要說（%s）：先開視窗、還沒取消；做完照結果更新這一列',
+      async (kind) => {
+        const { fixture, parents, dialog } = await setup([trial]);
+        const meals = { ...none, [kind]: [lunch] };
+        parents.previewTrialStatus.mockReturnValueOnce(of({ meals }));
+        const done = new Subject<object | undefined>();
+        dialog.open.mockReturnValueOnce({ onClose: done });
+        const p = page(fixture);
+        p.setTrialStatus(trial, 'cancelled');
+        expect(dialog.open.mock.calls[0]![1].data).toEqual({
+          request: trial,
+          status: 'cancelled',
+          meals,
+        });
+        expect(parents.setTrialStatus).not.toHaveBeenCalled();
+        expect(p.requests()[0].status).toBe('scheduled');
+        done.next({ data: { ...trial, status: 'cancelled' }, enrolled: false });
+        expect(p.requests()[0].status).toBe('cancelled');
+      },
+    );
+
+    it('視窗按了不要：什麼都沒動', async () => {
+      const { fixture, parents, dialog } = await setup([trial]);
+      parents.previewTrialStatus.mockReturnValueOnce(
+        of({ meals: { ...none, cancellable: [lunch] } }),
+      );
+      dialog.open.mockReturnValueOnce({ onClose: of(undefined) });
+      page(fixture).setTrialStatus(trial, 'cancelled');
+      expect(parents.setTrialStatus).not.toHaveBeenCalled();
+      expect(page(fixture).requests()[0].status).toBe('scheduled');
+    });
+
+    it('查完到送出之間有人訂了便當：重查，這次開視窗問', async () => {
+      const { fixture, parents, dialog } = await setup([trial]);
+      parents.previewTrialStatus
+        .mockReturnValueOnce(of({ meals: none }))
+        .mockReturnValueOnce(of({ meals: { ...none, cancellable: [lunch] } }));
+      parents.setTrialStatus.mockReturnValueOnce(
+        throwError(() => ({ status: 409, error: { code: 'MEALS_CHANGED' } })),
+      );
+      page(fixture).setTrialStatus(trial, 'cancelled');
+      expect(parents.setTrialStatus).toHaveBeenCalledTimes(1);
+      expect(dialog.open).toHaveBeenCalledTimes(1);
+    });
+
+    it('看便當就被擋（試聽單收過錢）：照伺服器的話說，不送', async () => {
+      const { fixture, parents } = await setup([trial]);
+      const toast = vi.spyOn(TestBed.inject(MessageService), 'add');
+      parents.previewTrialStatus.mockReturnValueOnce(
+        throwError(() => ({ status: 409, error: { error: '這張試聽單收過錢' } })),
+      );
+      page(fixture).setTrialStatus(trial, 'cancelled');
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ detail: '這張試聽單收過錢' }));
+      expect(parents.setTrialStatus).not.toHaveBeenCalled();
+    });
   });
 
   // ── 安排試聽（12-07 提案第二段）：選班勾堂開試聽單走對話框，行內面板拿掉 ──────────

@@ -2,7 +2,16 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { CampusScope } from './campus-scope';
 import { withTx } from './pg-tx';
+import {
+  MEAL_TRIAL_SQL,
+  planTrialMeals,
+  writeSessionMeals,
+  type SessionMealChoice,
+  type SessionMealPlan,
+  type TrialDay,
+} from './session-meals';
 import { isClassEnded } from './session-roster';
+import { getCurrentTaipeiDateString } from './taipei-date';
 
 /**
  * 安排試聽＝掛班、指定幾堂、開試聽單（擁有者 12-07「報名一律開單」提案第二段）。
@@ -17,9 +26,21 @@ import { isClassEnded } from './session-roster';
  * **試聽單作廢的例外**（計畫席 12-08，billing-rules）：作廢一般要 `manage_finance`；試聽單是安排試聽
  * 自己開的，**沒收過任何一筆錢**時跟著 `manage_students` 作廢（改安排、取消、退回待處理）。
  * 收過錢（有任何收款紀錄，含已退款）就是財務的事 → `paid`，到帳單頁處理。
+ *
+ * **那天的便當**（#3765，規則見 meal-rules.md）：試聽拿掉或改日期，那一校那天沒有他的課了就列給行政選，
+ * 跟停課同一份清單與寫入（`session-meals.ts`）。有便當沒選、或跟他看到的不一樣，丟 `MealsChangedError`、整筆不動。
  */
 
-export interface ScheduleTrialInput {
+/** 那天的便當怎麼處理 */
+interface TrialMealInput {
+  /** 只列便當：照做一次再整筆退回，看到的就是按下去的結果 */
+  readonly preview?: boolean;
+  /** 這次異動的批號，記在取消的便當上 */
+  readonly batchId?: string;
+  readonly mealChoice?: SessionMealChoice;
+}
+
+export interface ScheduleTrialInput extends TrialMealInput {
   readonly orgId: string;
   readonly userId: string;
   readonly requestId: string;
@@ -67,6 +88,7 @@ export type ScheduleTrialOutcome =
       readonly voidedInvoiceId: string | null;
       /** 改安排：他已經報名原本那班，學費沒收的那堂要不要改請人看（#3489） */
       readonly enrolled: boolean;
+      readonly meals: SessionMealPlan;
     };
 
 export type UnscheduleTrialOutcome =
@@ -78,6 +100,7 @@ export type UnscheduleTrialOutcome =
       readonly voidedInvoiceId: string | null;
       /** 他已經報名試聽那班（#3489） */
       readonly enrolled: boolean;
+      readonly meals: SessionMealPlan;
     };
 
 const VOID_REASON = '試聽取消';
@@ -179,12 +202,77 @@ async function voidTrialInvoice(
   return (rowCount ?? 0) > 0;
 }
 
+/** 他這筆試聽現在排在哪幾天；已經停課的不算（停課那時就問過了） */
+async function trialDays(
+  db: PoolClient,
+  orgId: string,
+  requestId: string,
+): Promise<readonly TrialDay[]> {
+  const { rows } = await db.query<TrialDay & Record<string, unknown>>(
+    `SELECT tr.student_id, s.session_date::text AS date, c.campus_id, s.class_id
+       FROM trial_requests tr
+       JOIN trial_sessions ts ON ts.trial_request_id = tr.id
+       JOIN sessions s ON s.id = ts.session_id AND s.org_id = tr.org_id AND s.status <> 'cancelled'
+       JOIN classes c ON c.id = s.class_id
+      WHERE tr.id = $1 AND tr.org_id = $2 AND ${MEAL_TRIAL_SQL}`,
+    [requestId, orgId],
+  );
+  return rows;
+}
+
+async function settleMeals(
+  db: PoolClient,
+  input: TrialMealInput & { readonly orgId: string; readonly requestId: string },
+  before: readonly TrialDay[],
+): Promise<SessionMealPlan> {
+  const { orgId } = input;
+  const plan = await planTrialMeals(db, {
+    orgId,
+    today: getCurrentTaipeiDateString(),
+    before,
+    after: await trialDays(db, orgId, input.requestId),
+  });
+  if (!input.preview) {
+    await writeSessionMeals(db, {
+      orgId,
+      batchId: input.batchId ?? crypto.randomUUID(),
+      plan,
+      choice: input.mealChoice ?? { cancel: [], keep: [], restore: [], drop: [] },
+    });
+  }
+  return plan;
+}
+
+class PreviewRollback<T> extends Error {
+  constructor(readonly outcome: T) {
+    super('preview');
+  }
+}
+
+/** 預覽照做一次再整筆退回 */
+async function inTx<T>(
+  pool: Pool,
+  preview: boolean | undefined,
+  fn: (db: PoolClient) => Promise<T>,
+): Promise<T> {
+  try {
+    return await withTx(pool, async (db) => {
+      const outcome = await fn(db);
+      if (preview) throw new PreviewRollback(outcome);
+      return outcome;
+    });
+  } catch (err) {
+    if (err instanceof PreviewRollback) return err.outcome as T;
+    throw err;
+  }
+}
+
 export async function scheduleTrial(
   pool: Pool,
   input: ScheduleTrialInput,
 ): Promise<ScheduleTrialOutcome> {
   const { orgId } = input;
-  return withTx(pool, async (db): Promise<ScheduleTrialOutcome> => {
+  return inTx(pool, input.preview, async (db): Promise<ScheduleTrialOutcome> => {
     const req = await lockRequest(db, orgId, input.requestId, input.scope);
     if (!req) return { status: 'not-found' };
     if (req.status !== 'pending' && req.status !== 'scheduled') {
@@ -239,6 +327,7 @@ export async function scheduleTrial(
       return { status: 'paid' };
     }
 
+    const before = await trialDays(db, orgId, input.requestId);
     let voidedInvoiceId: string | null = null;
     if (req.invoice_id) {
       const voided = await voidTrialInvoice(
@@ -301,6 +390,7 @@ export async function scheduleTrial(
       dueDate,
       voidedInvoiceId,
       enrolled: await enrolledInTrialClass(db, orgId, req),
+      meals: await settleMeals(db, input, before),
     };
   });
 }
@@ -311,7 +401,7 @@ export async function scheduleTrial(
  */
 export async function unscheduleTrial(
   pool: Pool,
-  input: {
+  input: TrialMealInput & {
     readonly orgId: string;
     readonly userId: string;
     readonly requestId: string;
@@ -320,12 +410,13 @@ export async function unscheduleTrial(
   },
 ): Promise<UnscheduleTrialOutcome> {
   const { orgId } = input;
-  return withTx(pool, async (db): Promise<UnscheduleTrialOutcome> => {
+  return inTx(pool, input.preview, async (db): Promise<UnscheduleTrialOutcome> => {
     const req = await lockRequest(db, orgId, input.requestId, input.scope);
     if (!req) return { status: 'not-found' };
     if (req.invoice_id && (await invoicePaid(db, orgId, req.invoice_id))) {
       return { status: 'paid' };
     }
+    const before = await trialDays(db, orgId, input.requestId);
     let voidedInvoiceId: string | null = null;
     if (req.invoice_id) {
       const voided = await voidTrialInvoice(
@@ -350,6 +441,7 @@ export async function unscheduleTrial(
       previousStatus: req.status,
       voidedInvoiceId,
       enrolled: await enrolledInTrialClass(db, orgId, req),
+      meals: await settleMeals(db, input, before),
     };
   });
 }

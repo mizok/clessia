@@ -145,8 +145,60 @@ export async function planSessionMeals(
   const moved = input.changes.filter((c) => c.from?.date !== c.to?.date);
   if (moved.length === 0) return { cancellable: [], billed: [], restorable: [] };
 
+  return planMeals(
+    db,
+    { orgId, today },
+    { people: ROSTER, lost: slotsJson(moved, 'from'), gained: slotsJson(moved, 'to') },
+  );
+}
+
+/** 試聽的某一天：在哪一校、哪一班 */
+export interface TrialDay {
+  readonly student_id: string;
+  readonly date: string;
+  readonly campus_id: string;
+  readonly class_id: string;
+}
+
+const TRIAL_PEOPLE = `
+  people as (
+    select j.student_id, j.date as day, j.campus_id, true as trial_only, (array_agg(j.class_id))[1] as class_id
+      from jsonb_to_recordset($2::jsonb) as j(student_id uuid, date date, campus_id uuid, class_id uuid)
+     group by j.student_id, j.date, j.campus_id
+  )`;
+
+/**
+ * 試聽取消、改日期（#3765）：改完之後、同一筆交易裡叫。給改之前、改之後排在哪幾天 ——
+ * 那時課堂的名單上已經查不到他原本的堂。同一天只換時間的不算少了、也不算多了。
+ */
+export function planTrialMeals(
+  db: Queryable,
+  input: {
+    readonly orgId: string;
+    readonly today: string;
+    readonly before: readonly TrialDay[];
+    readonly after: readonly TrialDay[];
+  },
+): Promise<SessionMealPlan> {
+  const key = (d: TrialDay) => `${d.date}|${d.campus_id}`;
+  const only = (days: readonly TrialDay[], other: readonly TrialDay[]) => {
+    const kept = new Set(other.map(key));
+    return JSON.stringify(days.filter((d) => !kept.has(key(d))));
+  };
+  return planMeals(db, input, {
+    people: TRIAL_PEOPLE,
+    lost: only(input.before, input.after),
+    gained: only(input.after, input.before),
+  });
+}
+
+async function planMeals(
+  db: Queryable,
+  { orgId, today }: { readonly orgId: string; readonly today: string },
+  from: { readonly people: string; readonly lost: string; readonly gained: string },
+): Promise<SessionMealPlan> {
   const { rows: lost } = await db.query(
-    `with ${ROSTER}
+    `with ${from.people}
      select ${COLUMNS}, m.invoice_item_id is not null as billed, ${elsewhereNamesSql(AFTER)} as elsewhere
        from people p
        join public.meal_records m on m.org_id = $1::uuid and m.student_id = p.student_id
@@ -158,10 +210,10 @@ export async function planSessionMeals(
           leavingCampuses: 'select p.campus_id',
         })}
       order by m.meal_date, st.name, m.id`,
-    [orgId, slotsJson(moved, 'from'), today],
+    [orgId, from.lost, today],
   );
   const { rows: gained } = await db.query(
-    `with ${ROSTER}
+    `with ${from.people}
      select ${COLUMNS}
        from people p
        join public.meal_records m on m.org_id = $1::uuid and m.student_id = p.student_id
@@ -170,7 +222,7 @@ export async function planSessionMeals(
       -- 沒有批號的是行政自己取消的，不問
       where not m.ordered and m.cancelled_batch_id is not null and m.meal_date >= $3::date
       order by m.meal_date, st.name, m.id`,
-    [orgId, slotsJson(moved, 'to'), today],
+    [orgId, from.gained, today],
   );
 
   const meals = lost as Array<MealRow & { billed: boolean; elsewhere: string[] }>;

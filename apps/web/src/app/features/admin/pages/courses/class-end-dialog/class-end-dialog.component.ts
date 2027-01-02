@@ -18,9 +18,14 @@ import {
   notTold,
   sum,
   toldParents,
+  defaultPicked,
   willTellParents,
 } from './class-end-format';
-import { ClassEndManyComponent, ClassEndMealPicksComponent } from './class-end-parts.component';
+import {
+  ClassEndTrialMealsComponent,
+  ClassEndManyComponent,
+  ClassEndMealPicksComponent,
+} from './class-end-parts.component';
 
 /**
  * 班級提前結束／改回／重開（R29，#3365，擁有者 12-25）。四種情況一個視窗：
@@ -81,6 +86,8 @@ export type ClassEndDialogData =
       readonly todayMeals: ClassEndPreview['todayMeals'];
       /** 之後的餐，這校沒課了、別校還有課：預設勾選取消，取消勾選就留著（#3468） */
       readonly elsewhereMeals: ClassEndPreview['elsewhereMeals'];
+      /** 來試聽的人那幾天的便當：勾了才取消（#3765） */
+      readonly trialMeals: ClassEndPreview['trialMeals'];
       /** 只列、不動：排在會取消的課上的試聽、想報這班還沒處理的申請（沒有 manage_students 只看筆數） */
       readonly trials: ClassEndPreview['trials'];
       readonly requests: ClassEndPreview['requests'];
@@ -120,7 +127,12 @@ export type ClassEndDialogResult =
 @Component({
   selector: 'app-class-end-dialog',
   standalone: true,
-  imports: [DialogFrameComponent, ClassEndManyComponent, ClassEndMealPicksComponent],
+  imports: [
+    DialogFrameComponent,
+    ClassEndManyComponent,
+    ClassEndMealPicksComponent,
+    ClassEndTrialMealsComponent,
+  ],
   templateUrl: './class-end-dialog.component.html',
 })
 export class ClassEndDialogComponent {
@@ -150,9 +162,7 @@ export class ClassEndDialogComponent {
   /** reopen：勾了誰（預設都不勾，擁有者 12-25）；end：勾了要取消哪幾份餐 */
   protected readonly picked = signal<ReadonlySet<string>>(
     new Set(
-      this.data.mode === 'end' || this.data.mode === 'end-many'
-        ? this.data.elsewhereMeals.map((m) => m.mealId)
-        : [],
+      this.data.mode === 'end' || this.data.mode === 'end-many' ? defaultPicked(this.data) : [],
     ),
   );
 

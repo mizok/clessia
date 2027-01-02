@@ -1,3 +1,4 @@
+import { MealsChangedError } from '../lib/session-meals';
 import { Hono } from 'hono';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -28,6 +29,26 @@ const S1 = '00000000-0000-0000-0000-0000000000e1';
 const S2 = '00000000-0000-0000-0000-0000000000e2';
 
 const BODY = { classId: CLASS, sessionIds: [S1, S2] };
+const MEALS = {
+  cancellable: [
+    {
+      mealId: '00000000-0000-0000-0000-0000000000f1',
+      studentId: 'stu-1',
+      studentName: '林小華',
+      date: '2026-12-09',
+      today: false,
+      classId: 'cls-9',
+      trialOnly: true,
+      campusName: '信義分校',
+      elsewhere: [],
+    },
+  ],
+  billed: [],
+  restorable: [],
+};
+const CHOICE = { cancel: [MEALS.cancellable[0]!.mealId], keep: [], restore: [], drop: [] };
+const CHOSEN = { studentId: 'stu-1', date: '2026-12-09', classId: 'cls-9' };
+
 const DONE = {
   status: 'done',
   className: '國一數學 A 班',
@@ -40,6 +61,8 @@ const DONE = {
   amount: 0,
   dueDate: '2026-12-22',
   voidedInvoiceId: null,
+  enrolled: false,
+  meals: MEALS,
 };
 
 function call(
@@ -89,6 +112,7 @@ describe('POST /api/parent-requests/trial/{id}/schedule', () => {
       sessionIds: [S1, S2],
       fee: 0,
       today: getCurrentTaipeiDateString(),
+      batchId: expect.any(String),
     });
     expect(((await res.json()) as any).data).toEqual({
       className: '國一數學 A 班',
@@ -97,6 +121,8 @@ describe('POST /api/parent-requests/trial/{id}/schedule', () => {
       invoiceNo: 'INV-0001',
       amount: 0,
       dueDate: '2026-12-22',
+      enrolled: false,
+      meals: MEALS,
     });
     const audit = db.rows('audit_logs');
     expect(audit).toHaveLength(1);
@@ -106,6 +132,31 @@ describe('POST /api/parent-requests/trial/{id}/schedule', () => {
       invoice_id: 'inv-1',
       amount: 0,
     });
+  });
+
+  it('便當：預覽不記稽核；送出帶選擇，稽核記下怎麼選；對不上 409（#3765）', async () => {
+    const dry = call({ body: { ...BODY, dryRun: true } });
+    expect(((await (await dry.res).json()) as any).data.meals).toEqual(MEALS);
+    expect(h.schedule.mock.calls[0]![0]).toMatchObject({ preview: true });
+    expect(dry.db.rows('audit_logs')).toHaveLength(0);
+
+    const real = call({ body: { ...BODY, meals: CHOICE } });
+    expect((await real.res).status).toBe(200);
+    const sent = h.schedule.mock.calls[1]![0] as { batchId: string };
+    expect(sent).toMatchObject({ mealChoice: CHOICE });
+    expect((real.db.rows('audit_logs')[0]!['details'] as any).meals).toEqual({
+      batchId: sent.batchId,
+      cancelled: [CHOSEN],
+      kept: [],
+      restored: [],
+      notRestored: [],
+    });
+
+    h.schedule.mockRejectedValueOnce(new MealsChangedError());
+    const stale = call({ body: { ...BODY, meals: CHOICE } });
+    const res = await stale.res;
+    expect([res.status, ((await res.json()) as any).code]).toEqual([409, 'MEALS_CHANGED']);
+    expect(stale.db.rows('audit_logs')).toHaveLength(0);
   });
 
   it('收試聽費沒有財務權限：403，不進交易', async () => {

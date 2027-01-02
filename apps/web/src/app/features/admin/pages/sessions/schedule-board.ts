@@ -25,7 +25,12 @@ import { ClassesService } from '@core/classes.service';
 import { CoursesService, courseFilterLabel, type Course } from '@core/courses.service';
 import { EnrollmentsService, type Enrollment } from '@core/enrollments.service';
 import { ReferenceDataService } from '@core/reference-data.service';
-import { SessionsService, type Session, type SessionQueryParams } from '@core/sessions.service';
+import {
+  SessionsService,
+  type BatchActionResult,
+  type Session,
+  type SessionQueryParams,
+} from '@core/sessions.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { StudentsService, type Student } from '@core/students.service';
 import { SystemClockService, taipeiWallClock } from '@core/system-clock.service';
@@ -40,14 +45,10 @@ import {
   type AuditLogDialogData,
 } from '@shared/components/audit-log-dialog/audit-log-dialog.component';
 import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.component';
-import {
-  ConfirmDialogComponent,
-  type ConfirmDialogData,
-} from '@shared/components/confirm-dialog/confirm-dialog.component';
 import { EMPTY_CONDITIONS } from '@shared/components/session-conditions/session-conditions.component';
 import { hasSessionEnded } from '@shared/utils/session-time.util';
-import { operationErrorMessage } from '@shared/utils/api-error.util';
 
+import { SessionUncancelDialogComponent } from './dialogs/session-uncancel-dialog/session-uncancel-dialog.component';
 import { SessionCancelDialogComponent } from './dialogs/session-cancel-dialog/session-cancel-dialog.component';
 import { SessionDetailDialogComponent } from './dialogs/session-detail-dialog/session-detail-dialog.component';
 import { SessionRescheduleDialogComponent } from './dialogs/session-reschedule-dialog/session-reschedule-dialog.component';
@@ -75,7 +76,7 @@ import type {
 } from './components/schedule-gantt/schedule-gantt.component';
 import type { TickerBatchPick } from './components/schedule-changes-ticker/schedule-changes-ticker.component';
 import { pickRange, type BlockActionKey } from './schedule-day.util';
-import { SessionsActionsService, backfillFailedText } from './services/sessions-actions.service';
+import { backfillFailedText } from './services/sessions-actions.service';
 
 interface AttendanceDialogCloseResult {
   readonly eventId: string;
@@ -125,7 +126,6 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
   protected readonly coursesService = inject(CoursesService);
   protected readonly enrollmentsService = inject(EnrollmentsService);
   protected readonly sessionsService = inject(SessionsService);
-  protected readonly sessionsActionsService = inject(SessionsActionsService);
   protected readonly messageService = inject(MessageService);
   protected readonly overlayContainerService = inject(OverlayContainerService);
   protected readonly dialogService = inject(DialogService);
@@ -698,43 +698,23 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
 
   /** #2621 C-07：恢復上課會再通知家長，跟停課一樣先問（原本一點即送） */
   protected confirmUncancel(session: Session): void {
-    const ref = this.dialogService.open(ConfirmDialogComponent, {
-      header: '恢復上課',
+    const ref = this.dialogService.open(SessionUncancelDialogComponent, {
       width: 'var(--dlg-w-md)',
-      modal: true,
       showHeader: false,
+      data: { session },
       appendTo: this.overlayContainer ?? 'body',
-      data: {
-        message: `恢復 ${session.className} ${monthDay(session.sessionDate)} ${session.startTime} 上課？家長會收到恢復通知。`,
-        acceptLabel: '恢復上課',
-        rejectLabel: '不恢復',
-      } satisfies ConfirmDialogData,
     });
-    ref?.onClose.subscribe((ok) => {
-      if (ok) this.uncancelSingle(session);
-    });
-  }
-
-  protected uncancelSingle(session: Session): void {
-    this.sessionsActionsService.uncancelSingle(session.id).subscribe({
-      next: (result) => {
-        this.loadSessions();
-        const missed = backfillFailedText(result.attendanceBackfillFailed);
-        const which = `${session.className} ${monthDay(session.sessionDate)} ${session.startTime}`;
-        this.messageService.add({
-          severity: missed ? 'warn' : 'success',
-          summary: '已恢復上課',
-          detail: missed ? `${which}：${missed}` : which,
-          ...(missed ? { life: 10000 } : {}),
-        });
-      },
-      error: (err: unknown) => {
-        this.messageService.add({
-          severity: 'error',
-          summary: '沒能恢復上課',
-          detail: operationErrorMessage(err, '恢復上課'),
-        });
-      },
+    ref?.onClose.subscribe((result?: BatchActionResult) => {
+      if (!result) return;
+      this.loadSessions();
+      const missed = backfillFailedText(result.attendanceBackfillFailed);
+      const which = `${session.className} ${monthDay(session.sessionDate)} ${session.startTime}`;
+      this.messageService.add({
+        severity: missed ? 'warn' : 'success',
+        summary: '已恢復上課',
+        detail: missed ? `${which}：${missed}` : which,
+        ...(missed ? { life: 10000 } : {}),
+      });
     });
   }
 

@@ -4,6 +4,7 @@ import {
   SessionsService,
   type BatchActionResult,
   type BatchAssignResult,
+  type SessionMealChoice,
 } from '@core/sessions.service';
 
 /** `move`＝改到別天（batch-reschedule）、`sub`＝批次代課（batch-substitute）—— #1314 S7 */
@@ -19,6 +20,8 @@ export interface SessionsBatchRequest {
   readonly reason: string;
   /** 改到別天：同一週的週幾（1=週一…7=週日） */
   readonly targetWeekday: number;
+  /** 停課、改到別天、恢復上課：那天的餐怎麼選（#3479）；預覽不用帶 */
+  readonly meals?: SessionMealChoice;
 }
 
 /** 恢復上課後，刷過卡的學生出席沒補到（#3229）：請人重刷或補點；都補好回 null */
@@ -45,8 +48,12 @@ export class SessionsActionsService {
     return this.getBatchObservable(request, false);
   }
 
-  uncancelSingle(sessionId: string): Observable<BatchActionResult> {
-    return this.sessionsService.batchUncancel({ sessionIds: [sessionId], dryRun: false });
+  previewUncancelSingle(sessionId: string): Observable<BatchActionResult> {
+    return this.sessionsService.batchUncancel({ sessionIds: [sessionId], dryRun: true });
+  }
+
+  uncancelSingle(sessionId: string, meals?: SessionMealChoice): Observable<BatchActionResult> {
+    return this.sessionsService.batchUncancel({ sessionIds: [sessionId], dryRun: false, meals });
   }
 
   private getBatchObservable(
@@ -75,11 +82,13 @@ export class SessionsActionsService {
           sessionIds: [...request.sessionIds],
           reason: request.reason || undefined,
           dryRun,
+          meals: request.meals,
         });
       case 'uncancel':
         return this.sessionsService.batchUncancel({
           sessionIds: [...request.sessionIds],
           dryRun,
+          meals: request.meals,
         });
       case 'move':
         return this.sessionsService.batchReschedule({
@@ -89,6 +98,7 @@ export class SessionsActionsService {
           endTime: request.endTime,
           reason: request.reason || undefined,
           dryRun,
+          meals: request.meals,
         });
       case 'sub':
         if (!request.teacherId) return null;
