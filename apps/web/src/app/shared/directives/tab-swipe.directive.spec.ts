@@ -26,6 +26,7 @@ const TABS = [
         <div data-t="row"><span data-t="name">王小明</span></div>
         <div data-part="dtabs"><button data-t="day">一</button></div>
         <input data-t="input" />
+        <dialog open><p data-t="panel">面板內容</p></dialog>
         <div data-t="editor" contenteditable="true"></div>
         <div data-t="wide" style="overflow-x: auto"><table data-t="cell"></table></div>
       </main>
@@ -217,11 +218,14 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       expect(wentTo()).toEqual([['/admin/dashboard', 'prev']]);
     });
 
-    it.each(['day', 'input', 'editor'])('起手在自己吃水平拖曳的地方（%s）不接', async (t) => {
-      swipe(-60, { from: q(t) });
-      await finish();
-      expect(router.navigateByUrl).not.toHaveBeenCalled();
-    });
+    it.each(['day', 'input', 'editor', 'panel'])(
+      '起手在自己吃水平拖曳的地方（%s）不接',
+      async (t) => {
+        swipe(-60, { from: q(t) });
+        await finish();
+        expect(router.navigateByUrl).not.toHaveBeenCalled();
+      },
+    );
 
     it('起手在真的能橫捲的容器（寬表）裡不接', async () => {
       Object.defineProperty(q('wide'), 'scrollWidth', { value: 800 });

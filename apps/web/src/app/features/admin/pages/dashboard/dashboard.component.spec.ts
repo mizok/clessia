@@ -1,8 +1,10 @@
-import { computed, signal } from '@angular/core';
+import { Component, computed, signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.directive';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Location } from '@angular/common';
+import { NavigationEnd, Router, provideRouter, withComponentInputBinding } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
 import { MessageService } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
 import { NEVER, Subject, of, throwError } from 'rxjs';
@@ -28,6 +30,10 @@ import {
   type WorkbenchExpectedStudent,
   type WorkbenchToday,
 } from '@core/workbench.service';
+
+import { TabReuseStrategy } from '@core/tab-reuse.strategy';
+import { NavigationService } from '@core/navigation.service';
+import { RouteReuseStrategy } from '@angular/router';
 
 import { DashboardComponent } from './dashboard.component';
 
@@ -147,6 +153,8 @@ interface Options {
   permissions?: string[];
   now?: number;
   campuses?: { id: string; name: string }[];
+  /** 給了就走真的路由（網址綁進 `panel`、返回鍵、常駐），面板的測試用 */
+  url?: string;
 }
 
 const OPS = ['basic_operations'];
@@ -160,6 +168,9 @@ beforeAll(() => {
     disconnect(): void {}
   } as never;
 });
+
+@Component({ template: '<p>別頁</p>' })
+class ElsewhereComponent {}
 
 describe('DashboardComponent（管理端，#2735 重做）', () => {
   let fixture: ComponentFixture<DashboardComponent>;
@@ -286,7 +297,22 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       imports: [DashboardComponent],
       providers: [
         MessageService,
-        provideRouter([]),
+        provideRouter(
+          [
+            {
+              path: 'admin/dashboard',
+              component: DashboardComponent,
+              data: { page: RoutesCatalog.ADMIN_DASHBOARD },
+            },
+            { path: '**', component: ElsewhereComponent },
+          ],
+          withComponentInputBinding(),
+        ),
+        ...(o.url ? [{ provide: RouteReuseStrategy, useExisting: TabReuseStrategy }] : []),
+        {
+          provide: NavigationService,
+          useValue: { bottomItems: signal([{ route: '/admin/dashboard' }]) },
+        },
         { provide: WorkbenchService, useValue: { today: workbenchMock } },
         {
           provide: AttendanceService,
@@ -323,12 +349,21 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
           provide: AuthService,
           useValue: {
             activeRole: () => 'admin',
+            user: () => ({ id: 'u1' }),
             hasPermission: (p: string) => permissions.includes(p),
           },
         },
       ],
     }).compileComponents();
 
+    if (o.url) {
+      const harness = await RouterTestingHarness.create();
+      TestBed.inject(Router).setUpLocationChangeListener();
+      fixture = harness.fixture as unknown as ComponentFixture<DashboardComponent>;
+      component = (await harness.navigateByUrl(o.url)) as DashboardComponent;
+      fixture.detectChanges();
+      return;
+    }
     fixture = TestBed.createComponent(DashboardComponent);
     component = fixture.componentInstance;
     fixture.componentRef.setInput('page', RoutesCatalog.ADMIN_DASHBOARD);
@@ -2099,39 +2134,91 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       unbilled: [{ periodId: 'p1', name: '寒假班', startDate: '2026-12-01', stage: 'started' }],
       monthRun: { students: 38, invoicesAlreadyOpened: 0 },
     } as Options;
-    const mainRows = () => qa('todo-row').filter((r) => !r.closest('[data-testid="todo-other"]'));
     const label = (r: HTMLElement) => r.querySelector('[data-label]')?.textContent?.trim();
+    /** 看得到的列：收著的清單不算 */
+    const visible = () => qa('todo-row').filter((r) => !r.closest('[hidden]'));
 
-    it('桌機：開帳提醒照列在待處理裡，沒有「其他」', async () => {
+    it('桌機：開帳提醒照列在待處理裡，照舊沒有收合', async () => {
       await setup(billing);
-      expect(q('todo-other')).toBeNull();
-      expect(mainRows().map(label)).toEqual(['寒假班', expect.stringMatching(/ 月$/), '逾期帳單']);
+      expect(q('todo-toggle')).toBeNull();
+      expect(visible().map(label)).toEqual(['寒假班', expect.stringMatching(/ 月$/), '逾期帳單']);
     });
 
-    it('手機：開帳提醒（待開單、N 月還沒開帳）折進最後一列「其他 · N 項」，預設收起；逾期照留', async () => {
+    it('手機 2 項以上：收成一行，逾期金額排最前面；展開才看到全部（含開帳提醒，沒有第二層）', async () => {
       phone();
-      await setup(billing);
-      expect(mainRows().map(label)).toEqual(['逾期帳單']);
-      const other = q('todo-other') as HTMLDetailsElement;
-      expect(other.open).toBe(false);
-      expect(other.querySelector('summary')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
-        '其他 2 項',
+      await setup({ ...billing, mode: 'per_session', untaken: 3 });
+      expect(text('todo-toggle')).toMatch(
+        /^待處理 4 項 ?逾期 NT\$ 900、未點名 3 堂、寒假班 還沒開帳單、.+月 還有帳單沒開$/,
       );
-      const folded = [...other.querySelectorAll<HTMLElement>('[data-testid="todo-row"]')];
-      expect(folded.map(label)).toEqual(['寒假班', expect.stringMatching(/ 月$/)]);
-      // 只畫一份：同一列不會在主清單和「其他」各出現一次
-      expect(qa('todo-row')).toHaveLength(3);
+      expect(q('todo-toggle')!.getAttribute('aria-expanded')).toBe('false');
+      expect(visible()).toHaveLength(0);
+      q('todo-toggle')!.click();
+      fixture.detectChanges();
+      expect(q('todo-toggle')!.getAttribute('aria-expanded')).toBe('true');
+      expect(text('todo-toggle')).toBe('待處理 4 項');
+      expect(visible().map(label)).toEqual([
+        '逾期帳單',
+        '未點名的課',
+        '寒假班',
+        expect.stringMatching(/ 月$/),
+      ]);
     });
 
-    it('手機：沒有開帳提醒就沒有「其他」', async () => {
+    it('手機：今天展開過就記得（重新進來還是開的）；隔天回到收著；存不了也不壞', async () => {
       phone();
-      await setup({
-        ...billing,
-        unbilled: [],
-        monthRun: { students: 0, invoicesAlreadyOpened: 0 },
+      await setup(billing);
+      q('todo-toggle')!.click();
+      TestBed.resetTestingModule();
+      await setup(billing);
+      expect(q('todo-toggle')!.getAttribute('aria-expanded')).toBe('true');
+      tick(taipei('09:00', '2026-12-04'));
+      expect(q('todo-toggle')!.getAttribute('aria-expanded')).toBe('false');
+      const broken = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('quota');
       });
-      expect(q('todo-other')).toBeNull();
-      expect(mainRows().map(label)).toEqual(['逾期帳單']);
+      try {
+        q('todo-toggle')!.click();
+        fixture.detectChanges();
+        expect(q('todo-toggle')!.getAttribute('aria-expanded')).toBe('true');
+      } finally {
+        broken.mockRestore();
+      }
+    });
+
+    it('手機 1 項：整句寫出來，點了直接到那一頁', async () => {
+      phone();
+      await setup({ permissions: ALL, overdue: { count: 3, amount: 19200 } });
+      expect(text('todo-only')).toBe('逾期帳單 3 張 · NT$ 19,200');
+      expect(q('todo-only')!.getAttribute('href')).toBe(
+        `${RoutesCatalog.ADMIN_PAYMENTS.absolutePath}?due=overdue`,
+      );
+      expect(q('todo-toggle')).toBeNull();
+    });
+
+    it('手機 0 項：一行灰字，不是待辦', async () => {
+      phone();
+      await setup({ permissions: ALL });
+      expect(text('todo-clear')).toBe('沒有待處理的事');
+      expect(q('todo-toggle')).toBeNull();
+      expect(q('todo-only')).toBeNull();
+    });
+
+    it('手機：讀不到的直接看得到、可以重試，不收進去；其餘照項數', async () => {
+      phone();
+      await setup({ ...billing, overdue: 'fail' });
+      expect(text('todo-failed')).toContain('沒有讀到「逾期帳單」的數字');
+      expect(q('todo-failed')!.closest('[hidden]')).toBeNull();
+      expect(text('todo-toggle')).toContain('待處理 2 項');
+      TestBed.resetTestingModule();
+      await setup({ permissions: ALL, overdue: 'fail' });
+      expect(text('todo-clear')).toBe('其他沒有待處理的事');
+    });
+
+    it('手機：還沒回來時先留一行，不先說沒有', async () => {
+      phone();
+      await setup({ permissions: ALL, workbench: 'pending' });
+      expect(q('todo-pending')).not.toBeNull();
+      expect(q('todo-clear')).toBeNull();
     });
 
     it('灰帶「依設定」：手機預設收起、點「依設定」原地換成完整那句（焦點移過去）；桌機照列（切換鈕只在手機）', async () => {
@@ -2159,31 +2246,70 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
     });
   });
 
-  // 手機分頁（擁有者 12-30）：主段、名冊、請假、異動一排帶數字的分頁；桌機不變
-  describe('手機分頁（#3599）', () => {
-    beforeEach(() =>
+  // 手機不用分頁（擁有者 12-30「我比較喜歡丙」）：沒到的直接列，名冊、請假、異動是入口，點開成面板；桌機不變
+  describe('手機入口與面板（#3670）', () => {
+    const URL_ = '/admin/dashboard';
+    let main: HTMLElement;
+    beforeEach(() => {
       vi.stubGlobal('matchMedia', () => ({
         matches: false,
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
-      })),
-    );
-    afterEach(() => vi.unstubAllGlobals());
+      }));
+      // jsdom 的 dialog 沒有 showModal／close
+      Object.assign(HTMLDialogElement.prototype, {
+        showModal(this: HTMLDialogElement) {
+          this.setAttribute('open', '');
+        },
+        close(this: HTMLDialogElement) {
+          if (!this.hasAttribute('open')) return;
+          this.removeAttribute('open');
+          this.dispatchEvent(new Event('close'));
+        },
+      });
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      main?.remove();
+      for (const k of ['showModal', 'close'])
+        Reflect.deleteProperty(HTMLDialogElement.prototype, k);
+    });
 
-    const tabs = () => [
-      ...el().querySelectorAll<HTMLButtonElement>('[data-testid="phone-tabs"] [role="tab"]'),
-    ];
-    const labels = () => tabs().map((t) => t.textContent!.replace(/\s+/g, ' ').trim());
-    const selected = () =>
-      tabs()
-        .filter((t) => t.getAttribute('aria-selected') === 'true')
-        .map((t) => t.dataset['tab']);
-    const go = (key: string) => {
-      tabs()
-        .find((t) => t.dataset['tab'] === key)!
-        .click();
+    /** 走真的路由，放在殼的捲動區裡 */
+    const open = async (o: Options, url = URL_) => {
+      await setup({ ...o, url });
+      main = document.createElement('main');
+      document.body.append(main);
+      main.append(el());
+      await settle();
+    };
+    const settle = async () => {
+      await new Promise((r) => setTimeout(r));
+      fixture.detectChanges();
+      await fixture.whenStable();
       fixture.detectChanges();
     };
+    const url = () => TestBed.inject(Location).path();
+    const back = async () => {
+      TestBed.inject(Location).back();
+      await settle();
+    };
+    const visit = async (to: string) => {
+      await TestBed.inject(Router).navigateByUrl(to);
+      await settle();
+    };
+    const entries = () =>
+      qa('phone-main').flatMap((m) => [...m.querySelectorAll<HTMLButtonElement>('[data-panel]')]);
+    const labels = () => entries().map((t) => t.textContent!.replace(/\s+/g, ' ').trim());
+    const dialog = () => q('phone-panel') as HTMLDialogElement;
+    const isOpen = () => dialog().hasAttribute('open');
+    const go = async (key: string) => {
+      const b = entries().find((t) => t.dataset['panel'] === key)!;
+      b.focus();
+      b.click();
+      await settle();
+    };
+    const closeButton = () => dialog().querySelector<HTMLButtonElement>('[aria-label="關閉"]')!;
     const groups = () =>
       qa('session-group').map((g) => [
         g.getAttribute('aria-label'),
@@ -2198,7 +2324,9 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         const now = (component as unknown as { board: () => WorkbenchToday }).board();
         workbenchMock.mockReturnValue(of({ ...now, ...patch }));
       }
-      component.onTabResume();
+      (
+        component as unknown as { pageRefresh: { update(f: (n: number) => number): void } }
+      ).pageRefresh.update((n) => n + 1);
       fixture.detectChanges();
       fixture.detectChanges();
     };
@@ -2246,78 +2374,85 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       ],
     };
 
-    it('桌機：沒有分頁，照舊是主段＋摺疊列', async () => {
+    it('桌機：沒有入口，照舊是主段＋摺疊列；網址帶了面板也不開、把參數拿掉', async () => {
       vi.stubGlobal('matchMedia', () => ({
         matches: true,
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
       }));
-      await setup(daily);
-      expect(tabs()).toHaveLength(0);
+      await open(daily, `${URL_}?panel=leaves`);
+      expect(entries()).toHaveLength(0);
       expect(q('coll-roster')).not.toBeNull();
+      expect(isOpen()).toBe(false);
+      expect(url()).toBe(URL_);
     });
 
-    it('日到班：四頁帶數字，0 照留；名冊寫總人數；預設第一頁，摺疊列不再出現', async () => {
-      await setup(daily);
-      expect(labels()).toEqual(['沒到 2', '名冊 6', '請假 3', '異動 0']);
-      expect(selected()).toEqual(['missing']);
+    it('日到班：沒到的直接列在頁面上，三個入口帶數字、0 照留；沒有分頁、沒有摺疊列', async () => {
+      await open(daily);
+      expect(labels()).toEqual(['名冊 6', '請假 3', '異動 0']);
+      expect(el().querySelectorAll('[data-testid="phone-main"] [role="tab"]')).toHaveLength(0);
       expect(q('coll-leaves')).toBeNull();
-      expect(el().querySelectorAll('[role="tabpanel"]')).toHaveLength(1);
-    });
-
-    it('沒到：照課堂分組全列（沒有第二層分頁），補一句還有幾位的課沒開始', async () => {
-      await setup(daily);
+      expect(text('missing-title')).toBe('沒到的 2 位，打給家長');
       expect(groups()).toEqual([
         ['14:00 數學', ['乙']],
         ['15:30 英文', ['甲']],
       ]);
-      expect(q('missing-tab')).toBeNull();
       expect(text('missing-lead')).toBe(
         '上課了還沒掃碼的學生，先打給家長。 另外 2 位的課還沒開始。',
       );
     });
 
-    it('處理過的留在原處，「沒到」只數還沒處理的', async () => {
-      await setup(daily);
+    // jsdom 沒有版面：這條由 class 決定，量測（320 寬、字放大 2 倍）在 PR 說明
+    it('入口固定一排、等寬：外層不折行；每顆裡面只露一行，放不下的往下掉、看不到', async () => {
+      await open(daily);
+      const row = entries()[0]!.parentElement!;
+      expect(row.className).not.toMatch(/flex-wrap|overflow-x/);
+      for (const b of entries()) {
+        expect(b.classList).toContain('flex-[1_1_0]');
+        expect(b.classList).toContain('min-w-0');
+        expect([...b.firstElementChild!.classList]).toEqual(
+          expect.arrayContaining(['h-[1lh]', 'flex-wrap', 'overflow-hidden']),
+        );
+      }
+    });
+
+    it('組照上課時間排：名單第一位是較晚那堂的人，較早那堂仍在前面', async () => {
+      await open({
+        ...daily,
+        expected: [
+          missing('a', '甲', at('15:30', '英文')),
+          missing('b', '乙', at('14:00', '數學')),
+        ],
+        arrived: [],
+        onLeave: [],
+      });
+      expect(groups().map(([label]) => label)).toEqual(['14:00 數學', '15:30 英文']);
+    });
+
+    it('處理過的留在原處，標題只數還沒處理的', async () => {
+      await open(daily);
       checkInMock.mockReturnValue(
         of({ id: 'k2', studentId: 'b', checkedInAt: `${TODAY}T08:00:00Z`, todaySessions: [] }),
       );
       openMore(0);
       menuItem('櫃台代刷到班')!.click();
       fixture.detectChanges();
-      expect(labels()[0]).toBe('沒到 1');
+      expect(text('missing-title')).toBe('沒到的 1 位，打給家長');
       expect(groups()[0]).toEqual(['14:00 數學', ['乙']]);
     });
 
-    it('都到了：分頁還在，沒到 0；副行說另外幾位的課還沒開始', async () => {
-      await setup({ ...daily, now: taipei('13:00'), arrived: [], onLeave: [] });
-      expect(labels()[0]).toBe('沒到 0');
-      expect(text('roster-line-sub')).toBe('另外 6 位的課還沒開始，開始後還沒掃碼的會出現在這裡');
+    it('都到了：入口還在，寫一行好消息和另外幾位的課還沒開始', async () => {
+      await open({ ...daily, now: taipei('13:00'), arrived: [], onLeave: [] });
+      expect(entries()).toHaveLength(3);
+      expect(q('missing-title')).toBeNull();
+      expect(text('roster-line')).toContain('現在沒有人沒到');
+      expect(text('roster-line')).toContain('另外 6 位的課還沒開始，開始後還沒掃碼的會出現在這裡');
     });
 
-    it('名冊：最上面寫該到與請假幾位；請假、異動各自一頁', async () => {
-      await setup({ ...daily, changes: [change()], changeTypeRows: { substitute: 2 } });
-      go('roster');
-      expect(selected()).toEqual(['roster']);
-      expect(text('roster-lead')).toBe('該到 5 位，請假 1 位');
-      expect(qa('roster-person')).toHaveLength(6);
-      expect(qa('call-row')).toHaveLength(0);
-      go('leaves');
-      expect(qa('leave-item')).toHaveLength(1);
-      expect(labels()[3]).toBe('異動 2');
-      go('changes');
-      expect(qa('change-item')).toHaveLength(1);
-    });
-
-    it('異動 0：點進去說今天沒有', async () => {
-      await setup(daily);
-      go('changes');
-      expect(text('phone-panel')).toContain('今天沒有課務異動');
-    });
-
-    it('隨堂點名：三頁，課表寫今天幾堂沒點名；缺兩堂的人只列一次、放較早那堂並寫另一堂', async () => {
-      await setup(perSession);
-      expect(labels()).toEqual(['課表 3 · 今天 1 堂沒點名', '請假 0', '異動 0']);
+    it('隨堂點名：沒有名冊，只有兩個入口；今天幾堂沒點名、缺席、課表直接在頁面上；缺兩堂只列一次', async () => {
+      await open(perSession);
+      expect(labels()).toEqual(['請假 0', '異動 0']);
+      expect(text('untaken-line')).toBe('今天 1 堂沒點名');
       expect(groups()).toEqual([
         ['13:00 甲班', ['小乙']],
         ['14:00 乙班', ['小甲']],
@@ -2325,53 +2460,311 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(qa('absent-also').map((n) => n.textContent?.trim())).toEqual([
         '另一堂也缺席：14:00 乙班',
       ]);
-      expect(q('absent-tab')).toBeNull();
       expect(text('absent-title')).toBe('點名缺席的 2 位，打給家長');
       expect(qa('spine-row')).toHaveLength(3);
     });
 
-    it('在看別頁時多一位沒到：寫「剛多 1 位」，點進去看過就沒有；第一次讀到的不算', async () => {
-      await setup(daily);
-      go('leaves');
-      expect(q('tab-new')).toBeNull();
-      reread({ arrived: [] });
-      expect(labels()[0]).toBe('沒到 3 剛多 1 位');
-      go('missing');
-      expect(q('tab-new')).toBeNull();
-      go('roster');
-      expect(q('tab-new')).toBeNull();
+    it('點入口開面板、寫進網址：名冊、請假、異動各自一份，標題帶數字', async () => {
+      await open({ ...daily, changes: [change()], changeTypeRows: { substitute: 2 } });
+      await go('roster');
+      expect(isOpen()).toBe(true);
+      expect(url()).toBe(`${URL_}?panel=roster`);
+      expect(dialog().querySelector('h2')!.textContent).toBe('名冊 6 位');
+      expect(text('roster-lead')).toBe('該到 5 位，請假 1 位');
+      expect(qa('roster-person')).toHaveLength(6);
+      await back();
+      await go('leaves');
+      expect(dialog().querySelectorAll('[data-testid="leave-item"]')).toHaveLength(1);
+      await back();
+      await go('changes');
+      expect(dialog().querySelectorAll('[data-testid="change-item"]')).toHaveLength(1);
+      await back();
+      expect(dialog().textContent!.trim()).toBe('');
     });
 
-    it('正在看沒到時多一位：不用提醒，換頁後也不會冒出來', async () => {
-      await setup(daily);
-      reread({ arrived: [] });
-      expect(q('tab-new')).toBeNull();
-      go('leaves');
-      expect(q('tab-new')).toBeNull();
+    it('異動 0：點進去說今天沒有', async () => {
+      await open(daily);
+      await go('changes');
+      expect(text('phone-panel')).toContain('今天沒有課務異動');
     });
 
-    it('隨堂點名看請假時多一位缺席：課表那頁寫「剛多 1 位缺席」', async () => {
-      await setup(perSession);
-      go('leaves');
+    // ① 面板蓋住名單時不算看過
+    it('①面板開著時多一位沒到：面板最下面寫「剛多 1 位沒到」，按了回到名單；看過就沒有', async () => {
+      await open(daily);
+      const scrolled = vi.fn();
+      q('phone-list')!.scrollIntoView = scrolled;
+      await go('leaves');
+      expect(q('panel-new')).toBeNull();
+      reread({ arrived: [] });
+      expect(isOpen()).toBe(true);
+      expect(text('panel-new')).toBe('剛多 1 位沒到 回去看');
+      // 在底部列、不在內容上面：不會把名單往下推
+      expect(q('panel-new')!.closest('.form-dialog__footer')).not.toBeNull();
+      q('panel-new')!.click();
+      await settle();
+      expect(isOpen()).toBe(false);
+      expect(url()).toBe(URL_);
+      expect(scrolled).toHaveBeenCalled();
+      await go('roster');
+      expect(q('panel-new')).toBeNull();
+    });
+
+    it('①名單看得到時多一位：不用提醒，之後開面板也不會冒出來', async () => {
+      await open(daily);
+      reread({ arrived: [] });
+      await go('leaves');
+      expect(q('panel-new')).toBeNull();
+    });
+
+    it('①隨堂點名開著請假時多一位缺席：寫「剛多 1 位缺席」；用 ✕ 關不會捲去名單', async () => {
+      await open(perSession);
+      const scrolled = vi.fn();
+      q('phone-list')!.scrollIntoView = scrolled;
+      await go('leaves');
       reread({ absent: [...perSession.absent!, absentee('z', '小丙', ['14:00', '乙班'])] });
-      expect(labels()[0]).toBe('課表 3 剛多 1 位缺席');
+      expect(text('panel-new')).toBe('剛多 1 位缺席 回去看');
+      closeButton().click();
+      await settle();
+      expect(scrolled).not.toHaveBeenCalled();
     });
 
-    it('讀不到：數字寫「－」，點進去可以重試；別頁照常', async () => {
-      await setup({ ...daily, leaves: 'fail', changes: 'fail' });
-      expect(labels().slice(2)).toEqual(['請假 －沒有讀到', '異動 －沒有讀到']);
-      go('leaves');
-      expect(text('phone-panel')).toContain('沒有讀到今天的請假');
-      go('missing');
+    it('①直接用網址開面板：第一次讀到的那批不算「剛多」', async () => {
+      await open(daily, `${URL_}?panel=leaves`);
+      expect(isOpen()).toBe(true);
+      expect(q('panel-new')).toBeNull();
+      reread({ arrived: [] });
+      expect(text('panel-new')).toBe('剛多 1 位沒到 回去看');
+    });
+
+    // ② 返回鍵先關面板
+    it.each([
+      ['返回鍵', () => TestBed.inject(Location).back()],
+      ['✕', () => closeButton().click()],
+      ['✕ 連按兩下', () => (closeButton().click(), closeButton().click())],
+      ['Esc', () => dialog().dispatchEvent(new Event('cancel', { cancelable: true }))],
+    ])('②從入口打開後用%s關：回到儀表板，不多退一頁；再返回才離開', async (_name, close) => {
+      await open(daily, '/before');
+      await visit(URL_);
+      component = fixture.debugElement.query(By.directive(DashboardComponent)).componentInstance;
+      await go('roster');
+      close();
+      await settle();
+      await settle();
+      expect(isOpen()).toBe(false);
+      expect(url()).toBe(URL_);
+      await back();
+      expect(url()).toBe('/before');
+    });
+
+    // 真的瀏覽器退一步是晚一拍才發生的：這段空檔再按，不能再退一次（會離開儀表板）
+    it('②退一步還沒發生時又按 ✕、又按 Esc：只退一次', async () => {
+      await open(daily, '/before');
+      await visit(URL_);
+      component = fixture.debugElement.query(By.directive(DashboardComponent)).componentInstance;
+      await go('roster');
+      const location = TestBed.inject(Location);
+      const real = location.back.bind(location);
+      const spy = vi.spyOn(location, 'back').mockImplementation(() => void setTimeout(real));
+      closeButton().click();
+      closeButton().click();
+      dialog().dispatchEvent(new Event('cancel', { cancelable: true }));
+      expect(spy).toHaveBeenCalledTimes(1);
+      await settle();
+      await settle();
+      expect([isOpen(), url()]).toEqual([false, URL_]);
+    });
+
+    it('②Esc 不讓瀏覽器自己關（自己關的話網址會留著面板）', async () => {
+      await open(daily);
+      await go('roster');
+      const esc = new Event('cancel', { cancelable: true });
+      dialog().dispatchEvent(esc);
+      expect(esc.defaultPrevented).toBe(true);
+    });
+
+    it('②瀏覽器硬是自己關了（連按 Esc 攔不住）：網址的參數補拿掉', async () => {
+      await open(daily);
+      await go('roster');
+      dialog().close();
+      await settle();
+      expect(url()).toBe(URL_);
+      expect(isOpen()).toBe(false);
+    });
+
+    it('②直接用網址開的面板，關掉是原地拿掉參數：再返回不會又打開', async () => {
+      await open(daily, '/before');
+      await visit(`${URL_}?panel=roster`);
+      expect(isOpen()).toBe(true);
+      closeButton().click();
+      await settle();
+      expect(url()).toBe(URL_);
+      await back();
+      expect(url()).toBe('/before');
+    });
+
+    it.each([
+      ['不認得的值', daily, 'nope'],
+      ['隨堂點名沒有名冊', perSession, 'roster'],
+      ['今天沒課', { sessions: [] } as Options, 'leaves'],
+    ])('②網址上的面板這裡沒有（%s）：當作沒有，參數拿掉', async (_name, o, key) => {
+      await open(o, `${URL_}?panel=${key}`);
+      expect(isOpen()).toBe(false);
+      expect(url()).toBe(URL_);
+    });
+
+    it('②還在讀：先不動網址，讀到了才開', async () => {
+      await setup({ ...daily, workbench: 'pending', url: `${URL_}?panel=leaves` });
+      expect(isOpen()).toBe(false);
+      expect(url()).toBe(`${URL_}?panel=leaves`);
+    });
+
+    // ③ 離開再返回
+    it('③在名冊點學生離開再返回：名冊還開著、停在原本捲到的地方', async () => {
+      await open(daily);
+      await go('roster');
+      const dialog_ = dialog();
+      dialog_.scrollTop = 420;
+      dialog().dispatchEvent(new Event('scroll'));
+      qa('roster-person')[0]!.querySelector('a')!.click();
+      await settle();
+      component.onTabPause();
+      expect(url()).toContain('/admin/students/');
+      expect(q('phone-panel')).toBeNull();
+      dialog_.scrollTop = 0;
+      await back();
+      component.onTabResume();
+      await settle();
+      expect(url()).toBe(`${URL_}?panel=roster`);
+      expect(fixture.debugElement.query(By.directive(DashboardComponent)).componentInstance).toBe(
+        component,
+      );
+      expect(isOpen()).toBe(true);
+      expect(qa('roster-person')).toHaveLength(6);
+      expect(dialog().scrollTop).toBe(420);
+      // 還是從入口開的那筆：關掉退回儀表板，不是退回學生頁
+      closeButton().click();
+      await settle();
+      expect(url()).toBe(URL_);
+    });
+
+    it('③離開再回來重新打開（原生面板離開文件就不在最上層了）', async () => {
+      await open(daily);
+      await go('roster');
+      const shown = vi.spyOn(HTMLDialogElement.prototype, 'showModal');
+      await visit('/admin/students/a');
+      component.onTabPause();
+      await back();
+      component.onTabResume();
+      await settle();
+      expect(shown).toHaveBeenCalledTimes(1);
+      shown.mockRestore();
+    });
+
+    it('③離開後按底部列回來（網址沒有面板）：面板不在，名單看得到', async () => {
+      await open(daily);
+      await go('roster');
+      await visit('/admin/students/a');
+      component.onTabPause();
+      // 同殼：一接回就呼叫 onTabResume，早於畫面更新
+      const sub = TestBed.inject(Router).events.subscribe((e) => {
+        if (e instanceof NavigationEnd) component.onTabResume();
+      });
+      await visit(URL_);
+      sub.unsubscribe();
+      expect([isOpen(), url()]).toEqual([false, URL_]);
+      expect(dialog().textContent!.trim()).toBe('');
+      await go('leaves');
+      expect(isOpen()).toBe(true);
+    });
+
+    // ④ 自動更新
+    it('④自動更新：面板不關、不重開、不回頂端', async () => {
+      await open(daily);
+      await go('roster');
+      dialog().scrollTop = 300;
+      const shown = vi.spyOn(HTMLDialogElement.prototype, 'showModal');
+      reread({ arrived: [] });
+      await settle();
+      expect(isOpen()).toBe(true);
+      expect(dialog().scrollTop).toBe(300);
+      expect(shown).not.toHaveBeenCalled();
+      shown.mockRestore();
+    });
+
+    it('④正在確認「取消到班」：那一列不消失、不換人；按「不要」才換成新的', async () => {
+      await open(daily);
+      await go('roster');
+      const names = () => qa('roster-person').map((p) => p.querySelector('a')!.textContent!.trim());
+      const before = names();
+      q('cancel-arrival')!.click();
+      fixture.detectChanges();
+      expect(text('cancel-arrival-confirm')).toContain('取消 丙');
+      reread({
+        expected: [missing('n', '新來的', at('13:00', '國文')), ...daily.expected!.slice(3)],
+        arrived: [],
+      });
+      expect(names()).toEqual(before);
+      expect(text('cancel-arrival-confirm')).toContain('取消 丙');
       reread('fail');
-      expect(labels().slice(0, 2)).toEqual(['沒到 －沒有讀到', '名冊 －沒有讀到']);
+      expect(names()).toEqual(before);
+      q('cancel-arrival-no')!.click();
+      fixture.detectChanges();
+      expect(q('cancel-arrival-confirm')).toBeNull();
       expect(text('phone-panel')).toContain('沒有讀到今天的課');
-      workbenchMock.mockReturnValue(of({ ...emptyBoard, expected: daily.expected! }));
-      [...q('phone-panel')!.querySelectorAll('button')]
+    });
+
+    it('④確認到一半關掉面板：下次打開不會還停在確認、名冊是新的', async () => {
+      await open(daily);
+      await go('roster');
+      q('cancel-arrival')!.click();
+      fixture.detectChanges();
+      closeButton().click();
+      await settle();
+      reread({ arrived: [] });
+      await go('roster');
+      expect(q('cancel-arrival-confirm')).toBeNull();
+      expect(q('cancel-arrival')).toBeNull();
+    });
+
+    // ⑤ 關掉之後
+    it('⑤關面板：儀表板停在原本捲到的地方，焦點回到剛才點的入口', async () => {
+      await open(daily);
+      main.scrollTop = 260;
+      await go('leaves');
+      main.scrollTop = 0;
+      closeButton().click();
+      await settle();
+      expect(main.scrollTop).toBe(260);
+      expect((document.activeElement as HTMLElement).dataset['panel']).toBe('leaves');
+    });
+
+    // ⑥ 讀不到、讀取中
+    it('⑥讀不到：入口寫「－」，點進去可以重試；名單照常', async () => {
+      await open({ ...daily, leaves: 'fail', changes: 'fail' });
+      expect(labels()).toEqual(['名冊 6', '請假－沒有讀到', '異動－沒有讀到']);
+      expect(groups()).toHaveLength(2);
+      await go('leaves');
+      expect(text('phone-panel')).toContain('沒有讀到今天的請假');
+      leavesMock.mockReturnValue(page([leave()], 1));
+      [...dialog().querySelectorAll('button')]
         .find((b) => b.textContent!.includes('重試'))!
         .click();
       fixture.detectChanges();
-      expect(labels()[1]).toBe('名冊 6');
+      expect(labels()[1]).toBe('請假 1');
+      expect(isOpen()).toBe(true);
+    });
+
+    it('⑥讀到過之後今天的課讀不到：名冊寫「－」、頁面上給重試；重試成功就回來', async () => {
+      await open(daily);
+      reread('fail');
+      expect(labels()[0]).toBe('名冊－沒有讀到');
+      expect(text('phone-list')).toContain('沒有讀到今天的課');
+      workbenchMock.mockReturnValue(of({ ...emptyBoard, expected: daily.expected! }));
+      [...q('phone-list')!.querySelectorAll('button')]
+        .find((b) => b.textContent!.includes('重試'))!
+        .click();
+      fixture.detectChanges();
+      expect(labels()[0]).toBe('名冊 6');
     });
     const emptyBoard: WorkbenchToday = {
       date: TODAY,
@@ -2385,84 +2778,54 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       noCardDays: [],
     } as unknown as WorkbenchToday;
 
-    it('第一次就讀不到（不知道是哪種點名）、沒課、整天停課：不放分頁，照現在的畫面', async () => {
+    it('⑥讀取中：入口先在，數字先留位子', async () => {
+      await open({ ...daily, changes: 'pending' });
+      expect(entries()).toHaveLength(3);
+      expect(entries()[2]!.querySelector('[aria-label="載入中"]')).not.toBeNull();
+    });
+
+    it('換分校、隔天、換了點名方式：面板關掉、參數拿掉', async () => {
+      await open(daily);
+      await go('leaves');
+      campuses.set([
+        { id: 'campus-a', name: '文山' },
+        { id: 'campus-b', name: '景美' },
+      ]);
+      TestBed.inject(CampusContextService).select('campus-b');
+      await settle();
+      await settle();
+      expect([isOpen(), url()]).toEqual([false, URL_]);
+      await go('leaves');
+      nowMs.set(taipei('09:00', '2026-12-04'));
+      await settle();
+      await settle();
+      expect([isOpen(), url()]).toEqual([false, URL_]);
+      await go('leaves');
+      reread({ mode: 'per_session' });
+      await settle();
+      expect([isOpen(), url()]).toEqual([false, URL_]);
+    });
+
+    it('第一次就讀不到（不知道是哪種點名）、沒課、整天停課：不放入口，照現在的畫面', async () => {
       await setup({ workbench: 'fail' });
-      expect(tabs()).toHaveLength(0);
+      expect(entries()).toHaveLength(0);
       expect(q('main-failed')).not.toBeNull();
       expect(q('coll-leaves')).not.toBeNull();
       TestBed.resetTestingModule();
       await setup({ sessions: [] });
-      expect(tabs()).toHaveLength(0);
+      expect(entries()).toHaveLength(0);
       expect(q('quiet-day')).not.toBeNull();
       expect(q('coll-leaves')).not.toBeNull();
       TestBed.resetTestingModule();
       await setup({ sessions: [session({ status: 'cancelled' })] });
-      expect(tabs()).toHaveLength(0);
+      expect(entries()).toHaveLength(0);
       expect(q('cancelled-today')).not.toBeNull();
     });
 
-    it('還在讀：只有骨架，不先畫摺疊列再換成分頁', async () => {
+    it('還在讀：只有骨架，不先畫摺疊列再換成入口', async () => {
       await setup({ workbench: 'pending' });
-      expect(tabs()).toHaveLength(0);
+      expect(entries()).toHaveLength(0);
       expect(q('coll-leaves')).toBeNull();
-    });
-
-    it('離開再回來停在原本那頁；隔天回第一頁', async () => {
-      await setup(daily);
-      go('leaves');
-      component.onTabPause();
-      component.onTabResume();
-      fixture.detectChanges();
-      expect(selected()).toEqual(['leaves']);
-      tick(taipei('09:00', '2026-12-04'));
-      expect(selected()).toEqual(['missing']);
-    });
-
-    it('左右、Home、End 換頁，焦點跟著走；只有選中的進 Tab 順序', async () => {
-      await setup(daily);
-      document.body.append(el());
-      const press = (key: string) => {
-        (tabs().find((t) => t.tabIndex === 0) as HTMLElement).dispatchEvent(
-          new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
-        );
-        fixture.detectChanges();
-        return selected()[0];
-      };
-      expect(press('ArrowLeft')).toBe('changes');
-      expect(press('ArrowRight')).toBe('missing');
-      expect(press('End')).toBe('changes');
-      expect((document.activeElement as HTMLElement).dataset['tab']).toBe('changes');
-      expect(press('Home')).toBe('missing');
-      expect(tabs().map((t) => t.tabIndex)).toEqual([0, -1, -1, -1]);
-    });
-
-    it('捲動：第一次看的頁從開頭看起、切回來回到原本捲到的地方；分頁列還沒黏住就不動', async () => {
-      await setup(daily);
-      // 分頁列黏住＝捲過 300；jsdom 沒有版面，捲動區與外框的位置用算的
-      const main = document.createElement('main');
-      document.body.append(main);
-      main.append(el());
-      const outer = q('phone-tabs')!;
-      main.getBoundingClientRect = () => ({ top: 48 }) as DOMRect;
-      outer.getBoundingClientRect = () => ({ top: 48 + 300 - main.scrollTop }) as DOMRect;
-      const goAnd = async (key: string) => {
-        go(key);
-        await fixture.whenStable();
-        return main.scrollTop;
-      };
-      Object.defineProperty(main, 'clientHeight', { value: 700 });
-      main.scrollTop = 120;
-      expect(await goAnd('roster')).toBe(120);
-      expect(q('phone-panel')!.style.minHeight).toBe('');
-      main.scrollTop = 900;
-      expect(await goAnd('missing')).toBe(300);
-      // 黏住時換頁：短的頁也撐滿，分頁列才留在原位
-      expect(q('phone-panel')!.style.minHeight).toBe('700px');
-      expect(await goAnd('roster')).toBe(900);
-      component.onTabPause();
-      main.scrollTop = 0;
-      expect(await goAnd('missing')).toBe(0);
-      main.remove();
     });
   });
 });

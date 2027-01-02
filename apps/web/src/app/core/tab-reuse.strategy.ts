@@ -25,8 +25,9 @@ export function fullPath(route: ActivatedRouteSnapshot): string {
   return '/' + route.pathFromRoot.flatMap((r) => r.url.map((u) => u.path)).join('/');
 }
 
+/** `panel` 不算深連結（#3670）：儀表板開著的面板寫在網址上，頁面用 `input()` 讀，接回同一個 instance 才留得住捲動位置 */
 function hasQuery(route: ActivatedRouteSnapshot): boolean {
-  return Object.keys(route.queryParams ?? {}).length > 0;
+  return Object.keys(route.queryParams ?? {}).some((k) => k !== 'panel');
 }
 
 /** 頁面類別有沒有實作 `onTabResume`（opt-in） */
@@ -54,7 +55,7 @@ interface HandleInternal {
  * 沒實作 `onTabResume` 的頁不保留（每次重建，跟以前一樣），跟手預覽顯示骨架卡。
  *
  * - key＝角色＋完整路徑，不含 query
- * - **進來的網址帶 query**（儀表板的 `?due=overdue`、課表 `?day=`／focus 深連結）：銷毀快取、重建——
+ * - **進來的網址帶 query**（只有 `panel` 不算，見 `hasQuery`；儀表板的 `?due=overdue`、課表 `?day=`／focus 深連結）：銷毀快取、重建——
  *   這幾頁都在建構時讀 `snapshot.queryParams`，接回舊 instance 會吃不到深連結
  * - 登出、換角色（使用者＋角色變了）：下一次 router 問到時全部銷毀。不用 effect 盯——
  *   Router 建構時就要這個 strategy，而 AuthService 又注入 Router，提早 inject 會循環，所以都在呼叫當下才取

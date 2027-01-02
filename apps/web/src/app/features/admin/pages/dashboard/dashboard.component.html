@@ -92,10 +92,79 @@
     }
   </dialog>
 
+  <!-- 名冊、請假、異動的面板（#3670）：樣子同上面的登記請假（手機全高 sheet）；開關跟著網址的 `?panel=` -->
+  <dialog
+    #panelDialog
+    class="overlay-motion overlay-motion--from-bottom-narrow inset-x-0 top-[calc(var(--top-chrome)+60px)] bottom-0 m-0 h-auto w-full max-wide:max-h-none max-w-none overscroll-contain border-0 border-t border-solid border-zinc-200 bg-(--sheet-bg) p-0 text-zinc-900 outline-none backdrop:bg-[rgb(26_22_20/40%)]"
+    data-testid="phone-panel"
+    [attr.aria-label]="panelTitle()"
+    (cancel)="$event.preventDefault(); closePanel()"
+    (close)="panelClosed()"
+    (scroll)="onPanelScroll($event)"
+  >
+    @if (shownPanel(); as key) {
+      <app-dialog-frame
+        class="h-full [&_.dialog-frame]:flex [&_.dialog-frame]:min-h-full [&_.dialog-frame]:flex-col [&_.dialog-frame\_\_body]:block [&_.dialog-frame\_\_body]:flex-1 [&_.dialog-header-inline]:sticky [&_.dialog-header-inline]:top-0 [&_.dialog-header-inline]:z-[2] [&_.dialog-header-inline]:bg-(--sheet-bg)"
+        [title]="panelTitle()"
+        (closed)="closePanel()"
+      >
+        @switch (key) {
+          @case ('roster') {
+            @if (rosterFailed()) {
+              <app-load-failed
+                compact
+                description="沒有讀到今天的課，可能是連線問題"
+                (retry)="retryWorkbench()"
+              />
+            } @else if (rosterShown().length > 0) {
+              <p
+                class="m-0 text-base font-semibold text-zinc-900 tabular-nums"
+                data-testid="roster-lead"
+              >
+                {{ rosterLead() }}
+              </p>
+              <ng-container [ngTemplateOutlet]="rosterBody" />
+            } @else {
+              <p class="m-0 py-4 text-md text-zinc-700">{{ emptyRosterText() }}</p>
+            }
+          }
+          @case ('leaves') {
+            <ng-container [ngTemplateOutlet]="leavesBody" />
+          }
+          @case ('changes') {
+            <ng-container [ngTemplateOutlet]="changesBody" />
+          }
+        }
+        <!-- 放在最下面、蓋在名冊上：從上面插進來會把整張名冊往下推，手指點到別人的〔取消到班〕 -->
+        @if (newCount() > 0) {
+          <button
+            dialogFoot
+            type="button"
+            class="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-md border border-solid border-error-200 bg-error-50 px-4 text-left text-base font-semibold text-error-700 [font-family:inherit]"
+            data-testid="panel-new"
+            (click)="closePanel({ toList: true })"
+          >
+            剛多 {{ newCount() }} 位{{ isDaily() ? '沒到' : '缺席' }}
+            <span class="flex items-center gap-1.5 whitespace-nowrap"
+              >回去看 <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i
+            ></span>
+          </button>
+        }
+      </app-dialog-frame>
+      <p class="sr-only" role="status">
+        {{ newCount() > 0 ? '剛多 ' + newCount() + ' 位' + (isDaily() ? '沒到' : '缺席') : '' }}
+      </p>
+    }
+  </dialog>
+
   <div appHeightFollow>
     <div class="flex flex-col gap-10 wide:gap-12">
       <!-- C 待處理：看得到的項目是 0 個就整區不畫；全部讀到 0 畫「沒有待處理的事」（#3073） -->
-      @if (todoRows().length > 0) {
+      @if (!isWide()) {
+        @if (todoRows().length > 0) {
+          <ng-container [ngTemplateOutlet]="todoPhone" />
+        }
+      } @else if (todoRows().length > 0) {
         <section aria-labelledby="dashboard-todo-title" data-testid="todo">
           <h2 id="dashboard-todo-title" class="m-0 mb-2 text-md font-semibold text-zinc-600">
             待處理
@@ -125,9 +194,8 @@
               </div>
             }
           } @else {
-            <!-- 手機：開帳提醒折進最後一列「其他」（#3154 盤點表：開帳在手機上砍了，提醒了也做不了）；桌機照列 -->
             <ul class="m-0 list-none border-t border-zinc-900 p-0">
-              @for (row of todoShown(); track row.id ?? row.key) {
+              @for (row of todoListed(); track row.id ?? row.key) {
                 <li>
                   <ng-container
                     [ngTemplateOutlet]="todoRow"
@@ -135,104 +203,7 @@
                   />
                 </li>
               }
-              @if (todoFolded().length > 0) {
-                <li>
-                  <details class="group" data-testid="todo-other">
-                    <summary
-                      class="flex min-h-11 cursor-pointer list-none items-center gap-4 border-b border-surface-border py-4 text-zinc-900 [&::-webkit-details-marker]:hidden"
-                    >
-                      <span class="min-w-0 flex-auto text-lg font-semibold">其他</span>
-                      <span class="ml-auto flex items-center gap-1.5 text-md text-zinc-600">
-                        {{ todoFolded().length }} 項
-                        <i
-                          class="pi pi-chevron-down text-sm transition-transform group-open:rotate-180"
-                          aria-hidden="true"
-                        ></i>
-                      </span>
-                    </summary>
-                    <ul class="m-0 list-none p-0">
-                      @for (row of todoFolded(); track row.id ?? row.key) {
-                        <li>
-                          <ng-container
-                            [ngTemplateOutlet]="todoRow"
-                            [ngTemplateOutletContext]="{ $implicit: row }"
-                          />
-                        </li>
-                      }
-                    </ul>
-                  </details>
-                </li>
-              }
             </ul>
-            <ng-template #todoRow let-row>
-              @if (row.value === 'error') {
-                <div class="border-b border-surface-border" data-testid="todo-failed">
-                  <app-load-failed
-                    compact
-                    [description]="'沒有讀到「' + row.label + '」的數字，可能是連線問題'"
-                    (retry)="retryTodo(row.key)"
-                  />
-                </div>
-              } @else if (row.bare && row.value === null) {
-                <!-- 一句話列讀取中：同高佔位，晚到原地換字、不插列（render-once） -->
-                <div
-                  class="flex min-h-11 items-center gap-4 border-b border-surface-border py-4"
-                  data-testid="todo-row-pending"
-                >
-                  <span class="block min-w-0 flex-1 text-lg font-semibold">
-                    <span
-                      class="p-skeleton inline-block h-[1em] w-[16em] max-w-full rounded-sm align-middle"
-                      aria-hidden="true"
-                    ></span>
-                    <span class="sr-only">載入中</span>
-                  </span>
-                </div>
-              } @else {
-                <!-- #3073：窄版 flex-wrap —— 放得下動作詞就留在同一行右側，標題（長期名）放不下才掉到副行下方靠右（ml-auto）；桌機不換行 -->
-                <a
-                  class="flex min-h-11 flex-wrap items-center gap-x-4 gap-y-1 border-b border-surface-border py-4 text-zinc-900 no-underline hover:[&_[data-label]]:underline hover:[&_[data-label]]:underline-offset-4 wide:flex-nowrap"
-                  data-testid="todo-row"
-                  [routerLink]="row.routerLink"
-                  [queryParams]="row.queryParams ?? {}"
-                >
-                  @if (!row.bare) {
-                    <span class="flex items-baseline gap-1.5">
-                      <span
-                        class="min-w-[2ch] text-xl leading-none font-bold tracking-[-0.03em] tabular-nums wide:text-2xl"
-                        data-testid="todo-value"
-                      >
-                        @if (row.value === null) {
-                          <span
-                            class="p-skeleton inline-block h-[1em] w-[2ch] rounded-sm align-middle"
-                            data-testid="value-skeleton"
-                            aria-hidden="true"
-                          ></span>
-                          <span class="sr-only">載入中</span>
-                        } @else {
-                          <span [appValueArrive]="row.value">{{ row.value }}</span>
-                        }
-                      </span>
-                      <span class="text-md text-zinc-700">{{ row.unit }}</span>
-                    </span>
-                  }
-                  <span class="min-w-0 flex-auto">
-                    <span class="block text-lg font-semibold" data-label>{{ row.label }}</span>
-                    @if (row.sub) {
-                      <span class="block text-md text-zinc-600" data-testid="todo-sub">{{
-                        row.sub
-                      }}</span>
-                    }
-                  </span>
-                  <span
-                    class="ml-auto flex items-center gap-1.5 text-md font-semibold whitespace-nowrap"
-                    data-testid="todo-action"
-                  >
-                    {{ row.action }}
-                    <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
-                  </span>
-                </a>
-              }
-            </ng-template>
             @if (todoTail(); as tail) {
               <p class="m-0 pt-3 text-md text-zinc-600" data-testid="todo-tail">{{ tail }}</p>
             }
@@ -241,8 +212,8 @@
       }
 
       <!-- D 主段 -->
-      @if (phoneTabs().length > 0) {
-        <!-- 手機：主段在下面的分頁裡（#3599） -->
+      @if (phoneMain()) {
+        <!-- 手機：主段在下面，跟三個入口一起（#3670） -->
       } @else if (workbenchFailed()) {
         <section aria-label="今天的課" data-testid="main-failed">
           <app-load-failed
@@ -462,96 +433,116 @@
     </div>
   </div>
 
-  @if (phoneTabs().length > 0) {
+  @if (phoneMain(); as main) {
     <!--
-      手機分頁（#3599，擁有者 12-30）：主段、名冊、請假、異動一排帶數字的分頁，黏在頂欄下。只能點：左右滑是切底部列的頁（#3189）。
-      兩顆一組：一排放不下（小手機、字放大、多了「剛多 N 位」）就整組換到第二排，不會變成 3＋1
+      手機（#3670，擁有者 12-30「我比較喜歡丙」）：沒到的人直接列在頁面上；名冊、請假、異動是一排等寬的入口，點開成面板。
+      入口任何情況都是一排：放不下時先擠掉箭頭、再擠掉數字（內層只留一行高，換到第二行的看不到；讀屏照念）
     -->
-    <div class="-mt-4" data-testid="phone-tabs">
-      <div
-        #phoneTabList
-        role="tablist"
-        aria-label="今天的狀況"
-        class="sticky top-0 z-[5] -mx-4 flex flex-wrap border-b border-zinc-200 bg-white px-2"
-      >
-        @for (pair of phoneTabPairs(); track $index) {
-          <div role="presentation" class="flex flex-[1_1_auto] max-[359px]:basis-full">
-            @for (tab of pair; track tab.key) {
-              <button
-                type="button"
-                role="tab"
-                class="-mb-px inline-flex min-h-[44px] min-w-[72px] flex-[1_1_auto] cursor-pointer flex-wrap items-center justify-center gap-x-1.5 border-0 border-b-3 border-solid bg-transparent px-1.5 text-base focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-500"
-                [class]="
-                  tab.key === phoneTab()
-                    ? 'border-accent-600 font-bold text-accent-600'
-                    : 'border-transparent text-zinc-700'
-                "
-                [id]="'dashboard-tab-' + tab.key"
-                [attr.data-tab]="tab.key"
-                [attr.aria-selected]="tab.key === phoneTab()"
-                aria-controls="dashboard-tab-panel"
-                [attr.tabindex]="tab.key === phoneTab() ? 0 : -1"
-                (click)="pickPhoneTab(tab.key)"
-                (keydown)="phoneTabKey($event)"
-              >
-                <span
-                  >{{ tab.label }}
-                  @if (tab.count === null) {
-                    <span
-                      class="skeleton inline-block h-[0.8em] w-[1ch] rounded-sm align-middle"
-                      aria-label="載入中"
-                    ></span>
-                  } @else if (tab.count === 'error') {
-                    <span aria-hidden="true">－</span><span class="sr-only">沒有讀到</span>
-                  } @else {
-                    <span class="font-semibold tabular-nums">{{ tab.count }}</span>
-                  }
-                </span>
-                &ngsp;
-                @if (tab.isNew; as text) {
+    <div class="-mt-4" data-testid="phone-main">
+      <div class="flex gap-2" role="group" aria-label="今天的名冊、請假與異動">
+        @for (e of phoneEntries(); track e.key) {
+          <button
+            type="button"
+            class="flex min-h-11 min-w-0 flex-[1_1_0] cursor-pointer items-center rounded-md border border-solid border-zinc-300 bg-white px-1 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-400 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500"
+            aria-haspopup="dialog"
+            [attr.data-panel]="e.key"
+            (click)="openPanel(e.key)"
+          >
+            <span
+              class="flex h-[1lh] w-full flex-wrap items-center justify-center gap-x-1 overflow-hidden"
+            >
+              <span class="font-semibold whitespace-nowrap">{{ e.label }}</span>
+              <span class="min-w-[1ch] text-md whitespace-nowrap text-zinc-600 tabular-nums">
+                @if (e.count === null) {
                   <span
-                    class="rounded-sm bg-error-700 px-1.5 py-px text-xs font-bold text-white"
-                    data-testid="tab-new"
-                    >{{ text }}</span
-                  >
-                } @else if (tab.note) {
-                  <span class="text-sm font-semibold text-zinc-900" data-testid="tab-note"
-                    >· {{ tab.note }}</span
-                  >
+                    class="skeleton inline-block h-[0.8em] w-[1ch] rounded-sm align-middle"
+                    aria-label="載入中"
+                  ></span>
+                } @else if (e.count === 'error') {
+                  <span aria-hidden="true">－</span><span class="sr-only">沒有讀到</span>
+                } @else {
+                  {{ e.count }}
                 }
-              </button>
-            }
-          </div>
+              </span>
+              <i class="pi pi-chevron-right text-xs text-zinc-600" aria-hidden="true"></i>
+            </span>
+          </button>
         }
       </div>
-      <div
-        id="dashboard-tab-panel"
-        role="tabpanel"
-        class="flex flex-col pt-4"
-        [style.min-height.px]="panelMin()"
-        [attr.aria-labelledby]="'dashboard-tab-' + phoneTab()"
-        data-testid="phone-panel"
-      >
-        @if (phoneTab() !== 'leaves' && phoneTab() !== 'changes' && workbenchFailed()) {
+      <div #phoneList class="flex scroll-mt-4 flex-col pt-5" data-testid="phone-list">
+        @if (workbenchFailed()) {
           <app-load-failed
             compact
             description="沒有讀到今天的課，可能是連線問題"
             (retry)="retryWorkbench()"
           />
-        } @else {
-          @switch (phoneTab()) {
-            @case ('missing') {
-              @if (missingRows().length > 0) {
-                <p class="m-0 text-base text-zinc-700" data-testid="missing-lead">
-                  {{
-                    unsettledCount() > 0
-                      ? '上課了還沒掃碼的學生，先打給家長。'
-                      : '該到沒到的都處理好了。'
-                  }}
-                  @if (notYetCount() > 0) {
-                    <br />另外 {{ notYetCount() }} 位的課還沒開始。
-                  }
+        } @else if (main === 'missing') {
+          @if (missingRows().length > 0) {
+            @if (unsettledCount() > 0) {
+              <h2
+                class="m-0 pb-1 text-xl leading-tight font-bold text-zinc-900"
+                data-testid="missing-title"
+              >
+                沒到的 {{ unsettledCount() }} 位，打給家長
+              </h2>
+            }
+            <p class="m-0 text-base text-zinc-700" data-testid="missing-lead">
+              {{
+                unsettledCount() > 0
+                  ? '上課了還沒掃碼的學生，先打給家長。'
+                  : '該到沒到的都處理好了。'
+              }}
+              @if (notYetCount() > 0) {
+                <br />另外 {{ notYetCount() }} 位的課還沒開始。
+              }
+            </p>
+            @if (boardError(); as message) {
+              <p class="m-0 pt-4 text-md font-semibold text-error-700" data-testid="board-error">
+                {{ message }}
+              </p>
+            }
+            @for (group of missingGroups(); track group.key) {
+              <section [attr.aria-label]="group.label" data-testid="session-group">
+                <h2 class="m-0 mt-5 text-base font-bold text-zinc-900 tabular-nums">
+                  {{ group.label }}
+                </h2>
+                @for (item of group.items; track item.row.student.studentId) {
+                  <ng-container
+                    [ngTemplateOutlet]="callRow"
+                    [ngTemplateOutletContext]="{ $implicit: item.row, showWhen: false }"
+                  />
+                }
+              </section>
+            }
+          } @else if (phoneRosterLine(); as line) {
+            <!-- 好消息一行，不放插圖（擁有者 12-30）：名單位置留給有事的時候 -->
+            <section aria-labelledby="dashboard-phone-title" data-testid="roster-line">
+              <h2
+                id="dashboard-phone-title"
+                class="m-0 flex items-center gap-2 text-xl leading-tight font-bold text-zinc-900"
+              >
+                <i class="pi pi-check text-md text-success-700" aria-hidden="true"></i
+                >{{ line.title }}
+              </h2>
+              @if (line.sub) {
+                <p class="m-0 mt-1 text-md text-zinc-700" data-testid="roster-line-sub">
+                  {{ line.sub }}
                 </p>
+              }
+            </section>
+          } @else {
+            <p class="m-0 py-4 text-md text-zinc-700">{{ emptyRosterText() }}</p>
+          }
+        } @else {
+          @if (untakenLine(); as line) {
+            <p class="m-0 pb-3 text-md font-semibold text-zinc-900" data-testid="untaken-line">
+              {{ line }}
+            </p>
+          }
+          <div class="flex flex-col gap-9">
+            @if (absentRows().length > 0) {
+              <section aria-labelledby="dashboard-absent-title" data-testid="absent-today">
+                <ng-container [ngTemplateOutlet]="absentHead" />
                 @if (boardError(); as message) {
                   <p
                     class="m-0 pt-4 text-md font-semibold text-error-700"
@@ -560,83 +551,27 @@
                     {{ message }}
                   </p>
                 }
-                @for (group of missingGroups(); track group.key) {
+                @for (group of absentGroups(); track group.key) {
                   <section [attr.aria-label]="group.label" data-testid="session-group">
-                    <h2 class="m-0 mt-5 text-base font-bold text-zinc-900 tabular-nums">
+                    <h3 class="m-0 mt-5 text-base font-bold text-zinc-900 tabular-nums">
                       {{ group.label }}
-                    </h2>
+                    </h3>
                     @for (item of group.items; track item.row.student.studentId) {
                       <ng-container
-                        [ngTemplateOutlet]="callRow"
-                        [ngTemplateOutletContext]="{ $implicit: item.row, showWhen: false }"
+                        [ngTemplateOutlet]="absentRow"
+                        [ngTemplateOutletContext]="{
+                          $implicit: item.row,
+                          showWhen: false,
+                          also: item.also,
+                        }"
                       />
                     }
                   </section>
                 }
-              } @else if (phoneRosterLine(); as line) {
-                <ng-container
-                  [ngTemplateOutlet]="rosterLineBlock"
-                  [ngTemplateOutletContext]="{ $implicit: line }"
-                />
-              } @else {
-                <p class="m-0 py-4 text-md text-zinc-700">{{ emptyRosterText() }}</p>
-              }
+              </section>
             }
-            @case ('roster') {
-              @if (rosterChapters().length > 0) {
-                <p
-                  class="m-0 text-base font-semibold text-zinc-900 tabular-nums"
-                  data-testid="roster-lead"
-                >
-                  {{ rosterLead() }}
-                </p>
-                <ng-container [ngTemplateOutlet]="rosterBody" />
-              } @else {
-                <p class="m-0 py-4 text-md text-zinc-700">{{ emptyRosterText() }}</p>
-              }
-            }
-            @case ('schedule') {
-              <div class="flex flex-col gap-9">
-                @if (absentRows().length > 0) {
-                  <section aria-labelledby="dashboard-absent-title" data-testid="absent-today">
-                    <ng-container [ngTemplateOutlet]="absentHead" />
-                    @if (boardError(); as message) {
-                      <p
-                        class="m-0 pt-4 text-md font-semibold text-error-700"
-                        data-testid="board-error"
-                      >
-                        {{ message }}
-                      </p>
-                    }
-                    @for (group of absentGroups(); track group.key) {
-                      <section [attr.aria-label]="group.label" data-testid="session-group">
-                        <h3 class="m-0 mt-5 text-base font-bold text-zinc-900 tabular-nums">
-                          {{ group.label }}
-                        </h3>
-                        @for (item of group.items; track item.row.student.studentId) {
-                          <ng-container
-                            [ngTemplateOutlet]="absentRow"
-                            [ngTemplateOutletContext]="{
-                              $implicit: item.row,
-                              showWhen: false,
-                              also: item.also,
-                            }"
-                          />
-                        }
-                      </section>
-                    }
-                  </section>
-                }
-                <ng-container [ngTemplateOutlet]="schedule" />
-              </div>
-            }
-            @case ('leaves') {
-              <ng-container [ngTemplateOutlet]="leavesBody" />
-            }
-            @case ('changes') {
-              <ng-container [ngTemplateOutlet]="changesBody" />
-            }
-          }
+            <ng-container [ngTemplateOutlet]="schedule" />
+          </div>
         }
       </div>
     </div>
@@ -1069,7 +1004,7 @@
 
 <ng-template #rosterBody>
   <div>
-    @for (chapter of rosterChapters(); track chapter.time) {
+    @for (chapter of rosterShown(); track chapter.time) {
       @if (chapter.nowBefore) {
         <ng-container [ngTemplateOutlet]="nowLine" />
       }
@@ -1283,4 +1218,158 @@
     >
     <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
   </a>
+</ng-template>
+
+<!-- 待處理的一列：桌機的清單、手機展開後與讀不到的都用這份 -->
+<ng-template #todoRow let-row>
+  @if (row.value === 'error') {
+    <div class="border-b border-surface-border" data-testid="todo-failed">
+      <app-load-failed
+        compact
+        [description]="'沒有讀到「' + row.label + '」的數字，可能是連線問題'"
+        (retry)="retryTodo(row.key)"
+      />
+    </div>
+  } @else if (row.bare && row.value === null) {
+    <!-- 一句話列讀取中：同高佔位，晚到原地換字、不插列（render-once） -->
+    <div
+      class="flex min-h-11 items-center gap-4 border-b border-surface-border py-4"
+      data-testid="todo-row-pending"
+    >
+      <span class="block min-w-0 flex-1 text-lg font-semibold">
+        <span
+          class="p-skeleton inline-block h-[1em] w-[16em] max-w-full rounded-sm align-middle"
+          aria-hidden="true"
+        ></span>
+        <span class="sr-only">載入中</span>
+      </span>
+    </div>
+  } @else {
+    <!-- #3073：窄版 flex-wrap —— 放得下動作詞就留在同一行右側，標題（長期名）放不下才掉到副行下方靠右（ml-auto）；桌機不換行 -->
+    <a
+      class="flex min-h-11 flex-wrap items-center gap-x-4 gap-y-1 border-b border-surface-border py-4 text-zinc-900 no-underline hover:[&_[data-label]]:underline hover:[&_[data-label]]:underline-offset-4 wide:flex-nowrap"
+      data-testid="todo-row"
+      [routerLink]="row.routerLink"
+      [queryParams]="row.queryParams ?? {}"
+    >
+      @if (!row.bare) {
+        <span class="flex items-baseline gap-1.5">
+          <span
+            class="min-w-[2ch] text-xl leading-none font-bold tracking-[-0.03em] tabular-nums wide:text-2xl"
+            data-testid="todo-value"
+          >
+            @if (row.value === null) {
+              <span
+                class="p-skeleton inline-block h-[1em] w-[2ch] rounded-sm align-middle"
+                data-testid="value-skeleton"
+                aria-hidden="true"
+              ></span>
+              <span class="sr-only">載入中</span>
+            } @else {
+              <span [appValueArrive]="row.value">{{ row.value }}</span>
+            }
+          </span>
+          <span class="text-md text-zinc-700">{{ row.unit }}</span>
+        </span>
+      }
+      <span class="min-w-0 flex-auto">
+        <span class="block text-lg font-semibold" data-label>{{ row.label }}</span>
+        @if (row.sub) {
+          <span class="block text-md text-zinc-600" data-testid="todo-sub">{{ row.sub }}</span>
+        }
+      </span>
+      <span
+        class="ml-auto flex items-center gap-1.5 text-md font-semibold whitespace-nowrap"
+        data-testid="todo-action"
+      >
+        {{ row.action }}
+        <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
+      </span>
+    </a>
+  }
+</ng-template>
+
+<!--
+  手機的待處理（#3670，擁有者 12-30「待處理要有顏色」）：淡橘跟站上的待辦提示同一組，有顏色＝有事。
+  讀取中、0 項、1 項、收著都是同樣高度的一行，讀完不推動下面的名單
+-->
+<ng-template #todoPhone>
+  @let todo = phoneTodo();
+  <section aria-labelledby="dashboard-todo-title" data-testid="todo">
+    <h2 id="dashboard-todo-title" class="sr-only">待處理</h2>
+    @if (todo.failed.length > 0) {
+      <ul class="m-0 mb-3 list-none border-t border-zinc-900 p-0">
+        @for (row of todo.failed; track row.id ?? row.key) {
+          <li>
+            <ng-container
+              [ngTemplateOutlet]="todoRow"
+              [ngTemplateOutletContext]="{ $implicit: row }"
+            />
+          </li>
+        }
+      </ul>
+    }
+    @if (todo.pending) {
+      <p class="m-0 flex min-h-[48px] items-center" data-testid="todo-pending">
+        <span
+          class="p-skeleton block h-[1em] w-[14em] max-w-full rounded-sm"
+          aria-hidden="true"
+        ></span>
+        <span class="sr-only">載入中</span>
+      </p>
+    } @else if (todo.ready.length === 0) {
+      <p class="m-0 flex min-h-[48px] items-center text-md text-zinc-600" data-testid="todo-clear">
+        {{ todo.failed.length > 0 ? '其他沒有待處理的事' : '沒有待處理的事' }}
+      </p>
+    } @else if (todo.ready.length === 1) {
+      @let only = todo.ready[0];
+      <!-- 外框撐到 48，跟其他幾種狀態同高（連結、按鈕自己只有 44） -->
+      <div class="grid min-h-[48px]">
+        <a
+          class="flex min-h-11 items-center gap-3 rounded-md border border-solid border-accent-200 bg-accent-50 px-3 py-2 text-base font-semibold text-zinc-900 no-underline hover:bg-accent-100"
+          data-testid="todo-only"
+          [routerLink]="only.routerLink"
+          [queryParams]="only.queryParams ?? {}"
+        >
+          <span class="min-w-0 flex-1">{{ todoFull(only) }}</span>
+          <i class="pi pi-arrow-right shrink-0 text-sm" aria-hidden="true"></i>
+        </a>
+      </div>
+    } @else {
+      <div class="grid min-h-[48px] rounded-md border border-solid border-accent-200 bg-accent-50">
+        <button
+          type="button"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-3 text-left text-base text-zinc-900 [font-family:inherit] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-zinc-900"
+          aria-controls="dashboard-todo-list"
+          [attr.aria-expanded]="todoOpen()"
+          data-testid="todo-toggle"
+          (click)="toggleTodo()"
+        >
+          <span class="font-semibold whitespace-nowrap">待處理 {{ todo.ready.length }} 項</span>
+          @if (!todoOpen()) {
+            <span class="min-w-0 flex-1 truncate" data-testid="todo-line">{{ todo.line }}</span>
+          }
+          <i
+            class="pi ml-auto shrink-0 text-sm"
+            [class]="todoOpen() ? 'pi-chevron-up' : 'pi-chevron-down'"
+            aria-hidden="true"
+          ></i>
+        </button>
+        <ul
+          id="dashboard-todo-list"
+          class="m-0 list-none px-3 py-0 [&_[data-testid=todo-row]]:border-t [&_[data-testid=todo-row]]:border-b-0 [&_[data-testid=todo-row]]:border-accent-200 [&_[data-testid=todo-row]]:py-3"
+          [hidden]="!todoOpen()"
+        >
+          @for (row of todo.ready; track row.id ?? row.key) {
+            <li>
+              <ng-container
+                [ngTemplateOutlet]="todoRow"
+                [ngTemplateOutletContext]="{ $implicit: row }"
+              />
+            </li>
+          }
+        </ul>
+      </div>
+    }
+  </section>
 </ng-template>

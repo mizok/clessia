@@ -27,7 +27,7 @@ const FIXED_DOCK = '[data-fixed-dock]';
 /** 底部列只在這個寬度以下出現（tailwind.css 的 `--breakpoint-wide`，同 shell-layout 的 WIDE） */
 const WIDE = '(min-width: 861px)';
 /** 這些地方起手的水平拖曳是它們自己的：課表週列換週、輸入欄選字、滑桿 */
-const OWN_GESTURE = '[data-part="dtabs"], input, textarea, select, [contenteditable]';
+const OWN_GESTURE = 'dialog, [data-part="dtabs"], input, textarea, select, [contenteditable]';
 
 interface TabItem {
   readonly route: string;
